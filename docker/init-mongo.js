@@ -7,7 +7,9 @@ mainDb.createUser({
 mainDb.devices.insertMany([
   { _id: "cpe-demo-001", _deviceId: { _Manufacturer: "Huawei", _ProductClass: "EG8145V5" }, InternetGatewayDevice: { DeviceInfo: { Manufacturer: { _value: "Huawei" }, ProductClass: { _value: "EG8145V5" }, SoftwareVersion: { _value: "V5R020C10S100" } } }, _lastInform: new Date() },
   { _id: "cpe-demo-002", _deviceId: { _Manufacturer: "FiberHome", _ProductClass: "AN5506-04-F" }, InternetGatewayDevice: { DeviceInfo: { Manufacturer: { _value: "FiberHome" }, ProductClass: { _value: "AN5506-04-F" }, SoftwareVersion: { _value: "RP2800" } } }, _lastInform: new Date() },
-  { _id: "cpe-demo-003", _deviceId: { _Manufacturer: "ZTE", _ProductClass: "F670L" }, InternetGatewayDevice: { DeviceInfo: { Manufacturer: { _value: "ZTE" }, ProductClass: { _value: "F670L" }, SoftwareVersion: { _value: "V9.0.10P1N20" } } }, _lastInform: new Date() }
+  { _id: "cpe-demo-003", _deviceId: { _Manufacturer: "ZTE", _ProductClass: "F670L" }, InternetGatewayDevice: { DeviceInfo: { Manufacturer: { _value: "ZTE" }, ProductClass: { _value: "F670L" }, SoftwareVersion: { _value: "V9.0.10P1N20" } } }, _lastInform: new Date() },
+  { _id: "cpe-demo-004", _deviceId: { _Manufacturer: "Intelbras", _ProductClass: "CPE-DEMO-INTELBRAS" }, InternetGatewayDevice: { DeviceInfo: { Manufacturer: { _value: "Intelbras" }, ProductClass: { _value: "CPE-DEMO-INTELBRAS" }, SoftwareVersion: { _value: "DEMO-1.0" } } }, _lastInform: new Date() },
+  { _id: "cpe-demo-005", _deviceId: { _Manufacturer: "Nokia", _ProductClass: "CPE-DEMO-NOKIA" }, InternetGatewayDevice: { DeviceInfo: { Manufacturer: { _value: "Nokia" }, ProductClass: { _value: "CPE-DEMO-NOKIA" }, SoftwareVersion: { _value: "DEMO-1.0" } } }, _lastInform: new Date() }
 ]);
 mainDb.tasks.insertOne({ _id: "task-demo-001", name: "local-demo" });
 mainDb.faults.insertOne({ _id: "fault-demo-001", code: "demo" });

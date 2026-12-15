@@ -49,4 +49,5 @@ trap - ERR
 echo 'GenieACS Analytics v0.7.0 instalado e disponível localmente.'
 echo "Backup: $BACKUP"
 echo "Verificação HTTP: https://127.0.0.1:${PORT:-3080}/analytics/"
-echo 'Conta inicial: admin (senha temporária definida para exigir troca no primeiro acesso).'
+echo 'Conta admin existente preservada.'
+echo 'Em instalação limpa, defina ANALYTICS_INITIAL_ADMIN_PASSWORD (mínimo 12 caracteres) no ambiente do serviço antes do bootstrap.'
