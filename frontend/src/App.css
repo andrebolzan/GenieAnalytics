@@ -260,14 +260,22 @@
 
 .stat-card {
   min-height: 142px;
+  width: 100%;
   box-sizing: border-box;
   padding: 17px 18px;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
   background: linear-gradient(145deg, #1c1928, #191624);
   border: 1px solid #302a40;
   border-radius: 10px;
   position: relative;
   overflow: hidden;
+  transition: border-color .18s ease, transform .18s ease, box-shadow .18s ease;
 }
+.stat-card:hover { border-color: #8b5cf6a6; transform: translateY(-2px); box-shadow: 0 9px 22px #05030b38; }
+.stat-card:focus-visible { outline: 2px solid #a78bfa; outline-offset: 3px; }
 
 .stat-card::after {
   content: '';
@@ -306,6 +314,7 @@
   font-variant-numeric: tabular-nums;
 }
 .stat-detail { color: #777185; font-size: 9px; margin-top: 4px; }
+.stat-open-hint { position: absolute; right: 14px; bottom: 13px; display: flex; align-items: center; gap: 3px; color: #a98aff; font-size: 9px; }
 
 .charts-grid {
   display: grid;
@@ -527,6 +536,25 @@
 .guide-firmware-list code { color: #cfc0f0; overflow-wrap: anywhere; }
 .guide-empty { padding: 28px 10px; color: #a79eb4; font-size: 12px; text-align: center; }
 .guide-note { margin: 13px 0 0; line-height: 1.5; }
+.inventory-overlay { position: fixed; inset: 0; z-index: 1200; display: grid; place-items: center; padding: 20px; background: #080611d9; backdrop-filter: blur(7px); }
+.inventory-dialog { display: flex; flex-direction: column; width: min(820px,96vw); max-height: min(86vh,900px); padding: 22px; border: 1px solid #554276; border-radius: 14px; background: linear-gradient(145deg,#211a32,#15121f); box-shadow: 0 24px 90px #0009; overflow: hidden; }
+.inventory-dialog-head { display: flex; justify-content: space-between; gap: 18px; padding-bottom: 15px; border-bottom: 1px solid #393446; }
+.inventory-dialog-head h2 { margin: 6px 0; color: #f4efff; font-size: 22px; }
+.inventory-dialog-head p { margin: 0; color: #9f97ad; font-size: 11px; }
+.inventory-search { display: flex; align-items: center; gap: 9px; margin: 15px 0 8px; padding: 7px 9px; border: 1px solid #403653; border-radius: 8px; background: #100d19; color: #aaa1bb; }
+.inventory-search input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: #f3eff9; font-size: 12px; }
+.inventory-search button,.inventory-pagination button { padding: 8px 11px; border: 1px solid #5d4e73; border-radius: 6px; background: #282238; color: #eee; font-size: 10px; cursor: pointer; }
+.inventory-search button:hover,.inventory-pagination button:hover:not(:disabled) { border-color: #9b75e8; }
+.inventory-search button:disabled,.inventory-pagination button:disabled { opacity: .5; cursor: default; }
+.inventory-list-status { min-height: 20px; padding: 6px 2px; color: #9389a5; font-size: 10px; }
+.inventory-items { min-height: 100px; overflow: auto; }
+.inventory-items article { display: grid; gap: 5px; padding: 12px 3px; border-bottom: 1px solid #393446; }
+.inventory-items article strong { color: #e9e2f7; font-size: 12px; overflow-wrap: anywhere; }
+.inventory-items article span { color: #c4bbd3; font-size: 10px; overflow-wrap: anywhere; }
+.inventory-items article small { color: #8e869b; font-size: 9px; overflow-wrap: anywhere; }
+.inventory-empty { padding: 30px 10px; color: #a79eb4; font-size: 12px; text-align: center; }
+.inventory-pagination { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding-top: 13px; color: #9f97ad; font-size: 10px; }
+.inventory-pagination>div { display: flex; gap: 7px; }
 
 .theme-gacs { background: #0c1722; color: #e5edf4; }
 .theme-gacs .sidebar { background: #10202d; border-color: #1f3747; }
@@ -537,6 +565,10 @@
 .theme-gacs .topbar { border-color: #1f3747; }
 .theme-gacs .theme-switch { border-color: #276176; background: #143241; color: #a8e6ee; }
 .theme-gacs .manufacturer-guide,.theme-gacs .profile-modal { background: linear-gradient(145deg,#173648,#10202d); border-color: #347387; }
+.theme-gacs .inventory-dialog { background: linear-gradient(145deg,#173648,#10202d); border-color: #347387; }
+.theme-gacs .inventory-dialog-head,.theme-gacs .inventory-items article { border-color: #244656; }
+.theme-gacs .inventory-search { background: #10202d; border-color: #244656; }
+.theme-gacs .inventory-search button,.theme-gacs .inventory-pagination button { background: #143241; border-color: #276176; color: #d4f5fa; }
 .theme-gacs .manufacturer-shortcuts button { background: #122a38; border-color: #244656; }
 .theme-gacs .manufacturer-shortcuts button:hover { border-color: #3ab0c2; }
 .theme-gacs .server-stat-list>div,.theme-gacs .guide-model-title { border-color: #244656; }
@@ -566,6 +598,8 @@
   .charts-grid, .lower-grid { grid-template-columns: 1fr; }
   .server-guide-layout { grid-template-columns: 1fr; gap: 8px; }
   .guide-model-list { grid-template-columns: 1fr; }
+  .inventory-overlay { padding: 0; }
+  .inventory-dialog { width: 100%; height: 100%; max-height: 100%; padding: 16px; border-radius: 0; }
   .stats-grid { gap: 9px; }
   .stat-card { padding: 13px; min-height: 132px; }
   .stat-value { font-size: 23px; }

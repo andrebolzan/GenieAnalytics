@@ -1167,3 +1167,7 @@ A interface deve adaptar as abas e gráficos às capacidades reais. Não mostrar
 - Definição TR-181 `Device.Hosts.Host.{i}`: https://github.com/BroadbandForum/cwmp-data-models/blob/master/tr-181-2-20-0-hosts.xml
 
 **Nota:** TR-181 define objetos e parâmetros padronizados, mas não garante que toda CPE implemente ou reporte todos eles. A confirmação deve ser feita nos documentos reais armazenados no MongoDB por modelo e firmware.
+
+### 24. Navegação das listas de inventário — v0.7.0
+
+Os cards CPEs, Tasks, Faults e Virtual Parameters abrem listas com busca e paginação. As rotas exigem autenticação e usam projeções explícitas para reduzir exposição de dados: valores de parâmetros das Tasks, detalhes internos de Faults e scripts de Virtual Parameters não são retornados. A implementação foi validada com fixture sintético local; a revisão com dados reais permanece pendente no ambiente ACS de teste.

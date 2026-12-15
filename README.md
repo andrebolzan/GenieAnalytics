@@ -1,8 +1,10 @@
 # GenieACS Analytics v0.7.0 — etapa local de desenvolvimento
 
-A v0.7.0 parte da v0.6.1 e entrega navegação explorável por fabricante, modelos e firmwares observados no inventário, três opções de tema e gráficos de referência de CPU/RAM do host do Analytics. Os indicadores do host ficam na visão geral para consulta operacional; não são ações administrativas nem telemetria das CPEs. O histórico do gráfico do host é mantido somente durante a sessão da página.
+A v0.7.0 parte da v0.6.1 e entrega navegação explorável por fabricante, modelos e firmwares observados no inventário, três opções de tema e gráficos de referência de CPU/RAM do host do Analytics. Os quatro cards de inventário (CPEs, Tasks, Faults e Virtual Parameters) abrem listas paginadas e pesquisáveis. Os indicadores do host ficam na visão geral para consulta operacional; não são ações administrativas nem telemetria das CPEs. O histórico do gráfico do host é mantido somente durante a sessão da página.
 
 Os dados operacionais continuam sendo consultados diretamente do MongoDB do GenieACS com credencial somente leitura. A versão não ativa coleta histórica nem grava no MongoDB operacional. O guia de fabricante mostra o inventário encontrado e não recomenda atualização de firmware.
+
+As listas de inventário exigem sessão autenticada e retornam somente campos de consulta. Tasks não expõem valores de parâmetros; Faults não expõem detalhes internos; Virtual Parameters não expõem scripts.
 
 ## Desenvolvimento local
 

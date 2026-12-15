@@ -11,9 +11,9 @@ mainDb.devices.insertMany([
   { _id: "cpe-demo-004", _deviceId: { _Manufacturer: "Intelbras", _ProductClass: "CPE-DEMO-INTELBRAS" }, InternetGatewayDevice: { DeviceInfo: { Manufacturer: { _value: "Intelbras" }, ProductClass: { _value: "CPE-DEMO-INTELBRAS" }, SoftwareVersion: { _value: "DEMO-1.0" } } }, _lastInform: new Date() },
   { _id: "cpe-demo-005", _deviceId: { _Manufacturer: "Nokia", _ProductClass: "CPE-DEMO-NOKIA" }, InternetGatewayDevice: { DeviceInfo: { Manufacturer: { _value: "Nokia" }, ProductClass: { _value: "CPE-DEMO-NOKIA" }, SoftwareVersion: { _value: "DEMO-1.0" } } }, _lastInform: new Date() }
 ]);
-mainDb.tasks.insertOne({ _id: "task-demo-001", name: "local-demo" });
-mainDb.faults.insertOne({ _id: "fault-demo-001", code: "demo" });
-mainDb.virtualParameters.insertOne({ _id: "parameter-demo-001", name: "DemoParameter" });
+mainDb.tasks.insertOne({ _id: "task-demo-001", name: "refreshObject", device: "cpe-demo-001", objectName: "DeviceInfo", timestamp: new Date(), expiry: new Date(Date.now() + 3600000) });
+mainDb.faults.insertOne({ _id: "cpe-demo-001:default", device: "cpe-demo-001", channel: "default", timestamp: new Date(), code: "DEMO-FAULT", message: "Falha fictícia para teste do dashboard", retries: 1 });
+mainDb.virtualParameters.insertOne({ _id: "DemoParameter", script: "return { value: 'demo' };" });
 
 const secondaryDb = db.getSiblingDB("genieacs_secondary_dev");
 secondaryDb.createUser({

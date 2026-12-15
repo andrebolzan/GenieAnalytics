@@ -3,7 +3,7 @@ import ReactECharts from 'echarts-for-react'
 import {
   Activity, AlertTriangle, Boxes, CheckCircle2, ChevronRight,
   CircleHelp, Cpu, Database, Gauge, LayoutDashboard, RefreshCw,
-  Server, Settings2, ShieldCheck, UserRound, X, Wifi, Zap
+  Search, Server, Settings2, ShieldCheck, UserRound, X, Wifi, Zap
 } from 'lucide-react'
 import type { EChartsOption } from 'echarts'
 import './App.css'
@@ -57,6 +57,15 @@ type SystemMetrics = {
   appUptimeSeconds: number
 }
 
+type InventoryKind = 'devices' | 'tasks' | 'faults' | 'virtualParameters'
+type InventoryList = {
+  kind: InventoryKind
+  page: number
+  pages: number
+  total: number
+  items: { id: string; title: string; subtitle: string; meta: string }[]
+}
+
 const numberFormat = new Intl.NumberFormat('pt-BR')
 
 function App() {
@@ -68,6 +77,11 @@ function App() {
   const [manufacturerGuideError, setManufacturerGuideError] = useState('')
   const [systemMetrics, setSystemMetrics] = useState<SystemMetrics | null>(null)
   const [systemHistory, setSystemHistory] = useState<{ time: string; cpu: number | null; ram: number }[]>([])
+  const [inventoryDialog, setInventoryDialog] = useState<{ kind: InventoryKind; title: string } | null>(null)
+  const [inventoryList, setInventoryList] = useState<InventoryList | null>(null)
+  const [inventoryLoading, setInventoryLoading] = useState(false)
+  const [inventoryError, setInventoryError] = useState('')
+  const [inventorySearch, setInventorySearch] = useState('')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [lastUpdate, setLastUpdate] = useState<Date | null>(null)
@@ -155,6 +169,29 @@ function App() {
       setManufacturerGuideLoading(false)
     }
   }, [])
+
+  const loadInventoryList = useCallback(async (kind: InventoryKind, page: number, search: string) => {
+    setInventoryLoading(true)
+    setInventoryError('')
+    try {
+      const params = new URLSearchParams({ page: String(page), limit: '25', search })
+      const response = await fetch(`/analytics/api/inventory/${kind}?${params}`, { credentials: 'same-origin' })
+      const data = await response.json()
+      if (!response.ok) throw new Error(data.error || 'Não foi possível carregar a lista.')
+      setInventoryList(data)
+    } catch (err) {
+      setInventoryError(err instanceof Error ? err.message : 'Não foi possível carregar a lista.')
+    } finally {
+      setInventoryLoading(false)
+    }
+  }, [])
+
+  const openInventoryList = useCallback((kind: InventoryKind, title: string) => {
+    setInventoryDialog({ kind, title })
+    setInventoryList(null)
+    setInventorySearch('')
+    void loadInventoryList(kind, 1, '')
+  }, [loadInventoryList])
 
   useEffect(() => {
     if (!authenticated) return
@@ -471,10 +508,10 @@ function App() {
 
           <div className="section-caption"><span>INVENTÁRIO</span><i /></div>
           <div className="stats-grid">
-            <StatCard icon={<Wifi />} label="CPEs inventariadas" value={overview?.inventory.devices} accent="purple" loading={loading} detail="Dispositivos registrados" />
-            <StatCard icon={<Server />} label="Tasks" value={overview?.inventory.tasks} accent="blue" loading={loading} detail="Registros de tarefas" />
-            <StatCard icon={<AlertTriangle />} label="Faults" value={overview?.inventory.faults} accent="orange" loading={loading} detail="Falhas registradas" />
-            <StatCard icon={<Zap />} label="Virtual Parameters" value={overview?.inventory.virtualParameters} accent="pink" loading={loading} detail="Parâmetros configurados" />
+            <StatCard icon={<Wifi />} label="CPEs inventariadas" value={overview?.inventory.devices} accent="purple" loading={loading} detail="Clique para abrir o inventário" onClick={() => openInventoryList('devices', 'Lista de CPEs')} />
+            <StatCard icon={<Server />} label="Tasks" value={overview?.inventory.tasks} accent="blue" loading={loading} detail="Clique para abrir as tasks" onClick={() => openInventoryList('tasks', 'Lista de Tasks')} />
+            <StatCard icon={<AlertTriangle />} label="Faults" value={overview?.inventory.faults} accent="orange" loading={loading} detail="Clique para abrir as faults" onClick={() => openInventoryList('faults', 'Lista de Faults')} />
+            <StatCard icon={<Zap />} label="Virtual Parameters" value={overview?.inventory.virtualParameters} accent="pink" loading={loading} detail="Clique para abrir os parâmetros" onClick={() => openInventoryList('virtualParameters', 'Lista de Virtual Parameters')} />
           </div>
 
           <div className="charts-grid" id="manufacturers">
@@ -608,6 +645,34 @@ function App() {
             </>}
           </section>
         </div>}
+        {inventoryDialog && <div className="inventory-overlay" onMouseDown={event => { if (event.target === event.currentTarget) setInventoryDialog(null) }}>
+          <section className="inventory-dialog" role="dialog" aria-modal="true" aria-label={inventoryDialog.title}>
+            <header className="inventory-dialog-head">
+              <div><span className="profile-eyebrow">INVENTÁRIO GENIEACS</span><h2>{inventoryDialog.title}</h2><p>Consulta somente leitura dos registros atuais.</p></div>
+              <button type="button" className="profile-close" onClick={() => setInventoryDialog(null)} aria-label="Fechar"><X /></button>
+            </header>
+            <form className="inventory-search" onSubmit={event => { event.preventDefault(); void loadInventoryList(inventoryDialog.kind, 1, inventorySearch) }}>
+              <Search size={17} />
+              <input value={inventorySearch} onChange={event => setInventorySearch(event.target.value)} placeholder={inventoryDialog.kind === 'devices' ? 'Buscar por ID, fabricante ou modelo' : 'Buscar na lista'} aria-label="Buscar na lista" />
+              <button type="submit" disabled={inventoryLoading}>Buscar</button>
+            </form>
+            {inventoryError && <div className="profile-feedback error">{inventoryError}</div>}
+            <div className="inventory-list-status">{inventoryLoading ? 'Carregando registros…' : `${numberFormat.format(inventoryList?.total ?? 0)} registros encontrados`}</div>
+            <div className="inventory-items">
+              {inventoryList?.items.map(item => <article key={item.id}>
+                <strong>{item.title}</strong><span>{item.subtitle}</span><small>{item.meta}</small>
+              </article>)}
+              {!inventoryLoading && !inventoryError && inventoryList?.items.length === 0 && <div className="inventory-empty">Nenhum registro encontrado.</div>}
+            </div>
+            <footer className="inventory-pagination">
+              <span>Página {inventoryList?.page ?? 1} de {Math.max(1, inventoryList?.pages ?? 1)}</span>
+              <div>
+                <button type="button" disabled={inventoryLoading || !inventoryList || inventoryList.page <= 1} onClick={() => inventoryDialog && inventoryList && void loadInventoryList(inventoryDialog.kind, inventoryList.page - 1, inventorySearch)}>Anterior</button>
+                <button type="button" disabled={inventoryLoading || !inventoryList || inventoryList.page >= inventoryList.pages} onClick={() => inventoryDialog && inventoryList && void loadInventoryList(inventoryDialog.kind, inventoryList.page + 1, inventorySearch)}>Próxima</button>
+              </div>
+            </footer>
+          </section>
+        </div>}
         {adminOpen && <AdminPanel onClose={() => {
           setAdminOpen(false)
           fetch('/analytics/api/settings', { credentials: 'same-origin' }).then(r => r.ok ? r.json() : null).then(s => {
@@ -622,7 +687,7 @@ function App() {
 }
 
 function StatCard({
-  icon, label, value, accent, loading, detail,
+  icon, label, value, accent, loading, detail, onClick,
 }: {
   icon: React.ReactNode
   label: string
@@ -630,14 +695,16 @@ function StatCard({
   accent: string
   loading: boolean
   detail: string
+  onClick: () => void
 }) {
   return (
-    <div className="stat-card">
+    <button type="button" className="stat-card" onClick={onClick} aria-label={`${label}: ${numberFormat.format(value ?? 0)}. ${detail}`}>
       <div className={`stat-icon ${accent}`}>{icon}</div>
       <div className="stat-label">{label}</div>
       <div className="stat-value">{loading && value === undefined ? '—' : numberFormat.format(value ?? 0)}</div>
       <div className="stat-detail">{detail}</div>
-    </div>
+      <span className="stat-open-hint">Abrir lista <ChevronRight size={13} /></span>
+    </button>
   )
 }
 

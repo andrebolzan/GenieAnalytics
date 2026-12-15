@@ -10,6 +10,8 @@
 - [x] Dados operacionais continuam read-only; não há chamadas NBI nem coleta histórica.
 - [x] Ambiente Compose de dev usa MongoDB separado, bancos `_dev` e dados sintéticos estáticos.
 - [x] Bootstrap inicial não usa senha padrão publicada; exige segredo temporário via ambiente.
+- [x] Os cards CPEs, Tasks, Faults e Virtual Parameters abrem suas listas correspondentes.
+- [x] Listas de inventário permitem busca e paginação, com sessão autenticada e projeção segura de campos.
 
 ## Verificação local antes de preparar envio para teste remoto
 
@@ -18,6 +20,7 @@
 - [x] Login local de admin/viewer e dashboard carregam.
 - [x] Clique real na fatia Huawei e atalho abrem guia; modelo e versão vêm do fixture local.
 - [x] Atalhos dos fabricantes do top 5 carregam pelo endpoint detalhado.
+- [x] Chromium confirmou os quatro cards e os registros correspondentes no fixture local.
 - [x] Endpoint do host exige sessão válida e aceita perfil `viewer`.
 - [x] `/analytics/api/health` responde `status: ok`.
 - [x] Confirmado que a simulação usa somente MongoDB local sintético; as rotas novas são consultas e a credencial operacional permanece read-only.
