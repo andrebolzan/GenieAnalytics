@@ -9,6 +9,7 @@
 - [x] Tema Atual, NetBox e GACS-inspired.
 - [x] Dados operacionais continuam read-only; não há chamadas NBI nem coleta histórica.
 - [x] Ambiente Compose de dev usa MongoDB separado, bancos `_dev` e dados sintéticos estáticos.
+- [x] Bootstrap inicial não usa senha padrão publicada; exige segredo temporário via ambiente.
 
 ## Verificação local antes de preparar envio para teste remoto
 

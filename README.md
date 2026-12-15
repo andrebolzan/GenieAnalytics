@@ -15,7 +15,7 @@ docker compose -p genieacs-analytics-v07 up -d --build
 - `APP_MODE=development`; bancos terminam em `_dev`; conexão Mongo externa é bloqueada.
 - Registros de CPE do Compose são exemplos fictícios e estáticos. Não há sincronização com produção.
 
-Credenciais de desenvolvimento definidas em `docker-compose.yml` são locais e fictícias. Não reutilize em produção.
+Credenciais de desenvolvimento definidas em `docker-compose.yml` são locais e fictícias. Não reutilize em produção. Para um primeiro bootstrap de instalação limpa, configure `ANALYTICS_INITIAL_ADMIN_PASSWORD` no ambiente do serviço com pelo menos 12 caracteres; a aplicação exige troca no primeiro login. Bancos já inicializados preservam as contas e senhas existentes.
 
 ## Escopo versionado
 

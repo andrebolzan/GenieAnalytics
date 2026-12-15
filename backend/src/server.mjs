@@ -68,7 +68,9 @@ function passwordFields(password) {
 async function ensureBootstrapAdmin(db) {
   const marker = await db.collection("settings").findOne({ _id: "bootstrap-admin-v05" });
   if (marker) return;
-  const fields = passwordFields("mudar@123");
+  const initialPassword = String(process.env.ANALYTICS_INITIAL_ADMIN_PASSWORD || "");
+  if (initialPassword.length < 12) throw new Error("Defina ANALYTICS_INITIAL_ADMIN_PASSWORD (mínimo 12 caracteres) antes do bootstrap do administrador");
+  const fields = passwordFields(initialPassword);
   await db.collection("users").updateOne(
     { username: "admin" },
     { $set: { ...fields, username: "admin", role: "admin", active: true, mustChangePassword: true, updatedAt: new Date() }, $setOnInsert: { createdAt: new Date() } },

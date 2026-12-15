@@ -38,6 +38,7 @@ services:
       ANALYTICS_AUTH_USER: analytics_control
       ANALYTICS_AUTH_PASSWORD: local_control_only
       ANALYTICS_AUTH_DB: genieAnalytics_dev
+      ANALYTICS_INITIAL_ADMIN_PASSWORD: Local-Admin@2026
       ANALYTICS_CONFIG_KEY: local_only_change_for_real_deployments
     ports:
       - "127.0.0.1:3081:3080"
