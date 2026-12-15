@@ -1,0 +1,28 @@
+# GenieACS Analytics v0.7.0 — aceite local
+
+## Implementado nesta etapa
+
+- [x] Fatia do fabricante no gráfico abre o guia do fabricante.
+- [x] Guia mostra modelos, quantidade de CPEs e firmware observado por modelo.
+- [x] Painel de firmware traz navegação para os cinco maiores fabricantes.
+- [x] Indicadores de CPU/RAM/disco do host ficam na visão geral, fora da Administração e disponíveis a usuários autenticados.
+- [x] Tema Atual, NetBox e GACS-inspired.
+- [x] Dados operacionais continuam read-only; não há chamadas NBI nem coleta histórica.
+- [x] Ambiente Compose de dev usa MongoDB separado, bancos `_dev` e dados sintéticos estáticos.
+
+## Verificação local antes de preparar envio para teste remoto
+
+- [x] Build frontend de produção concluído no Docker com Node 22.
+- [x] Compose sobe a API e MongoDB locais; as portas ficam em loopback.
+- [x] Login local de admin/viewer e dashboard carregam.
+- [x] Clique real na fatia Huawei e atalho abrem guia; modelo e versão vêm do fixture local.
+- [x] Atalhos dos fabricantes do top 5 carregam pelo endpoint detalhado.
+- [x] Endpoint do host exige sessão válida e aceita perfil `viewer`.
+- [x] `/analytics/api/health` responde `status: ok`.
+- [x] Confirmado que a simulação usa somente MongoDB local sintético; as rotas novas são consultas e a credencial operacional permanece read-only.
+- [x] Inspeção visual desktop e mobile; sem overflow horizontal. O seletor percorre os três temas.
+- [ ] Revisão visual de cada tela com dados reais no ACS de teste.
+
+## Fora desta versão
+
+PostgreSQL/migrations, coletor persistente, histórico de telemetria CPE, lifecycle, mapa com ACL, DHCP/Wi-Fi, neighbors e diff permanecem roadmap v0.8+ conforme o documento consolidado.
