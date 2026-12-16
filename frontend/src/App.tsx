@@ -1,3 +1,5 @@
+import FleetOverview from "./FleetOverview"
+import { qaFleet, type Device } from "./fleet"
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import ReactECharts from 'echarts-for-react'
 import {
@@ -99,6 +101,7 @@ function parseAnalyticsHash(hash: string) {
 function App() {
   const initialRoute = parseAnalyticsHash(window.location.hash)
   const [overview, setOverview] = useState<Overview | null>(null)
+  const [fleet, setFleet] = useState<Device[] | null>(null)
   const [cpeInventoryCount, setCpeInventoryCount] = useState<number>()
   const [distribution, setDistribution] = useState<Distribution | null>(null)
   const [quality, setQuality] = useState<Quality | null>(null)
@@ -180,7 +183,7 @@ function App() {
         fetch('/analytics/api/overview'),
         fetch('/analytics/api/distribution'),
         fetch('/analytics/api/data-quality'),
-        fetch('/analytics/api/inventory/devices?page=1&limit=1&search='),
+        fetch('/analytics/api/inventory/devices?page=1&limit=100&search='),
         fetch('/analytics/api/cpes/lifecycle-summary'),
         fetch('/analytics/api/cpes/stability-summary'),
         fetch('/analytics/api/cpes/wifi-summary'),
@@ -196,6 +199,7 @@ function App() {
       )
 
       setOverview(overviewData)
+      setFleet(qaFleet(cpeInventoryData))
       setDistribution(distributionData)
       setQuality(qualityData)
       setCpeInventoryCount(cpeInventoryData.total)
@@ -598,6 +602,7 @@ function App() {
             </div>
           )}
 
+          {fleet ? <FleetOverview rows={fleet} open={() => openManufacturerCpes("")} /> : <>
           <div className="section-caption gaos-section-caption"><span>INVENTÁRIO</span><i /></div>
           <div className="dashboard-kpis gaos-kpi-grid">
             <StatCard className="stat-card-devices" icon={<Wifi />} label="CPEs identificadas" value={cpeInventoryCount} accent="purple" loading={loading} detail="Abrir inventário" onClick={() => { setSelectedCpeId(''); setManufacturerFilterRequest({ manufacturer: '', nonce: Date.now() }); setActivePage('cpes') }} />
@@ -617,6 +622,7 @@ function App() {
             </div>
             <p className="lifecycle-summary-note">Resumo calculado do histórico PostgreSQL. A classificação depende dos Inform recebidos pela CPE e da coleta read-only do inventário.</p>
           </section>
+          </>}
 
           <section className="panel stability-panel" aria-label="Estabilidade global do parque de CPEs">
             <PanelHeader title="Estabilidade do parque" subtitle="Uptime reportado e reinicializações detectadas nos últimos 7 dias" />
@@ -641,7 +647,7 @@ function App() {
             <p className="wifi-park-note">Média calculada apenas com valores entre −100 e −1 dBm. Valores positivos de SignalStrength podem representar percentual e ficam fora da média; o painel não converte nem estima unidades.</p>
           </section>
 
-          <div className="charts-grid gaos-chart-grid" id="manufacturers">
+          {!fleet && <div className="charts-grid gaos-chart-grid" id="manufacturers">
             <section className="panel manufacturer-panel">
               <PanelHeader title="Fabricantes" subtitle="Distribuição por fabricante" />
               {distribution?.manufacturers.length ? (
@@ -664,7 +670,7 @@ function App() {
                 <ReactECharts option={modelOption} style={{ height: 300, width: '100%' }} />
               ) : <EmptyChart loading={loading} />}
             </section>
-          </div>
+          </div>}
 
           <div className="lower-grid gaos-analysis-grid" id="firmware">
             <section className="panel firmware-panel">
