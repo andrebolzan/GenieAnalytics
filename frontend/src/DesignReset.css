@@ -774,3 +774,8 @@
   .design-reset .reboot-timeline li { grid-template-columns:30px minmax(0,1fr); }
   .design-reset .reboot-timeline li>small { grid-column:2; }
 }
+
+@media (max-width: 900px) {
+  .design-reset .cpe-browser-layout { grid-template-columns: minmax(0, 1fr); }
+  .design-reset .cpe-facet-nav { position: static; max-height: 260px; overflow: auto; }
+}

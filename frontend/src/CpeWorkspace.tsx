@@ -1,3 +1,4 @@
+import { cpeHash } from './cpeRoute'
 import './CpeWorkspace.css'
 import { compareFields, spectrum, telemetryWindow, validSignal } from './cpeDisplay'
 import { useCallback, useEffect, useMemo, useState } from 'react'
@@ -26,14 +27,14 @@ type MapPoint = { id: string; label: string; manufacturer: string | null; model:
 type LocatedMapPoint = MapPoint & { latitude: number; longitude: number }
 type CpeTab = 'overview' | 'cpu' | 'wifi-analysis' | 'reboots' | 'timeline' | 'clients' | 'diagnostic' | 'history' | 'configuration' | 'logins' | 'neighbors' | 'wifi'
 
-type Props = { view: 'cpes' | 'map'; role: string; selectedCpeId: string; selectedCpeTab: string; mapFocusId: string; manufacturerFilterRequest?: { manufacturer: string; nonce: number } | null; onSelectCpe: (id: string) => void; onCpeTabChange: (tab: string) => void; onOpenMap: (id?: string) => void; onOpenCpe: (id: string) => void }
+type Props = { view: 'cpes' | 'map'; role: string; selectedCpeId: string; selectedCpeTab: string; mapFocusId: string; filters: { manufacturer: string; model: string }; onFilterChange: (manufacturer: string, model: string) => void; onSelectCpe: (id: string) => void; onCpeTabChange: (tab: string) => void; onOpenMap: (id?: string) => void; onOpenCpe: (id: string) => void }
 
 const numberFormat = new Intl.NumberFormat('pt-BR')
 const timeFormat = (value: string | null) => value ? new Date(value).toLocaleString('pt-BR') : 'Não informado'
 const cpeColumnLabels: Record<CpeColumn, string> = { name: 'Nome da CPE', manufacturer: 'Fabricante', model: 'Modelo', firmware: 'Firmware', hardware: 'Hardware', mac: 'MAC reportado', login: 'Login PPPoE', wanIp: 'IP WAN', lastInform: 'Último contato' }
 const defaultCpeColumns: CpeColumn[] = ['name', 'manufacturer', 'model', 'login', 'wanIp', 'firmware', 'lastInform']
 
-export default function CpeWorkspace({ view, role, selectedCpeId, selectedCpeTab, mapFocusId, manufacturerFilterRequest, onSelectCpe, onCpeTabChange, onOpenMap, onOpenCpe }: Props) {
+export default function CpeWorkspace({ view, role, selectedCpeId, selectedCpeTab, mapFocusId, filters, onFilterChange, onSelectCpe, onCpeTabChange, onOpenMap, onOpenCpe }: Props) {
   const [search, setSearch] = useState('')
   const [submittedSearch, setSubmittedSearch] = useState('')
   const [limit, setLimit] = useState(25)
@@ -49,8 +50,7 @@ export default function CpeWorkspace({ view, role, selectedCpeId, selectedCpeTab
   const [listError, setListError] = useState('')
   const [facets, setFacets] = useState<ManufacturerFacet[]>([])
   const [facetError, setFacetError] = useState('')
-  const [selectedManufacturer, setSelectedManufacturer] = useState(manufacturerFilterRequest?.manufacturer || '')
-  const [selectedModel, setSelectedModel] = useState('')
+  const { manufacturer: selectedManufacturer, model: selectedModel } = filters
   const [cpeColumns, setCpeColumns] = useState<CpeColumn[]>(defaultCpeColumns)
   const [columnsOpen, setColumnsOpen] = useState(false)
   const [columnsSaving, setColumnsSaving] = useState(false)
@@ -85,13 +85,8 @@ export default function CpeWorkspace({ view, role, selectedCpeId, selectedCpeTab
   }, [selectedCpeId, selectedCpeTab])
 
   useEffect(() => {
-    if (!manufacturerFilterRequest) return
-    setSelectedManufacturer(manufacturerFilterRequest.manufacturer)
-    setSelectedModel('')
     setPage(1)
-    setSearch('')
-    setSubmittedSearch('')
-  }, [manufacturerFilterRequest])
+  }, [selectedManufacturer, selectedModel])
 
   const loadList = useCallback(async (nextPage: number, query: string, manufacturer: string, model: string, signal: AbortSignal) => {
     setListLoading(true); setListError('')
@@ -323,7 +318,7 @@ export default function CpeWorkspace({ view, role, selectedCpeId, selectedCpeTab
       <div className="cpe-breadcrumbs"><span>Dispositivos</span><ChevronRight size={14} /><strong>Inventário</strong>{selectedManufacturer && <><ChevronRight size={14} /><span>{selectedManufacturer}</span></>}{selectedModel && <><ChevronRight size={14} /><strong>{selectedModel}</strong></>}</div>
       <div className="cpe-title-row"><div><div className="eyebrow">INVENTÁRIO DE CPE</div><h1>Dispositivos</h1><p>Pesquise por número de série e acesse a ficha, o histórico e a telemetria de cada equipamento.</p></div><button className={`cpe-columns-toggle ${columnsOpen ? 'selected' : ''}`} type="button" aria-expanded={columnsOpen} onClick={() => setColumnsOpen(value => !value)}><Settings2 size={16} /> Colunas</button></div>
     </div>
-    <div className="cpe-browser-toolbar"><form className="cpe-search" onSubmit={event => { event.preventDefault(); setPage(1); setSubmittedSearch(search) }}><Search size={17} /><input value={search} onChange={event => setSearch(event.target.value)} placeholder="Buscar número de série, fabricante ou modelo" /><button type="submit" disabled={listLoading}>{listLoading ? 'Buscando…' : 'Buscar'}</button></form><div className="cpe-gacs-filters"><label>Fabricante<select value={selectedManufacturer} onChange={event => { setSelectedManufacturer(event.target.value); setSelectedModel(''); setPage(1) }}><option value="">Todos</option>{facets.map(facet => <option key={facet.name} value={facet.name}>{facet.name}</option>)}</select></label><label>Modelo<select value={selectedModel} disabled={!selectedManufacturer} onChange={event => { setSelectedModel(event.target.value); setPage(1) }}><option value="">Todos os modelos</option>{(facets.find(facet => facet.name === selectedManufacturer)?.models || []).map(model => <option key={model.name} value={model.name}>{model.name}</option>)}</select></label></div><span className="cpe-result-count">{listLoading ? 'Consultando GenieACS…' : `${numberFormat.format(list?.items.length ?? 0)} de ${numberFormat.format(list?.total ?? 0)} nesta página`}</span></div>
+    <div className="cpe-browser-toolbar"><form className="cpe-search" onSubmit={event => { event.preventDefault(); setPage(1); setSubmittedSearch(search) }}><Search size={17} /><input value={search} onChange={event => setSearch(event.target.value)} placeholder="Buscar número de série, fabricante ou modelo" /><button type="submit" disabled={listLoading}>{listLoading ? 'Buscando…' : 'Buscar'}</button></form><div className="cpe-gacs-filters"><label>Fabricante<select value={selectedManufacturer} onChange={event => { onFilterChange(event.target.value, ''); setPage(1) }}><option value="">Todos</option>{facets.map(facet => <option key={facet.name} value={facet.name}>{facet.name}</option>)}</select></label><label>Modelo<select value={selectedModel} disabled={!selectedManufacturer} onChange={event => { onFilterChange(selectedManufacturer, event.target.value); setPage(1) }}><option value="">Todos os modelos</option>{(facets.find(facet => facet.name === selectedManufacturer)?.models || []).map(model => <option key={model.name} value={model.name}>{model.name}</option>)}</select></label></div><span className="cpe-result-count">{listLoading ? 'Consultando GenieACS…' : `${numberFormat.format(list?.items.length ?? 0)} de ${numberFormat.format(list?.total ?? 0)} nesta página`}</span></div>
     <div className="cpe-controls">
       <label>Por página <select value={limit} onChange={e => { setLimit(Number(e.target.value)); setPage(1) }}>
         {[10, 25, 50].map(n => <option key={n}>{n}</option>)}
@@ -333,15 +328,15 @@ export default function CpeWorkspace({ view, role, selectedCpeId, selectedCpeTab
         {cpeColumns.map(c => <option key={c} value={c}>{cpeColumnLabels[c]}</option>)}
       </select></label>
       {sort && <button onClick={() => orderBy(sort)}>{descending ? '↓ Decrescente' : '↑ Crescente'}</button>}
-      <button onClick={() => { setSearch(''); setSubmittedSearch(''); setSelectedManufacturer(''); setSelectedModel(''); setPage(1) }}>Limpar filtros</button>
+      <button onClick={() => { setSearch(''); setSubmittedSearch(''); onFilterChange('', ''); setPage(1) }}>Limpar filtros</button>
     </div>
     {columnsOpen && <section className="panel cpe-columns-editor"><header><div><strong>Campos e ordem</strong><span>Essa configuração fica salva no seu perfil.</span></div><button type="button" onClick={() => { setCpeColumns(defaultCpeColumns); setColumnsMessage('') }}>Restaurar padrão</button></header><div className="cpe-columns-options">{(Object.keys(cpeColumnLabels) as CpeColumn[]).map(column => <label key={column}><input type="checkbox" checked={cpeColumns.includes(column)} disabled={column === 'name'} onChange={() => toggleCpeColumn(column)} /><span>{cpeColumnLabels[column]}{column === 'name' ? ' (obrigatório)' : ''}</span></label>)}</div><div className="cpe-column-order"><strong>Ordem da tabela</strong>{cpeColumns.map((column, index) => <div key={column}><span>{index + 1}. {cpeColumnLabels[column]}</span><button type="button" aria-label={`Mover ${cpeColumnLabels[column]} para cima`} disabled={index === 0} onClick={() => moveCpeColumn(index, -1)}><ArrowUp size={14} /></button><button type="button" aria-label={`Mover ${cpeColumnLabels[column]} para baixo`} disabled={index === cpeColumns.length - 1} onClick={() => moveCpeColumn(index, 1)}><ArrowDown size={14} /></button></div>)}</div><footer>{columnsMessage && <span>{columnsMessage}</span>}<button type="button" className="cpe-columns-save" disabled={columnsSaving} onClick={() => void saveCpeColumns()}>{columnsSaving ? 'Salvando…' : 'Salvar no meu perfil'}</button></footer></section>}
     {listError && <div className="error-banner">{listError}</div>}
-    <div className="cpe-browser-layout"><aside className="panel cpe-facet-nav"><header><strong>Navegar</strong><button type="button" onClick={() => { setSelectedManufacturer(''); setSelectedModel(''); setPage(1) }}>Limpar</button></header>{facetError && <p className="cpe-facet-error">{facetError}</p>}{facets.map(facet => <div className="cpe-facet-group" key={facet.name}><button type="button" className={`cpe-facet-manufacturer ${selectedManufacturer === facet.name && !selectedModel ? 'selected' : ''}`} onClick={() => { setSelectedManufacturer(facet.name); setSelectedModel(''); setPage(1) }}><span><ChevronDown size={14} />{facet.name}</span><small>{numberFormat.format(facet.count)}</small></button>{selectedManufacturer === facet.name && <div className="cpe-facet-models">{facet.models.map(item => <button type="button" className={selectedModel === item.name ? 'selected' : ''} key={item.name} onClick={() => { setSelectedModel(item.name); setPage(1) }}><span>{item.name}</span><small>{numberFormat.format(item.count)}</small></button>)}</div>}</div>)}{!facets.length && !facetError && <p className="cpe-facet-error">Carregando fabricantes…</p>}</aside>
+    <div className="cpe-browser-layout"><aside className="panel cpe-facet-nav"><header><strong>Navegar</strong><button type="button" onClick={() => { onFilterChange('', ''); setPage(1) }}>Limpar</button></header>{facetError && <p className="cpe-facet-error">{facetError}</p>}{facets.map(facet => <div className="cpe-facet-group" key={facet.name}><button type="button" className={`cpe-facet-manufacturer ${selectedManufacturer === facet.name && !selectedModel ? 'selected' : ''}`} onClick={() => { onFilterChange(facet.name, ''); setPage(1) }}><span><ChevronDown size={14} />{facet.name}</span><small>{numberFormat.format(facet.count)}</small></button>{selectedManufacturer === facet.name && <div className="cpe-facet-models">{facet.models.map(item => <button type="button" className={selectedModel === item.name ? 'selected' : ''} key={item.name} onClick={() => { onFilterChange(selectedManufacturer, item.name); setPage(1) }}><span>{item.name}</span><small>{numberFormat.format(item.count)}</small></button>)}</div>}</div>)}{!facets.length && !facetError && <p className="cpe-facet-error">Carregando fabricantes…</p>}</aside>
       <section className="panel cpe-table-panel"><div className="cpe-table-scroll"><table className="cpe-table"><thead><tr>{cpeColumns.map(column => <th key={column} data-column={column} aria-sort={sort === column ? descending ? 'descending' : 'ascending' : undefined}>
           <button onClick={() => orderBy(column)}>{cpeColumnLabels[column]} {sort === column ? descending ? '↓' : '↑' : '↕'}</button>
         </th>)}</tr></thead><tbody>
-        {rows.map(item => <tr key={item.id}>{cpeColumns.map(column => <td key={column} data-label={cpeColumnLabels[column]}>{column === 'name' ? <a className="cpe-name-link" href={`#/cpe/${encodeURIComponent(item.id)}/overview`} onClick={event => { event.preventDefault(); onSelectCpe(item.id) }}><span><strong>{item.name || item.title || item.id}</strong><small>{[item.manufacturer, item.model].filter(Boolean).join(' · ') || 'Modelo não informado'} · SN {item.serial || item.id}</small></span><ChevronRight size={15} /></a> : column === 'lastInform' && item[column] ? <time dateTime={item[column]} title={new Date(item[column]).toLocaleString('pt-BR')}>{new Date(item[column]).toLocaleString('pt-BR')}</time> : item[column] || <span className="cpe-field-empty">Não informado</span>}</td>)}</tr>)}
+        {rows.map(item => <tr key={item.id}>{cpeColumns.map(column => <td key={column} data-label={cpeColumnLabels[column]}>{column === 'name' ? <a className="cpe-name-link" href={cpeHash(item.id, 'overview', selectedManufacturer, selectedModel)} onClick={event => { event.preventDefault(); onSelectCpe(item.id) }}><span><strong>{item.name || item.title || item.id}</strong><small>{[item.manufacturer, item.model].filter(Boolean).join(' · ') || 'Modelo não informado'} · SN {item.serial || item.id}</small></span><ChevronRight size={15} /></a> : column === 'lastInform' && item[column] ? <time dateTime={item[column]} title={new Date(item[column]).toLocaleString('pt-BR')}>{new Date(item[column]).toLocaleString('pt-BR')}</time> : item[column] || <span className="cpe-field-empty">Não informado</span>}</td>)}</tr>)}
         {!listLoading && list?.items.length === 0 && <tr><td colSpan={cpeColumns.length} className="cpe-empty">Nenhuma CPE encontrada para estes filtros.</td></tr>}
         {listLoading && !list && <tr><td colSpan={cpeColumns.length} className="cpe-empty">Carregando CPEs…</td></tr>}
       </tbody></table></div><footer className="cpe-pagination"><span>Página {list?.page ?? page} de {Math.max(1, list?.pages ?? 1)}</span><div><button disabled={listLoading || !list || page <= 1} onClick={() => setPage(value => value - 1)}><ChevronLeft size={16} /> Anterior</button><button disabled={listLoading || !list || page >= list.pages} onClick={() => setPage(value => value + 1)}>Próxima <ChevronRight size={16} /></button></div></footer></section></div>

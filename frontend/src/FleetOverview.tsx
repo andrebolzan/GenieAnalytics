@@ -5,7 +5,7 @@ import './FleetOverview.css'
 const percent = new Intl.NumberFormat('pt-BR', { style: 'percent', maximumFractionDigits: 1 })
 const share = (count: number, total: number) => total ? percent.format(count / total) : '—'
 
-export default function FleetOverview({ rows, open }: { rows: Device[], open: () => void }) {
+export default function FleetOverview({ rows, open }: { rows: Device[], open: (manufacturer: string) => void }) {
   const [manufacturer, setManufacturer] = useState('')
   const [tag, setTag] = useState('')
   const [status, setStatus] = useState('')
@@ -16,7 +16,7 @@ export default function FleetOverview({ rows, open }: { rows: Device[], open: ()
 
   return <section className="fleet" id="manufacturers" aria-label="Parque de CPEs">
     <div className="fleet-controls">
-      <button onClick={open}>Inventário · {rows.length} CPEs ↗</button>
+      <button onClick={() => open(manufacturer)}>Inventário · {manufacturer || rows.length + ' CPEs'} ↗</button>
       <select aria-label="Fabricante" value={manufacturer} onChange={e => setManufacturer(e.target.value)}>
         <option value="">Todos os fabricantes</option>
         {brands.map(name => <option key={name}>{name}</option>)}

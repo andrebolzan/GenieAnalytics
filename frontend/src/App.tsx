@@ -1,3 +1,4 @@
+import { cpeHash, readCpeContext, parseAnalyticsHash, type MainPage, type InventoryKind } from './cpeRoute'
 import FleetOverview from "./FleetOverview"
 import { qaFleet, type Device } from "./fleet"
 import { useCallback, useEffect, useMemo, useState } from 'react'
@@ -61,8 +62,7 @@ type SystemMetrics = {
   appUptimeSeconds: number
 }
 
-type InventoryKind = 'devices' | 'tasks' | 'faults' | 'virtualParameters'
-type MainPage = 'dashboard' | 'cpes' | 'map' | 'inventory' | 'reports'
+
 type InventoryList = {
   kind: InventoryKind
   page: number
@@ -80,24 +80,6 @@ const uptimeFormat = (value: number | null | undefined) => {
   return days ? `${days} d ${hours} h` : `${hours} h ${Math.floor((seconds % 3600) / 60)} min`
 }
 const inventoryTitles: Record<InventoryKind, string> = { devices: 'Lista de CPEs', tasks: 'Lista de Tasks', faults: 'Lista de Faults', virtualParameters: 'Lista de Virtual Parameters' }
-const cpeTabs = new Set(['overview', 'cpu', 'wifi-analysis', 'reboots', 'timeline', 'clients', 'diagnostic', 'history', 'configuration', 'logins', 'neighbors', 'wifi'])
-
-function parseAnalyticsHash(hash: string) {
-  const parts = hash.replace(/^#\/?/, '').split('/').filter(Boolean)
-  if (parts[0] === 'cpe' && parts[1]) {
-    let id = parts[1]
-    try { id = decodeURIComponent(id) } catch { /* hash inválido cai no identificador literal */ }
-    return { page: 'cpes' as MainPage, cpeId: id, cpeTab: cpeTabs.has(parts[2]) ? parts[2] : 'overview', inventoryKind: null as InventoryKind | null }
-  }
-  if (parts[0] === 'inventory' && ['devices', 'tasks', 'faults', 'virtualParameters'].includes(parts[1])) {
-    return { page: 'inventory' as MainPage, cpeId: '', cpeTab: 'overview', inventoryKind: parts[1] as InventoryKind }
-  }
-  if (parts[0] === 'cpes') return { page: 'cpes' as MainPage, cpeId: '', cpeTab: 'overview', inventoryKind: null }
-  if (parts[0] === 'map') return { page: 'map' as MainPage, cpeId: '', cpeTab: 'overview', inventoryKind: null }
-  if (parts[0] === 'reports') return { page: 'reports' as MainPage, cpeId: '', cpeTab: 'overview', inventoryKind: null }
-  return { page: 'dashboard' as MainPage, cpeId: '', cpeTab: 'overview', inventoryKind: null }
-}
-
 function App() {
   const initialRoute = parseAnalyticsHash(window.location.hash)
   const [overview, setOverview] = useState<Overview | null>(null)
@@ -137,8 +119,12 @@ function App() {
   const [activePage, setActivePage] = useState<MainPage>(initialRoute.page)
   const [selectedCpeId, setSelectedCpeId] = useState(initialRoute.cpeId)
   const [selectedCpeTab, setSelectedCpeTab] = useState(initialRoute.cpeTab)
-  const [manufacturerFilterRequest, setManufacturerFilterRequest] = useState<{ manufacturer: string; nonce: number } | null>(null)
-  const [mapFocusId, setMapFocusId] = useState('')
+  const [listRevision, setListRevision] = useState(0)
+  const [context, setContext] = useState(() => readCpeContext(window.location.hash))
+  const openMap = (focus = '') => {
+    setContext(previous => ({ ...previous, focus }))
+    setActivePage('map')
+  }
   const [theme, setTheme] = useState<'current' | 'netbox' | 'gacs'>(() => {
     try {
       const saved = localStorage.getItem('genieacs-analytics-theme')
@@ -153,6 +139,7 @@ function App() {
   useEffect(() => {
     const syncFromLocation = () => {
       const route = parseAnalyticsHash(window.location.hash)
+      setContext(readCpeContext(window.location.hash))
       setActivePage(route.page)
       setSelectedCpeId(route.cpeId)
       setSelectedCpeTab(route.cpeTab)
@@ -165,13 +152,14 @@ function App() {
 
   useEffect(() => {
     let hash = '#dashboard'
-    if (activePage === 'cpes') hash = selectedCpeId ? `#/cpe/${encodeURIComponent(selectedCpeId)}/${selectedCpeTab}` : '#/cpes'
-    else if (activePage === 'map') hash = '#/map'
+    if (activePage === 'cpes' || activePage === 'map') {
+      hash = cpeHash(selectedCpeId, selectedCpeTab, context.manufacturer, context.model, activePage === 'map' ? context.focus : undefined)
+    }
     else if (activePage === 'reports') hash = '#/reports'
     else if (activePage === 'inventory' && inventoryDialog) hash = `#/inventory/${inventoryDialog.kind}`
     else if (activePage === 'dashboard') hash = '#/dashboard'
     if (window.location.hash !== hash) window.history.pushState({ analytics: true }, '', `${window.location.pathname}${window.location.search}${hash}`)
-  }, [activePage, selectedCpeId, selectedCpeTab, inventoryDialog])
+  }, [activePage, selectedCpeId, selectedCpeTab, inventoryDialog, context])
 
 
   const loadDashboard = useCallback(async () => {
@@ -229,7 +217,8 @@ function App() {
 
   const openManufacturerCpes = useCallback((manufacturer: string) => {
     setSelectedCpeId('')
-    setManufacturerFilterRequest({ manufacturer, nonce: Date.now() })
+    setListRevision(value => value + 1)
+    setContext({ manufacturer, model: '', focus: '' })
     setActivePage('cpes')
   }, [])
 
@@ -502,7 +491,7 @@ function App() {
           <nav className="side-nav netbox-navigation" aria-label="Navegação do inventário">
             <button className={`nav-item ${activePage === 'dashboard' ? 'active' : ''}`} onClick={() => setActivePage('dashboard')}><LayoutDashboard size={16} /> Visão geral</button>
             <details className="nav-group" open><summary><Router size={15} /> Inventário <ChevronRight size={14} /></summary><div>
-              <button className={`nav-item ${activePage === 'cpes' ? 'active' : ''}`} onClick={() => { setSelectedCpeId(''); setManufacturerFilterRequest({ manufacturer: '', nonce: Date.now() }); setActivePage('cpes') }}>CPEs</button>
+              <button className={`nav-item ${activePage === 'cpes' ? 'active' : ''}`} onClick={() => openManufacturerCpes('')}>CPEs</button>
               <button className={`nav-item ${activePage === 'inventory' && inventoryDialog?.kind === 'devices' ? 'active' : ''}`} onClick={() => openInventoryList('devices', 'Lista de CPEs')}>Dados GenieACS</button>
             </div></details>
             <details className="nav-group" open><summary><Server size={15} /> Operação <ChevronRight size={14} /></summary><div>
@@ -511,7 +500,7 @@ function App() {
               <button className={`nav-item ${activePage === 'inventory' && inventoryDialog?.kind === 'virtualParameters' ? 'active' : ''}`} onClick={() => openInventoryList('virtualParameters', 'Virtual Parameters')}>Virtual Parameters</button>
             </div></details>
             <details className="nav-group" open><summary><MapPinned size={15} /> Análise <ChevronRight size={14} /></summary><div>
-              <button className={`nav-item ${activePage === 'map' ? 'active' : ''}`} onClick={() => setActivePage('map')}>Mapa</button>
+              <button className={`nav-item ${activePage === 'map' ? 'active' : ''}`} onClick={() => openMap()}>Mapa</button>
               <button className={`nav-item ${activePage === 'reports' ? 'active' : ''}`} onClick={() => setActivePage('reports')}>Relatórios</button>
             </div></details>
           </nav>
@@ -521,9 +510,9 @@ function App() {
         </> : theme === 'gacs' ? <>
           <nav className="side-nav gacs-navigation" aria-label="Navegação principal">
             <button className={`nav-item ${activePage === 'dashboard' ? 'active' : ''}`} onClick={() => setActivePage('dashboard')}><LayoutDashboard size={16} /> Painel</button>
-            <button className={`nav-item ${activePage === 'cpes' ? 'active' : ''}`} onClick={() => { setSelectedCpeId(''); setManufacturerFilterRequest({ manufacturer: '', nonce: Date.now() }); setActivePage('cpes') }}><Router size={16} /> Dispositivos</button>
+            <button className={`nav-item ${activePage === 'cpes' ? 'active' : ''}`} onClick={() => openManufacturerCpes('')}><Router size={16} /> Dispositivos</button>
             <button className={`nav-item ${activePage === 'inventory' && inventoryDialog?.kind === 'tasks' ? 'active' : ''}`} onClick={() => openInventoryList('tasks', 'Lista de Tasks')}><Server size={16} /> Tasks</button>
-            <button className={`nav-item ${activePage === 'map' ? 'active' : ''}`} onClick={() => setActivePage('map')}><MapPinned size={16} /> Mapa</button>
+            <button className={`nav-item ${activePage === 'map' ? 'active' : ''}`} onClick={() => openMap()}><MapPinned size={16} /> Mapa</button>
             <button className={`nav-item ${activePage === 'reports' ? 'active' : ''}`} onClick={() => setActivePage('reports')}><FileBarChart2 size={16} /> Relatórios</button>
           </nav>
           <div className="gacs-account-nav">
@@ -535,9 +524,9 @@ function App() {
           <div className="side-label">MONITORAMENTO</div>
           <nav className="side-nav gaos-navigation">
             <button className={`nav-item ${activePage === 'dashboard' ? 'active' : ''}`} onClick={() => setActivePage('dashboard')}><LayoutDashboard size={17} /> Painel CPE</button>
-            <button className={`nav-item ${activePage === 'cpes' ? 'active' : ''}`} onClick={() => { setSelectedCpeId(''); setManufacturerFilterRequest({ manufacturer: '', nonce: Date.now() }); setActivePage('cpes') }}><Router size={17} /> CPEs</button>
+            <button className={`nav-item ${activePage === 'cpes' ? 'active' : ''}`} onClick={() => openManufacturerCpes('')}><Router size={17} /> CPEs</button>
             <button className={`nav-item ${activePage === 'inventory' && inventoryDialog?.kind === 'tasks' ? 'active' : ''}`} onClick={() => openInventoryList('tasks', 'Lista de Tasks')}><Server size={17} /> Tasks</button>
-            <button className={`nav-item ${activePage === 'map' ? 'active' : ''}`} onClick={() => setActivePage('map')}><MapPinned size={17} /> Mapa</button>
+            <button className={`nav-item ${activePage === 'map' ? 'active' : ''}`} onClick={() => openMap()}><MapPinned size={17} /> Mapa</button>
             <button className={`nav-item ${activePage === 'reports' ? 'active' : ''}`} onClick={() => setActivePage('reports')}><FileBarChart2 size={17} /> Relatórios</button>
           </nav>
           <div className="side-label secondary-label">SISTEMA</div>
@@ -602,10 +591,10 @@ function App() {
             </div>
           )}
 
-          {fleet ? <FleetOverview rows={fleet} open={() => openManufacturerCpes("")} /> : <>
+          {fleet ? <FleetOverview rows={fleet} open={openManufacturerCpes} /> : <>
           <div className="section-caption gaos-section-caption"><span>INVENTÁRIO</span><i /></div>
           <div className="dashboard-kpis gaos-kpi-grid">
-            <StatCard className="stat-card-devices" icon={<Wifi />} label="CPEs identificadas" value={cpeInventoryCount} accent="purple" loading={loading} detail="Abrir inventário" onClick={() => { setSelectedCpeId(''); setManufacturerFilterRequest({ manufacturer: '', nonce: Date.now() }); setActivePage('cpes') }} />
+            <StatCard className="stat-card-devices" icon={<Wifi />} label="CPEs identificadas" value={cpeInventoryCount} accent="purple" loading={loading} detail="Abrir inventário" onClick={() => openManufacturerCpes('')} />
             <StatCard icon={<Server />} label="Tasks" value={overview?.inventory.tasks} accent="blue" loading={loading} detail="Ver fila GenieACS" onClick={() => openInventoryList('tasks', 'Lista de Tasks')} />
             <StatCard icon={<AlertTriangle />} label="Faults" value={overview?.inventory.faults} accent="orange" loading={loading} detail="Ver falhas reportadas" onClick={() => openInventoryList('faults', 'Lista de Faults')} />
             <StatCard icon={<Zap />} label="Virtual Parameters" value={overview?.inventory.virtualParameters} accent="pink" loading={loading} detail="Ver parâmetros virtuais" onClick={() => openInventoryList('virtualParameters', 'Lista de Virtual Parameters')} />
@@ -734,15 +723,17 @@ function App() {
         </section>}
 
         {(activePage === 'cpes' || activePage === 'map') && <CpeWorkspace
+          key={listRevision}
           view={activePage}
           role={role}
-          manufacturerFilterRequest={manufacturerFilterRequest}
+          filters={context}
+          onFilterChange={(manufacturer, model) => setContext({ manufacturer, model, focus: '' })}
           selectedCpeId={selectedCpeId}
-          mapFocusId={mapFocusId}
+          mapFocusId={context.focus}
           selectedCpeTab={selectedCpeTab}
           onSelectCpe={id => { setSelectedCpeId(id); setSelectedCpeTab('overview') }}
           onCpeTabChange={setSelectedCpeTab}
-          onOpenMap={id => { setMapFocusId(id || ''); setActivePage('map') }}
+          onOpenMap={openMap}
           onOpenCpe={id => { setSelectedCpeId(id); setSelectedCpeTab('overview'); setActivePage('cpes') }}
         />}
 
