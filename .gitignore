@@ -1,10 +1,26 @@
+# GenieACS Analytics - .gitignore
+
+# Dependências
 node_modules/
-**/node_modules/
-**/dist/
-.env
-.env.*
-!.env.example
+backend/node_modules/
+frontend/node_modules/
+
+# Build
+dist/
+frontend/dist/
+
+# Logs e Dados locais
 *.log
-*.zip
-*.tar.gz
+mongo_data/
+history_data/
 .DS_Store
+
+# Variáveis de ambiente (Segurança!)
+.env
+.env.local
+.env.development.local
+.env.test.local
+.env.production.local
+
+# Docker local state
+docker-compose.override.yml
