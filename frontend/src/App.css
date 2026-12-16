@@ -689,7 +689,19 @@
 .reports-results .cpe-table { min-width:640px; }
 .theme-netbox .reports-label,.theme-netbox .reports-fields legend,.theme-netbox .reports-fields label,.theme-netbox .reports-saved-open { color:#263b4b; }
 .theme-netbox .reports-label input,.theme-netbox .reports-label select,.theme-netbox .reports-save-row input { color:#1c2d3a; background:#fff; }
+.lifecycle-summary { margin:0 0 22px; }
+.lifecycle-summary-grid { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:10px; }
+.lifecycle-metric { min-width:0; display:flex; flex-direction:column; gap:8px; padding:14px; border:1px solid var(--line,#393446); border-radius:10px; background:var(--surface,#171522); }
+.lifecycle-metric>span { min-height:30px; color:var(--muted,#a9a5b8); font-size:11px; line-height:1.4; }
+.lifecycle-metric>strong { color:var(--text,#eeeaf6); font-size:26px; line-height:1; }
+.lifecycle-metric>small { color:var(--muted,#a9a5b8); font-size:10px; line-height:1.35; }
+.lifecycle-online { border-top:2px solid #48b78a; }.lifecycle-new { border-top:2px solid #53a9da; }.lifecycle-abandoned { border-top:2px solid #d29b58; }.lifecycle-returned { border-top:2px solid #9d7cda; }.lifecycle-archived { border-top:2px solid #81808e; }
+.lifecycle-summary-note { margin:9px 2px 0; color:var(--muted,#a9a5b8); font-size:10px; }
+.theme-netbox .lifecycle-metric { background:#fff; border-color:#d5dee4; }.theme-netbox .lifecycle-metric>span,.theme-netbox .lifecycle-metric>small,.theme-netbox .lifecycle-summary-note { color:#627687; }.theme-netbox .lifecycle-metric>strong { color:#1d3240; }
+.theme-gacs .lifecycle-metric { background:#0d2530; border-color:#1c4652; }
 @media(max-width:900px){.reports-layout{grid-template-columns:1fr}.reports-saved{order:-1}}
+@media(max-width:1000px){.lifecycle-summary-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:650px){.lifecycle-summary-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.lifecycle-metric{padding:12px}.lifecycle-metric>strong{font-size:23px}}
 @media(max-width:560px){.reports-builder,.reports-saved,.reports-results{padding:15px}.reports-filter-grid,.reports-fields{grid-template-columns:1fr}.reports-actions{flex-wrap:wrap}.reports-actions button{flex:1}.reports-results .cpe-table-scroll{max-width:calc(100vw - 42px)}}
 
 /* Workspace de CPE: telas navegáveis sem saltos entre âncoras do painel */

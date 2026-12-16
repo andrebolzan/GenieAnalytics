@@ -113,3 +113,12 @@ Para garantir uma navegação intuitiva, o Codex deve seguir estas separações 
 - A sugestão de modal no estilo GACS foi substituída pela preferência explícita do dono: ficha em página/guia, sem janela modal.
 - A navegação da CPE deve refletir SN e guia na URL para deep link e voltar/avançar.
 - A guia **Histórico** contém apenas eventos de ciclo de vida; **Configuração** reúne parâmetros atuais permitidos e diff seguro de 7 dias.
+
+
+## Notas de revisão local — 16/12/2026
+
+- Tag local v0.9.1-preview: reset de navegação e UX CPE, sem modal.
+- Tag local v0.9.2-preview: relatório read-only allowlisted, preview/CSV e saved reports por usuário em PostgreSQL.
+- v0.9.3-preview em fechamento: abandono usa o último Inform da CPE, KPIs lifecycle no dashboard e eventos idempotentes; validação apenas com PostgreSQL local e fixture sintética.
+- A coleta real pelo ACS não ficou disponível: SSH ao endereço fornecido expirou. Não houve dump/import de dados reais.
+- Redis, APIs/processos separados e instalador Git continuam pendentes; Redis deve depender de medição em volume representativo.

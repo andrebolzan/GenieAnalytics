@@ -1,6 +1,6 @@
 # Roadmap Final — GenieACS Analytics
 **Versão Consolidada:** 16/12/2026  
-**Status Atual:** v0.9.2-preview local aprovada (build, smoke API/UI e CSV); ACS real pendente
+**Status Atual:** v0.9.3-preview local aprovada (build, smoke, reports e lifecycle); ACS real pendente
 
 ## 1. Visão Geral
 Este roadmap consolida as metas das versões v0.6 a v0.9, integrando a experiência visual do GACS-Dashboard com a robustez do GenieACS Analytics. O foco mudou de simples inventário para análise de ambiente e ciclo de vida da CPE.
@@ -12,7 +12,7 @@ Este roadmap consolida as metas das versões v0.6 a v0.9, integrando a experiên
 - [x] **Geolocalização:** Integração com ViaCEP e cadastro manual de coordenadas.
 - [x] **Segurança:** Implementação de ACLs específicas para o Mapa e rotas administrativas.
 
-## 3. Fase Atual: v0.9.1-preview (Estabilização e Fluxos CPE)
+## 3. v0.9.1-preview concluída: estabilização e fluxos CPE
 - [x] **Ciclo de Vida (Lifecycle):** Implementar detecção automática de Abandono (>7 dias offline) e Retorno.
 - [x] **Histórico de Identidade:** Registro persistente de mudanças de MAC e Login (PPPoE/Identificador).
 - [x] **Diff de Configuração:** Snapshot de parâmetros com janela padrão de 7 dias e filtro conservador de dados sensíveis/voláteis; DNS permanece conforme a decisão do `AGENTS.md`.
@@ -65,3 +65,11 @@ Foi implementado no código local um construtor read-only sobre as coleções pe
 
 
 **Resultado:** a imagem local `genieacs-analytics:v0.9.2-preview` e o navegador usam o construtor de relatórios; health Mongo/Postgres e login development continuam funcionando. Redis e separação física frontend/API não fazem parte deste checkpoint.
+
+
+## 9. Resumo de ciclo de vida v0.9.3-preview
+
+A regra de abandono agora usa `last_inform` e gera somente um evento até retorno; arquivamento considera ausência confirmada do inventário por mais de 30 dias. Dashboard usa contagens PostgreSQL e não mistura métricas do host. Caso sintético confirmou thresholds/idempotência e foi removido. A base operacional real não foi acessada: SSH expirou e o workspace não tinha dump.
+
+
+Redis e separação física API/frontend permanecem explicitamente no backlog posterior. A medição de cache precisa ocorrer com volume representativo; não foi simulada com a fixture unitária.

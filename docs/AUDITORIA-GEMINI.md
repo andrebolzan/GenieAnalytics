@@ -3,7 +3,7 @@
 **Auditor:** Gemini (Arquiteto Revisor & QA)
 
 ## 1. Status do Ambiente e Execução
-- **Aplicação:** Ambiente local Docker, porta `8030`; a revisão do código v0.9.1-preview aguarda a build integrada única.
+- **Aplicação:** Ambiente local Docker, porta `8030`; v0.9.3-preview passou pela build integrada e smoke local; sem acesso ACS real.
 - **Backend:** Node.js (Fastify) com PostgreSQL (Histórico) e MongoDB (Operacional).
 - **Frontend:** React + Vite + ECharts.
 - **Portas:** 8030 (Proxy/Web), 127.0.0.1:5433 (PostgreSQL), 127.0.0.1:27019 (MongoDB).
@@ -44,12 +44,12 @@
 7. [x] **Migração inicial em banco descartável:** URI sintética legada migrou para envelope criptografado; credenciais não apareceram em texto claro e o banco temporário foi removido.
 
 ---
-**Nota de Continuidade:** O trabalho está na prévia v0.9.1. As mudanças estão sendo agrupadas antes de uma única recriação do serviço Docker. A validação local não representa validação contra ACS real.
+**Nota de Continuidade:** v0.9.1, v0.9.2 e v0.9.3 foram registrados em checkpoints locais. Build e recriação foram agrupadas por entrega coesa; validação local não representa validação contra ACS real.
 
 **Correção de direção:** a sugestão de modal/side-panel para ficha GACS conflita com a orientação explícita do dono, que considera a janela incômoda e quer páginas/guias com SN clicável. A ficha dedicada sem modal prevalece. As guias devem ser refletidas na URL para deep link e voltar/avançar.
 
 
-**Decisões desta sessão:** `admin/admin` é somente para Compose local com `APP_MODE=development`; produção não recebe essa credencial. Build/smoke local, migração descartável e relatórios API/UI passaram. Haverá commit/tag local; sem push nem teste ACS real.
+**Decisões desta sessão:** `admin/admin` é somente para Compose local com `APP_MODE=development`; produção não recebe essa credencial. Build/smoke local, migração descartável, relatórios API/UI e lifecycle passaram. O commit/tag v0.9.3 local está pendente; sem push nem teste ACS real. A tentativa SSH expirou e nenhuma base real foi copiada.
 
 
-**Revisão v0.9.2:** relatório visual usa os quatro catálogos allowlisted com limite/timeout, preview, grouping, CSV e definição por usuário em PostgreSQL. Validação local incluiu agrupamento real da fixture e fluxo UI salvar/abrir/remover. Redis fica condicionado à medição de desempenho com volume representativo.
+**Revisão v0.9.3:** abandono usa último Inform e não duplica eventos; retorno permite novo ciclo; arquivamento aguarda 30 dias de ausência. KPIs PostgreSQL aparecem no dashboard. Build/API/Chromium e thresholds sintéticos passaram.

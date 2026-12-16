@@ -282,11 +282,12 @@ export async function checkCpeAbandonmentAndArchiving() {
   const abandonedRows = await sql`
     WITH to_abandon AS (
       SELECT sn FROM cpe_current_state
-      WHERE observed_at < NOW() - (${abandonmentDays} * INTERVAL '1 day')
+      WHERE COALESCE(last_inform,observed_at) < NOW() - (${abandonmentDays} * INTERVAL '1 day')
+      AND (in_inventory=FALSE OR online=FALSE)
       AND NOT EXISTS (
-        SELECT 1 FROM cpe_lifecycle_events
-        WHERE sn=cpe_current_state.sn AND event_type='abandoned'
-        AND occurred_at > cpe_current_state.observed_at
+        SELECT 1 FROM cpe_lifecycle_events abandoned
+        WHERE abandoned.sn=cpe_current_state.sn AND abandoned.event_type='abandoned'
+        AND NOT EXISTS (SELECT 1 FROM cpe_lifecycle_events returned WHERE returned.sn=abandoned.sn AND returned.event_type='returned' AND returned.occurred_at > abandoned.occurred_at)
       )
     )
     INSERT INTO cpe_lifecycle_events (sn,event_type,occurred_at,details)
@@ -308,6 +309,21 @@ export async function checkCpeAbandonmentAndArchiving() {
     RETURNING sn`;
 
   return { abandoned: abandonedRows.length, archived: archivedRows.length };
+}
+
+export async function getCpeLifecycleSummary() {
+  if (!sql) throw new Error("Banco PostgreSQL do Analytics não configurado.");
+  const [state] = await sql`SELECT
+    count(*)::int AS tracked,
+    count(*) FILTER (WHERE in_inventory=TRUE AND online=TRUE)::int AS online,
+    count(*) FILTER (WHERE COALESCE(last_inform,observed_at) < NOW() - INTERVAL '7 days' AND (in_inventory=FALSE OR online=FALSE) AND NOT (in_inventory=FALSE AND observed_at < NOW() - INTERVAL '30 days'))::int AS abandoned,
+    count(*) FILTER (WHERE in_inventory=FALSE AND observed_at < NOW() - INTERVAL '30 days')::int AS archived
+    FROM cpe_current_state`;
+  const [events] = await sql`SELECT
+    count(DISTINCT sn) FILTER (WHERE event_type='first_seen' AND occurred_at >= NOW() - INTERVAL '24 hours')::int AS new_24h,
+    count(DISTINCT sn) FILTER (WHERE event_type='returned' AND occurred_at >= NOW() - INTERVAL '7 days')::int AS returned_7d
+    FROM cpe_lifecycle_events`;
+  return { ...state, ...events, abandonmentDays: 7, archiveDays: 30 };
 }
 
 export async function getCpeCurrentState(sn) {

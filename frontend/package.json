@@ -1,7 +1,7 @@
 {
   "name": "genieacs-analytics-frontend",
   "private": true,
-  "version": "0.9.2-preview",
+  "version": "0.9.3-preview",
   "type": "module",
   "scripts": {
     "dev": "vite",

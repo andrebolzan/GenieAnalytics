@@ -20,9 +20,9 @@ Prevalece sobre a especificação v3 e o plano v0.8 onde houver conflito.
 - Coleta a cada 50 minutos, sem forçar coleta na CPE.
 - Endereço: CEP por consulta, posição confirmada ou ajustada manualmente.
 
-## Estado atual: prévia local v0.9.2
+## Estado atual: prévia local v0.9.3
 
-Os arquivos de referência originalmente citados para a v0.9 (`backend/src/cpe.mjs`, `frontend/src/CpePage.tsx` e `instalar-v09.sh`) não existem neste checkout. A branch ativa é `codex/v0.8.0`; os requisitos foram adaptados aos arquivos atuais e estão sendo fechados como prévia local `0.9.2-preview`. Não houve instalação no ACS nem pacote de produção.
+Os arquivos de referência originalmente citados para a v0.9 (`backend/src/cpe.mjs`, `frontend/src/CpePage.tsx` e `instalar-v09.sh`) não existem neste checkout. A branch ativa é `codex/v0.8.0`; os requisitos foram adaptados aos arquivos atuais e estão sendo fechados como prévia local `0.9.3-preview`. Não houve instalação no ACS nem pacote de produção.
 
 No Compose `APP_MODE=development`, o login local é `admin` / `admin`. A sobrescrita de senha fica condicionada ao modo development e não se aplica ao instalador ACS; o build integrado confirmou o login local.
 
@@ -40,15 +40,18 @@ No Compose local, `ANALYTICS_HISTORY_URL` aponta para PostgreSQL `_dev`; MongoDB
 
 **v0.9.2-preview validada localmente:** construtor read-only de relatórios para 4 catálogos; campos, busca, filtros, ordenação, agrupamento, preview 1.000 linhas, CSV e definições por usuário. Build Docker, smoke HTTP e UI Chromium desktop/mobile passaram. Persistência de relatório usa PostgreSQL. Dados operacionais locais continuam fixture sintética.
 
-**Não validado:** MongoDB ACS real, instalação remota, comportamento por modelos/firmwares reais, OUI atualizado, carga >1000 CPEs e coleta real após 50 minutos. O saneamento/migração foi exercitado apenas com bancos e URIs sintéticos locais.
+**v0.9.3-preview validada localmente:** abandono usa `last_inform`, sem eventos repetidos; retorno encerra estado abandonado; arquivamento ocorre após 30 dias fora do inventário. Dashboard exibe acompanhadas/online/novas/abandonadas/retornadas/arquivadas. Build, API e casos PostgreSQL sintéticos passaram.
+
+**Não validado:** MongoDB ACS real, instalação remota, comportamento por modelos/firmwares reais, OUI atualizado, carga >1000 CPEs e coleta real após 50 minutos. Tentativas SSH ao ACS expiraram; nenhum dump real foi carregado. Migração/saneamento/lifecycle foram exercitados somente com dados sintéticos locais.
 
 ## Pendente (linha v0.9+)
 1. Revisar visual e clareza das guias com operadores e validar paths por fabricante/modelo em ACS de teste autorizado.
 2. Confirmar RSSI/OUI por fabricante antes de classificar sinal ou fabricante de cliente.
 3. Validar coleta com amostras reais após 50 minutos em ambiente autorizado.
-4. Implementar Redis/cache somente após medir ganho em base representativa.
-5. Separar API/frontend e validar contrato antes de implantação.
-6. Registrar versões por commit/tag Git local; gerar pacote apenas quando solicitado.
+4. Validar o resumo lifecycle e abandono por último Inform com estados sintéticos; depois taguear a revisão.
+5. Implementar Redis/cache somente após medir ganho em base representativa.
+6. Separar API/frontend e validar contrato antes de implantação.
+7. Registrar versões por commit/tag Git local; gerar pacote apenas quando solicitado.
 5. Redis, separação física de API/frontend e instalador Git permanecem no roadmap futuro.
 
 ## Pontos a conferir

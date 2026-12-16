@@ -44,6 +44,8 @@ type Quality = {
   }
 }
 
+type LifecycleSummary = { tracked: number; online: number; abandoned: number; archived: number; new_24h: number; returned_7d: number; abandonmentDays: number; archiveDays: number }
+
 type SystemMetrics = {
   collectedAt: string
   cpuCount: number
@@ -90,6 +92,7 @@ function App() {
   const [cpeInventoryCount, setCpeInventoryCount] = useState<number>()
   const [distribution, setDistribution] = useState<Distribution | null>(null)
   const [quality, setQuality] = useState<Quality | null>(null)
+  const [lifecycleSummary, setLifecycleSummary] = useState<LifecycleSummary | null>(null)
   const [systemMetrics, setSystemMetrics] = useState<SystemMetrics | null>(null)
   const [systemHistory, setSystemHistory] = useState<{ time: string; cpu: number | null; ram: number }[]>([])
   const [inventoryDialog, setInventoryDialog] = useState<{ kind: InventoryKind; title: string } | null>(() => initialRoute.inventoryKind ? { kind: initialRoute.inventoryKind, title: inventoryTitles[initialRoute.inventoryKind] } : null)
@@ -165,13 +168,14 @@ function App() {
         fetch('/analytics/api/distribution'),
         fetch('/analytics/api/data-quality'),
         fetch('/analytics/api/inventory/devices?page=1&limit=1&search='),
+        fetch('/analytics/api/cpes/lifecycle-summary'),
       ])
 
       if (responses.some((response) => !response.ok)) {
         throw new Error('A API retornou uma resposta inválida.')
       }
 
-      const [overviewData, distributionData, qualityData, cpeInventoryData] = await Promise.all(
+      const [overviewData, distributionData, qualityData, cpeInventoryData, lifecycleData] = await Promise.all(
         responses.map((response) => response.json())
       )
 
@@ -179,6 +183,7 @@ function App() {
       setDistribution(distributionData)
       setQuality(qualityData)
       setCpeInventoryCount(cpeInventoryData.total)
+      setLifecycleSummary(lifecycleData)
       setLastUpdate(new Date())
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Falha ao consultar a API.')
@@ -501,7 +506,7 @@ function App() {
               <small>MongoDB · read-only</small>
             </div>
           </div>
-          <div className="version">{appName} · v0.9.2-preview</div>
+          <div className="version">{appName} · v0.9.3-preview</div>
           <button className="logout-button" onClick={() => void logout()}>
             Sair
           </button>
@@ -553,6 +558,18 @@ function App() {
               <StatCard className="stat-card-compact" icon={<Zap />} label="Virtual Parameters" value={overview?.inventory.virtualParameters} accent="pink" loading={loading} detail="Ver lista" onClick={() => openInventoryList('virtualParameters', 'Lista de Virtual Parameters')} />
             </div>
           </div>
+
+          <section className="lifecycle-summary" aria-label="Resumo do ciclo de vida das CPEs">
+            <div className="section-caption"><span>CICLO DE VIDA DAS CPEs</span><i /></div>
+            <div className="lifecycle-summary-grid">
+              <LifecycleMetric label="Online pelo último Inform" value={lifecycleSummary?.online} detail={`de ${numberFormat.format(lifecycleSummary?.tracked ?? 0)} acompanhadas`} tone="online" loading={loading} />
+              <LifecycleMetric label={`Novas nas últimas 24h`} value={lifecycleSummary?.new_24h} detail="Primeira aparição observada" tone="new" loading={loading} />
+              <LifecycleMetric label="Abandonadas" value={lifecycleSummary?.abandoned} detail={`Sem comunicação há mais de ${lifecycleSummary?.abandonmentDays ?? 7} dias`} tone="abandoned" loading={loading} />
+              <LifecycleMetric label="Retornaram nos últimos 7d" value={lifecycleSummary?.returned_7d} detail="Após ausência registrada" tone="returned" loading={loading} />
+              <LifecycleMetric label="Arquivadas" value={lifecycleSummary?.archived} detail={`Ausência de inventário por mais de ${lifecycleSummary?.archiveDays ?? 30} dias`} tone="archived" loading={loading} />
+            </div>
+            <p className="lifecycle-summary-note">Resumo calculado do histórico PostgreSQL. A classificação depende dos Inform recebidos pela CPE e da coleta read-only do inventário.</p>
+          </section>
 
           <div className="charts-grid" id="manufacturers">
             <section className="panel manufacturer-panel">
@@ -724,6 +741,14 @@ function App() {
       </main>
     </div>
   )
+}
+
+function LifecycleMetric({ label, value, detail, tone, loading }: { label: string; value?: number; detail: string; tone: string; loading: boolean }) {
+  return <article className={`lifecycle-metric lifecycle-${tone}`}>
+    <span>{label}</span>
+    <strong>{loading ? '—' : value == null ? '—' : numberFormat.format(value)}</strong>
+    <small>{detail}</small>
+  </article>
 }
 
 function StatCard({

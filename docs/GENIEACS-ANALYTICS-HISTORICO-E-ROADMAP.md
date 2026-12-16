@@ -1273,15 +1273,29 @@ O resumo da revisão Gemini e o registro UX foram copiados para `docs/AUDITORIA-
 Resultado do navegador: donut e atalho Top 5 abrem a lista filtrada por fabricante; SN abre ficha dedicada; Configuração/Histórico são guias URL-driven, Voltar restaura a guia anterior e Tasks abre página própria. A busca da guia Clientes mostrou corretamente o estado sem correspondências. O build reportou apenas chunk JavaScript acima de 500 KB; dependências auditadas no build sem vulnerabilidades.
 
 
-### 32. Construtor de relatórios v0.9.2-preview — em validação local
+### 32. Construtor de relatórios v0.9.2-preview — validado e tagueado localmente
 
 - [x] Permitir seleção allowlisted de campos para CPE, Tasks, Faults e Virtual Parameters.
 - [x] Adicionar busca, fabricante/modelo, janela de último Inform, limite, ordenação e agrupamento.
 - [x] Salvar/remover definições por usuário no PostgreSQL.
 - [x] Gerar CSV com escaping e proteção contra fórmulas.
 - [x] Limitar consulta Mongo a campos/projeções fixos, timeout de 15 s e no máximo 1.000 linhas por definição.
-- [x] Build integrada e smoke API/UI do construtor; `v0.9.2-preview` será registrada no Git local após a documentação final.
+- [x] Build integrada e smoke API/UI do construtor; registrada na tag Git local `v0.9.2-preview`.
 - [ ] Redis opcional, processos frontend/API separados e instalador Git seguem backlog posterior.
 
 
 Na validação v0.9.2: catálogo e preview responderam nos quatro conjuntos; agrupamento por fabricante trouxe Huawei=1 na fixture; campos não permitidos retornaram 400; busca com metacaractere literal não escapou do filtro; exportação CSV trouxe BOM UTF-8 e cabeçalhos agrupados. O fluxo Chromium salvou, abriu e excluiu relatório por usuário. Fixture de smoke foi removida.
+
+
+### 33. KPIs do ciclo de vida v0.9.3-preview — validação local aprovada
+
+- [x] Corrigir abandono para considerar `last_inform` da CPE (com fallback de observação), não a hora da varredura do Analytics.
+- [x] Evitar criar eventos `abandoned` repetidos e permitir novo ciclo depois de um evento `returned`.
+- [x] Expor agregados PostgreSQL de CPEs acompanhadas/online/novas/abandonadas/retornadas/arquivadas.
+- [x] Exibir o resumo no dashboard sem confundir métricas do host Analytics com métricas CPE.
+- [x] Executar build, smoke API/UI e testar thresholds com estado sintético descartável no PostgreSQL local; todos os registros do teste foram removidos.
+
+A coleta continua read-only no MongoDB e o arquivamento depende de inventário completo. O banco operacional de produção não foi acessado nesta revisão. Tag Git local `v0.9.3-preview` será criada após commit.
+
+
+A única tentativa de verificar a carga real via SSH ao endereço autorizado expirou em portas configurada e padrão. Não há dump no workspace; nenhum dado ACS foi copiado. O ambiente 8030 continua com fixtures sintéticas, sem sincronização.

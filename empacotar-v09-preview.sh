@@ -3,7 +3,7 @@ set -Eeuo pipefail
 
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 OUTPUT_DIR="${OUTPUT_DIR:-$(dirname -- "$ROOT")}"
-PACKAGE_NAME="genieacs-analytics-v0.9.2-preview"
+PACKAGE_NAME="genieacs-analytics-v0.9.3-preview"
 STAGE="$(mktemp -d)"
 trap 'rm -rf -- "$STAGE"' EXIT
 PACKAGE_DIR="$STAGE/$PACKAGE_NAME"
