@@ -191,8 +191,8 @@ export async function captureCpeSnapshot({ sn, genieacsId, manufacturer, model, 
 
 export async function markCpesMissingFromInventory(seenSns, duplicateSns) {
   if (!sql) return 0;
-  const seen = seenSns.size ? sql.array([...seenSns], "text") : sql`ARRAY[]::text[]`;
-  const duplicates = duplicateSns.size ? sql.array([...duplicateSns], "text") : sql`ARRAY[]::text[]`;
+  const seen = seenSns.size ? sql.array([...seenSns]) : sql`ARRAY[]::text[]`;
+  const duplicates = duplicateSns.size ? sql.array([...duplicateSns]) : sql`ARRAY[]::text[]`;
   const rows = await sql`WITH missing AS (
       UPDATE cpe_current_state SET online=FALSE,in_inventory=FALSE,observed_at=NOW()
       WHERE in_inventory=TRUE AND NOT (sn=ANY(${seen})) AND NOT (sn=ANY(${duplicates})) RETURNING sn
