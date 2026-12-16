@@ -1175,3 +1175,7 @@ Os cards CPEs, Tasks, Faults e Virtual Parameters abrem listas com busca e pagin
 ### 25. Direção corrigida pelo usuário — 15/12/2026
 
 O GACS-Dashboard é referência para a experiência e organização das telas, não somente para tema. O produto deve priorizar um dashboard de CPE, uma lista completa e navegável de CPEs e uma tela de detalhe individual; depois vêm mapa e histórico/telemetria CPE conforme esta especificação. O escopo atual inclui apenas CPE/ONT inventariada no GenieACS. BRAS, MikroTik, OLT, ODC/ODP, PON e sinal óptico não devem aparecer como entidades ou integrações. Tasks/Faults e métricas do host são recursos auxiliares e não devem substituir nem competir visualmente com o fluxo CPE.
+
+### 26. Objetivo do dashboard: ambiente e ciclo de vida da CPE
+
+O dashboard deve analisar o ambiente que a CPE reporta ao GenieACS e acompanhar sua trajetória ao longo do tempo. “Ambiente” abrange interfaces e rede local, DHCP, Wi-Fi e clientes conectados somente quando esses parâmetros existirem nos dados reais da CPE. “Ciclo de vida” abrange primeiro registro, identidade e mudanças relevantes (MAC, fabricante/modelo, firmware, login ou endereço quando disponíveis), períodos sem comunicação, retorno e arquivamento sem apagar histórico. Valores não reportados não podem ser inventados. Indicadores do host Analytics são auxiliares e não contam como métricas da CPE. O escopo segue exclusivo para CPE; BRAS/OLT e infraestrutura óptica permanecem fora.
