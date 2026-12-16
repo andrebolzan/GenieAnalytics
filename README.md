@@ -12,7 +12,7 @@ As listas de inventário exigem sessão autenticada e retornam somente campos de
 docker compose -p genieacs-analytics-v07 up -d --build
 ```
 
-- Dashboard local: `http://127.0.0.1:3081/analytics/`
+- Dashboard local: `http://127.0.0.1:3080/analytics/`
 - MongoDB local isolado: `127.0.0.1:27019`
 - `APP_MODE=development`; bancos terminam em `_dev`; conexão Mongo externa é bloqueada.
 - Registros de CPE do Compose são exemplos fictícios e estáticos. Não há sincronização com produção.

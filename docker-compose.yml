@@ -41,7 +41,7 @@ services:
       ANALYTICS_INITIAL_ADMIN_PASSWORD: Local-Admin@2026
       ANALYTICS_CONFIG_KEY: local_only_change_for_real_deployments
     ports:
-      - "127.0.0.1:3081:3080"
+      - "127.0.0.1:3080:3080"
     restart: unless-stopped
 
 volumes:
