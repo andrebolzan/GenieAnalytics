@@ -1,3 +1,4 @@
+import { trafficRates } from "./traffic.mjs";
 import { validRssi } from "./wifi-score.mjs";
 import postgres from "postgres";
 
@@ -48,6 +49,11 @@ export async function initHistoryStore() {
       preferences JSONB NOT NULL DEFAULT '{}'::jsonb,
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )`;
+  await sql`CREATE TABLE IF NOT EXISTS cpe_traffic_samples (
+    sn TEXT NOT NULL, sampled_at TIMESTAMPTZ NOT NULL, network TEXT NOT NULL,
+    source TEXT NOT NULL, direction TEXT NOT NULL, bytes NUMERIC(20,0) NOT NULL, uptime BIGINT,
+    PRIMARY KEY(sn, sampled_at, network, source, direction))`;
+  await sql`CREATE INDEX IF NOT EXISTS cpe_traffic_age ON cpe_traffic_samples(sampled_at)`;
   await sql`CREATE TABLE IF NOT EXISTS app_users (username TEXT PRIMARY KEY,salt TEXT NOT NULL,password_hash TEXT NOT NULL,role TEXT NOT NULL CHECK (role IN ('admin','viewer')),active BOOLEAN NOT NULL DEFAULT TRUE,must_change_password BOOLEAN NOT NULL DEFAULT TRUE,created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),created_by TEXT,updated_at TIMESTAMPTZ,updated_by TEXT,password_changed_at TIMESTAMPTZ)`;
   await sql`CREATE TABLE IF NOT EXISTS app_settings (setting_key TEXT PRIMARY KEY,value JSONB NOT NULL,updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),updated_by TEXT)`;
   await sql`CREATE TABLE IF NOT EXISTS mongo_connections (id TEXT PRIMARY KEY,name TEXT NOT NULL,database_name TEXT NOT NULL,uri_encrypted JSONB NOT NULL,source TEXT NOT NULL DEFAULT 'saved',env_key TEXT UNIQUE,active BOOLEAN NOT NULL DEFAULT FALSE,created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),updated_at TIMESTAMPTZ,updated_by TEXT)`;
@@ -291,6 +297,7 @@ export async function purgeOldHistoryData() {
   if (!sql) return;
   const retention = cpuSampleRetentionDays();
   const diffRetention = cpeDiffRetentionDays();
+  await sql`DELETE FROM cpe_traffic_samples WHERE sampled_at < NOW() - (${retention} * INTERVAL '1 day')`;
   await sql`DELETE FROM cpe_cpu_samples WHERE collected_at < NOW() - (${retention} * INTERVAL '1 day')`;
   await sql`DELETE FROM cpe_reboot_events WHERE detected_at < NOW() - (30 * INTERVAL '1 day')`;
   await sql`DELETE FROM cpe_wifi_site_survey_samples WHERE collected_at < NOW() - (7 * INTERVAL '1 day')`;
@@ -535,4 +542,17 @@ export async function purgeOldCpuSamples() {
 export async function closeHistoryStore() {
   if (sql) await sql.end({ timeout: 5 });
   sql = null;
+}
+
+export async function recordTraffic(sn, samples, uptime) {
+  if (!sql || !samples.length) return;
+  const rows = samples.map(sample => ({ sn, ...sample, uptime: uptime?.seconds ?? null }));
+  await sql`INSERT INTO cpe_traffic_samples ${sql(rows)} ON CONFLICT DO NOTHING`;
+}
+
+export async function getTraffic(sn, hours) {
+  const rows = await postgresClient()`SELECT sampled_at, network, source, direction, bytes::text, uptime::float8
+    FROM cpe_traffic_samples WHERE sn = ${sn} AND sampled_at >= NOW() - (${hours} * INTERVAL '1 hour')
+    ORDER BY sampled_at DESC, network, source, direction LIMIT 5001`;
+  return { items: trafficRates(rows.slice(0, 5000)), truncated: rows.length > 5000 };
 }

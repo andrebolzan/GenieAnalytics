@@ -1,3 +1,4 @@
+import { trafficProjection, trafficSamples } from "./traffic.mjs";
 import { calculateWifiScore, normalizeWifiClients } from "./wifi-score.mjs";
 import Fastify from "fastify";
 import { readFileSync, statfsSync } from "node:fs";
@@ -16,7 +17,7 @@ const app = Fastify({ logger: true, ...httpsOptions });
 
 
 import { installAuth, revokeSessions } from "./auth.mjs";
-import { captureCpeSnapshot, checkCpeAbandonmentAndArchiving, closeHistoryStore, compareCpeSnapshot, cpuSampleIntervalMs, cpuSampleRetentionDays, cpeDiffRetentionDays, deleteSavedReport, getCpeChanges, getCpeCurrentState, getCpeFirmwareInventory, getCpeLifecycle, getCpeLifecycleSummary, getCpeListProfile, getCpeLocations, getCpeLoginHistory, getCpeNeighbors, getCpeReboots, getCpeSnapshots, getCpeStabilitySummary, getCpeTimeline, getCpeWifiChannelHistory, getCpeWifiClients, getCpeWifiSiteSurvey, getCpeWifiSummary, getCpuSamples, historyAvailable, initHistoryStore, listSavedReports, markCpesMissingFromInventory, pingHistoryStore, purgeOldHistoryData, recordCpuSample, sanitizeSnapshotFields, saveCpeListProfile, saveCpeLocation, saveReport } from "./history.mjs";
+import { getTraffic, recordTraffic, captureCpeSnapshot, checkCpeAbandonmentAndArchiving, closeHistoryStore, compareCpeSnapshot, cpuSampleIntervalMs, cpuSampleRetentionDays, cpeDiffRetentionDays, deleteSavedReport, getCpeChanges, getCpeCurrentState, getCpeFirmwareInventory, getCpeLifecycle, getCpeLifecycleSummary, getCpeListProfile, getCpeLocations, getCpeLoginHistory, getCpeNeighbors, getCpeReboots, getCpeSnapshots, getCpeStabilitySummary, getCpeTimeline, getCpeWifiChannelHistory, getCpeWifiClients, getCpeWifiSiteSurvey, getCpeWifiSummary, getCpuSamples, historyAvailable, initHistoryStore, listSavedReports, markCpesMissingFromInventory, pingHistoryStore, purgeOldHistoryData, recordCpuSample, sanitizeSnapshotFields, saveCpeListProfile, saveCpeLocation, saveReport } from "./history.mjs";
 import { activateMongoConnection, activeMongoConnection, controlMigrationComplete, createAppUser, deleteMongoConnection, getAppSetting, getMapAclRows, getMongoConnection, getUserResourceAcl, initializeControlStore, insertMongoConnection, listAppUsers, listMongoConnections, resetAppUserPassword, saveAppSetting, saveUserResourceAcl, updateAppUser, updateAppUserPassword, updateMongoConnection } from "./control.mjs";
 
 const PORT = Number(process.env.PORT || 3080);
@@ -918,7 +919,7 @@ async function collectCpeCpuSnapshots() {
     { $group: { _id: "$_deviceId._SerialNumber", count: { $sum: 1 } } },
     { $match: { count: { $gt: 1 } } }, { $project: { _id: 1 } }
   ], { maxTimeMS: 30000 }).toArray()).map(item => item._id));
-  const cursor = database.collection("devices").find({ "_deviceId._SerialNumber": { $type: "string", $ne: "" } }, { projection: CPE_DETAIL_PROJECTION })
+  const cursor = database.collection("devices").find({ "_deviceId._SerialNumber": { $type: "string", $ne: "" } }, { projection: { ...CPE_DETAIL_PROJECTION, ...trafficProjection } })
     .sort({ _id: 1 }).batchSize(200).maxTimeMS(120000);
   let scanned = 0, sampled = 0, snapshots = 0, skippedSerial = 0;
   const seenSns = new Set();
@@ -937,6 +938,7 @@ async function collectCpeCpuSnapshots() {
       wifiChannels: detail.wifiChannels, wifiSiteSurvey: detail.wifiSiteSurvey
     });
     snapshots++;
+    await recordTraffic(detail.serial, trafficSamples(document, Date.now(), staleAfterMs), detail.uptimeMetric);
     if (!detail.cpu?.timestamp) continue;
     const parameterTime = new Date(detail.cpu.timestamp);
     if (Number.isNaN(parameterTime.getTime()) || Date.now() - parameterTime.getTime() > staleAfterMs) continue;
@@ -1075,6 +1077,22 @@ app.get("/analytics/api/cpes/:id/reboots", async (request, reply) => {
   } catch (error) {
     request.log.error(error);
     return reply.code(503).send({ error: "Não foi possível carregar o histórico de reinicializações." });
+  }
+});
+
+app.get("/analytics/api/cpes/:id/traffic", async (request, reply) => {
+  const sn = String(request.params.id || "").trim();
+  const hours = Number(request.query.hours ?? 24);
+  if (!sn || sn.length > 160 || !Number.isInteger(hours) || hours < 1 || hours > 720)
+    return reply.code(400).send({ error: "Informe um SN válido e um intervalo de 1 a 720 horas." });
+  try {
+    const count = await database.collection("devices").countDocuments({ "_deviceId._SerialNumber": sn }, { limit: 2 });
+    if (!count) return reply.code(404).send({ error: "CPE não encontrada." });
+    if (count > 1) return reply.code(409).send({ error: "SN duplicado no GenieACS." });
+    return { sn, hours, ...await getTraffic(sn, hours) };
+  } catch (error) {
+    request.log.error(error);
+    return reply.code(503).send({ error: "Não foi possível carregar o tráfego." });
   }
 });
 

@@ -779,3 +779,8 @@
   .design-reset .cpe-browser-layout { grid-template-columns: minmax(0, 1fr); }
   .design-reset .cpe-facet-nav { position: static; max-height: 260px; overflow: auto; }
 }
+
+.cpe-traffic { overflow: auto; max-height: 60vh; max-width: 100%; }
+.cpe-traffic table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+.cpe-traffic :is(th, td) { text-align: left; padding: .65rem; white-space: nowrap; border-bottom: 1px solid color-mix(in srgb, currentColor 15%, transparent); }
+.cpe-traffic td:nth-child(3) { white-space: normal; overflow-wrap: anywhere; min-width: 13rem; }

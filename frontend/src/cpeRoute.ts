@@ -20,7 +20,7 @@ export function cpeHash(id: string, tab: string, manufacturer: string, model: st
 
 export type InventoryKind = 'devices' | 'tasks' | 'faults' | 'virtualParameters'
 export type MainPage = 'dashboard' | 'cpes' | 'map' | 'inventory' | 'reports'
-const cpeTabs = new Set(['overview', 'cpu', 'wifi-analysis', 'reboots', 'timeline', 'clients', 'diagnostic', 'history', 'configuration', 'logins', 'neighbors', 'wifi'])
+const cpeTabs = new Set(['overview', 'cpu', 'traffic', 'wifi-analysis', 'reboots', 'timeline', 'clients', 'diagnostic', 'history', 'configuration', 'logins', 'neighbors', 'wifi'])
 
 export function parseAnalyticsHash(hash: string) {
   const parts = hash.split('?')[0].replace(/^#\/?/, '').split('/').filter(Boolean)

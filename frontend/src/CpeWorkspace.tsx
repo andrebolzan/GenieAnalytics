@@ -24,7 +24,7 @@ type CpeDetails = {
 type CpuSample = { ram?: number; temperature?: number | null; timestamp: string; value: number; path?: string; parameterTimestamp?: string | null }
 type MapPoint = { id: string; label: string; manufacturer: string | null; model: string | null; latitude: number | null; longitude: number | null; cep: string; street: string; complement: string; neighborhood: string; city: string; state: string }
 type LocatedMapPoint = MapPoint & { latitude: number; longitude: number }
-type CpeTab = 'overview' | 'cpu' | 'wifi-analysis' | 'reboots' | 'timeline' | 'clients' | 'diagnostic' | 'history' | 'configuration' | 'logins' | 'neighbors' | 'wifi'
+type CpeTab = 'overview' | 'cpu' | 'traffic' | 'wifi-analysis' | 'reboots' | 'timeline' | 'clients' | 'diagnostic' | 'history' | 'configuration' | 'logins' | 'neighbors' | 'wifi'
 
 type Props = { view: 'cpes' | 'map'; role: string; selectedCpeId: string; selectedCpeTab: string; mapFocusId: string; filters: { manufacturer: string; model: string }; onFilterChange: (manufacturer: string, model: string) => void; onSelectCpe: (id: string) => void; onCpeTabChange: (tab: string) => void; onOpenMap: (id?: string) => void; onOpenCpe: (id: string) => void }
 
@@ -79,7 +79,7 @@ export default function CpeWorkspace({ view, role, selectedCpeId, selectedCpeTab
   const [mapError, setMapError] = useState('')
 
   useEffect(() => {
-    if (selectedCpeId && ['overview', 'cpu', 'wifi-analysis', 'reboots', 'timeline', 'clients', 'diagnostic', 'history', 'configuration', 'logins', 'neighbors', 'wifi'].includes(selectedCpeTab)) setDetailTab(selectedCpeTab as CpeTab)
+    if (selectedCpeId && ['overview', 'cpu', 'traffic', 'wifi-analysis', 'reboots', 'timeline', 'clients', 'diagnostic', 'history', 'configuration', 'logins', 'neighbors', 'wifi'].includes(selectedCpeTab)) setDetailTab(selectedCpeTab as CpeTab)
   }, [selectedCpeId, selectedCpeTab])
 
   useEffect(() => {
@@ -145,7 +145,7 @@ export default function CpeWorkspace({ view, role, selectedCpeId, selectedCpeTab
   useEffect(() => {
     const setTabData = (data: unknown) => setTabResult({ id: selectedCpeId, tab: detailTab, data })
     if (view !== 'cpes' || !selectedCpeId || detailTab === 'overview' || detailTab === 'cpu' || detailTab === 'wifi-analysis') { setTabData(null); return }
-    const endpoint: Record<string, string> = { reboots: 'reboots', timeline: 'timeline', clients: 'clients', diagnostic: 'diagnostic', history: 'history', configuration: 'configuration', logins: 'logins', neighbors: 'neighbors', wifi: 'wifi' }
+    const endpoint: Record<string, string> = { traffic: 'traffic', reboots: 'reboots', timeline: 'timeline', clients: 'clients', diagnostic: 'diagnostic', history: 'history', configuration: 'configuration', logins: 'logins', neighbors: 'neighbors', wifi: 'wifi' }
     let active = true
     setTabData(null)
     setTabLoading(true)
@@ -259,7 +259,7 @@ export default function CpeWorkspace({ view, role, selectedCpeId, selectedCpeTab
       <div className="cpe-detail-layout">
       <nav className="cpe-detail-tabs" role="tablist" aria-label="Guias da CPE">
         <div className="cpe-detail-tab-group"><span>VISÃO GERAL</span><button role="tab" aria-selected={detailTab === 'overview'} className={detailTab === 'overview' ? 'selected' : ''} onClick={() => { setDetailTab('overview'); onCpeTabChange('overview') }}>Resumo do dispositivo</button></div>
-        <div className="cpe-detail-tab-group"><span>TELEMETRIA</span>{([['cpu', 'CPU e telemetria'], ['wifi-analysis', 'Wi-Fi Analyzer']] as const).map(([id, label]) => <button key={id} role="tab" aria-selected={detailTab === id} className={detailTab === id ? 'selected' : ''} onClick={() => { setDetailTab(id); onCpeTabChange(id) }}>{label}</button>)}<button role="tab" aria-selected={detailTab === 'reboots'} className={detailTab === 'reboots' ? 'selected' : ''} onClick={() => { setDetailTab('reboots'); onCpeTabChange('reboots') }}><RotateCcw size={13} /> Reinicializações</button></div>
+        <div className="cpe-detail-tab-group"><span>TELEMETRIA</span>{([['cpu', 'CPU e telemetria'], ['traffic', 'Tráfego WAN/LAN'], ['wifi-analysis', 'Wi-Fi Analyzer']] as const).map(([id, label]) => <button key={id} role="tab" aria-selected={detailTab === id} className={detailTab === id ? 'selected' : ''} onClick={() => { setDetailTab(id); onCpeTabChange(id) }}>{label}</button>)}<button role="tab" aria-selected={detailTab === 'reboots'} className={detailTab === 'reboots' ? 'selected' : ''} onClick={() => { setDetailTab('reboots'); onCpeTabChange('reboots') }}><RotateCcw size={13} /> Reinicializações</button></div>
         <div className="cpe-detail-tab-group"><span>REDE LOCAL</span>{([['clients', 'Clientes e DHCP'], ['wifi', 'Wi-Fi'], ['neighbors', 'Vizinhos']] as const).map(([id, label]) => <button key={id} role="tab" aria-selected={detailTab === id} className={detailTab === id ? 'selected' : ''} onClick={() => { setDetailTab(id); onCpeTabChange(id) }}>{label}</button>)}</div>
         <div className="cpe-detail-tab-group"><span>DIAGNÓSTICO</span><button role="tab" aria-selected={detailTab === 'timeline'} className={detailTab === 'timeline' ? 'selected' : ''} onClick={() => { setDetailTab('timeline'); onCpeTabChange('timeline') }}><Activity size={13} /> Linha do tempo</button></div>
         <div className="cpe-detail-tab-group"><span>GESTÃO</span>{([['diagnostic', 'Diagnóstico'], ['history', 'Histórico'], ['configuration', 'Configuração'], ['logins', 'Logins']] as const).map(([id, label]) => <button key={id} role="tab" aria-selected={detailTab === id} className={detailTab === id ? 'selected' : ''} onClick={() => { setDetailTab(id); onCpeTabChange(id) }}>{label}</button>)}</div>
@@ -285,7 +285,8 @@ export default function CpeWorkspace({ view, role, selectedCpeId, selectedCpeTab
           <option value={24}>24 horas</option><option value={168}>7 dias</option><option value={720}>30 dias</option>
         </select>{!hasTemperature && 'Temperatura não reportada'} · {chartSamples.length} amostras</label>
         {detail.cpu || chartSamples.length ? <>{chartSamples.length ? <ReactECharts notMerge option={cpuOption} style={{ height: 320, width: '100%' }} /> : <div className="cpe-empty">O parâmetro de CPU foi encontrado, mas ainda não há amostra com timestamp para o gráfico.</div>}<p className="cpe-chart-note">Amostragem a cada {sampleIntervalMinutes} minutos; retenção de {retentionDays} dias. Caminho observado: {detail.cpu?.path || 'Não informado'}. O valor depende do que o modelo reporta.</p></> : <div className="cpe-empty">Sem dado de CPU para desenhar o gráfico. O sistema não estima nem inventa valores.</div>}
-      </section> : detailTab === 'wifi-analysis' ? <WifiAnalysisView key={selectedCpeId} sn={selectedCpeId} /> : detailTab === 'reboots' ? <RebootsView data={tabData} loading={tabLoading} /> : detailTab === 'timeline' ? <TimelineView data={tabData} loading={tabLoading} /> : detailTab === 'clients' || detailTab === 'wifi' ? <ClientsView key={detailTab} data={detailTab === 'wifi' && tabData?.items ? { ...tabData, items: tabData.items.map((item: object) => ({ ...item, wifi: true, connectionType: 'Wi-Fi' })) } : tabData} loading={tabLoading} /> : detailTab === 'configuration' ? <ConfigurationView data={tabData} loading={tabLoading} /> : detailTab === 'diagnostic' ? <DiagnosticView data={tabData} loading={tabLoading} /> : <section className="panel cpe-cpu-panel"><h2>{({ history: 'Histórico de Ciclo de Vida', logins: 'Logins associados ao SN', neighbors: 'Vizinhos reportados', wifi: 'Clientes Wi-Fi reportados' } as Record<string, string>)[detailTab]}</h2>{tabLoading ? <div className="cpe-empty">Carregando…</div> : <SafeData value={detailTab === 'history' && !tabData?.error ? tabData?.events : tabData?.items || tabData} />}</section>}
+      </section> : detailTab === 'traffic' ? <TrafficView data={tabData} loading={tabLoading} />
+        : detailTab === 'wifi-analysis' ? <WifiAnalysisView key={selectedCpeId} sn={selectedCpeId} /> : detailTab === 'reboots' ? <RebootsView data={tabData} loading={tabLoading} /> : detailTab === 'timeline' ? <TimelineView data={tabData} loading={tabLoading} /> : detailTab === 'clients' || detailTab === 'wifi' ? <ClientsView key={detailTab} data={detailTab === 'wifi' && tabData?.items ? { ...tabData, items: tabData.items.map((item: object) => ({ ...item, wifi: true, connectionType: 'Wi-Fi' })) } : tabData} loading={tabLoading} /> : detailTab === 'configuration' ? <ConfigurationView data={tabData} loading={tabLoading} /> : detailTab === 'diagnostic' ? <DiagnosticView data={tabData} loading={tabLoading} /> : <section className="panel cpe-cpu-panel"><h2>{({ history: 'Histórico de Ciclo de Vida', logins: 'Logins associados ao SN', neighbors: 'Vizinhos reportados', wifi: 'Clientes Wi-Fi reportados' } as Record<string, string>)[detailTab]}</h2>{tabLoading ? <div className="cpe-empty">Carregando…</div> : <SafeData value={detailTab === 'history' && !tabData?.error ? tabData?.events : tabData?.items || tabData} />}</section>}
       </div></div>
     </>}
   </section>
@@ -568,4 +569,35 @@ function MapView({ points, focusId, onSelect }: { points: LocatedMapPoint[]; foc
   const offlineMap = ['qa', 'sem-mapa'].includes(import.meta.env.MODE)
   return <div className="map-layout"><div className="panel cpe-map-frame">
     {offlineMap ? <div className="qa-map-grid">QA · Coordenadas simuladas</div> : <iframe title="Mapa das CPEs" src={`https://www.openstreetmap.org/export/embed.html?bbox=${encodeURIComponent(bbox)}&layer=mapnik`} loading="lazy" />}<div className="map-markers">{positions.map(point => <button key={point.id} className={point.id === focusId ? 'focused' : ''} style={{ left: `${point.x}%`, top: `${point.y}%` }} title={point.label} onClick={() => onSelect(point.id)}><Router size={17} /></button>)}</div></div><aside className="panel map-point-list"><h2>CPEs localizadas</h2>{points.map(point => <button key={point.id} className={point.id === focusId ? 'focused' : ''} onClick={() => onSelect(point.id)}><strong>{point.label}</strong><span>{point.manufacturer || 'Fabricante não informado'} · {point.model || 'Modelo não informado'}</span><small>{point.latitude.toFixed(5)}, {point.longitude.toFixed(5)}</small></button>)}</aside></div>
+}
+
+type TrafficRow = {
+  sampled_at: string
+  network: string
+  source: string
+  direction: string
+  bytes: string
+  delta: string | null
+  bps: number | null
+  reset: boolean
+}
+
+function TrafficView({ data, loading }: { data: { items?: TrafficRow[], error?: string, truncated?: boolean } | null, loading: boolean }) {
+  const rows = data?.items ?? []
+  return <section className="panel cpe-cpu-panel">
+    <h2>Tráfego WAN/LAN · últimas 24 horas</h2>
+    {loading || !data ? <p>Carregando…</p> : data.error ? <p role="alert">{data.error}</p> : !rows.length ?
+      <p className="cpe-empty">Sem dados de tráfego disponíveis neste período.</p> :
+      <>
+        <p>RX indica bytes recebidos pela interface e TX indica bytes enviados. A taxa é a média desde a leitura anterior.</p>
+        {data.truncated && <p>Exibindo as 5.000 leituras mais recentes.</p>}
+        <div className="cpe-traffic"><table>
+          <thead><tr><th>Leitura</th><th>Rede</th><th>Interface</th><th>Sentido</th><th>Contador (B)</th><th>Variação (B)</th><th>Taxa (bit/s)</th></tr></thead>
+          <tbody>{rows.map(row => <tr key={[row.sampled_at, row.network, row.source, row.direction].join('/')}>
+            <td>{new Date(row.sampled_at).toLocaleString('pt-BR')}</td><td>{row.network}</td><td>{row.source}</td><td>{row.direction}</td>
+            <td>{row.bytes}</td><td>{row.delta ?? '—'}</td><td>{row.reset ? 'Reinício ou overflow' : row.bps?.toLocaleString('pt-BR') ?? 'Base inicial'}</td>
+          </tr>)}</tbody>
+        </table></div>
+      </>}
+  </section>
 }
