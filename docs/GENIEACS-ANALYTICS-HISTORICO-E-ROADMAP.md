@@ -1171,3 +1171,7 @@ A interface deve adaptar as abas e gráficos às capacidades reais. Não mostrar
 ### 24. Navegação das listas de inventário — v0.7.0
 
 Os cards CPEs, Tasks, Faults e Virtual Parameters abrem listas com busca e paginação. As rotas exigem autenticação e usam projeções explícitas para reduzir exposição de dados: valores de parâmetros das Tasks, detalhes internos de Faults e scripts de Virtual Parameters não são retornados. A implementação foi validada com fixture sintético local; a revisão com dados reais permanece pendente no ambiente ACS de teste.
+
+### 25. Direção corrigida pelo usuário — 15/12/2026
+
+O GACS-Dashboard é referência para a experiência e organização das telas, não somente para tema. O produto deve priorizar um dashboard de CPE, uma lista completa e navegável de CPEs e uma tela de detalhe individual; depois vêm mapa e histórico/telemetria CPE conforme esta especificação. O escopo atual inclui apenas CPE/ONT inventariada no GenieACS. BRAS, MikroTik, OLT, ODC/ODP, PON e sinal óptico não devem aparecer como entidades ou integrações. Tasks/Faults e métricas do host são recursos auxiliares e não devem substituir nem competir visualmente com o fluxo CPE.

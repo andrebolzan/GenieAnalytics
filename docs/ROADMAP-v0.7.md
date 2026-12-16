@@ -30,3 +30,7 @@
 ## Fora desta versão
 
 PostgreSQL/migrations, coletor persistente, histórico de telemetria CPE, lifecycle, mapa com ACL, DHCP/Wi-Fi, neighbors e diff permanecem roadmap v0.8+ conforme o documento consolidado.
+
+## Correção de direção para a próxima etapa
+
+A v0.7 entregou componentes visuais e listas pontuais, mas ainda não entrega o fluxo de produto esperado como referência GACS: dashboard centrado em CPE, lista própria de CPE e navegação para detalhe individual. A próxima etapa deve priorizar esse fluxo, mantendo apenas equipamentos CPE/ONT presentes no GenieACS. BRAS, MikroTik, OLT, ODC/ODP, PON e sinal óptico estão fora do escopo. Tasks e Faults continuam acessíveis como registros relacionados à operação de CPE; indicadores do host são auxiliares e não devem dominar o dashboard.
