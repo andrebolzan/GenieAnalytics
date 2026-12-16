@@ -37,12 +37,49 @@
   box-shadow: 0 5px 22px #7c3aed35;
 }
 
-.brand strong {
-  display: block;
-  font-size: 16px;
-  letter-spacing: .2px;
-  color: #f5f1ff;
-}
+.cpe-identity { border-bottom: 1px solid #292437; padding-bottom: 24px; margin-bottom: 28px; }
+.cpe-identity h1 { margin: 8px 0 4px; font-size: 32px; font-weight: 800; color: #fff; letter-spacing: -0.5px; }
+.cpe-identity p { color: #a78bfa; font-weight: 600; font-size: 14px; margin: 0; opacity: 0.9; }
+.cpe-identity-facts { display: flex; gap: 32px; margin-top: 20px; }
+.cpe-identity-facts span { display: flex; flex-direction: column; gap: 4px; }
+.cpe-identity-facts small { color: #716b83; font-size: 10px; font-weight: 800; letter-spacing: 1px; text-transform: uppercase; }
+.cpe-identity-facts strong { color: #eee8ff; font-size: 15px; font-weight: 700; }
+
+.cpe-detail-tabs { display: flex; gap: 4px; background: #15121f; padding: 4px; border-radius: 10px; margin-bottom: 32px; border: 1px solid #292437; overflow-x: auto; }
+.cpe-detail-tabs button { background: transparent; border: none; padding: 10px 20px; border-radius: 7px; color: #716b83; font-weight: 600; font-size: 13px; cursor: pointer; transition: 0.2s; white-space: nowrap; }
+.cpe-detail-tabs button:hover { color: #eee8ff; background: #1e1a2d; }
+.cpe-detail-tabs button.selected { background: #7c3aed; color: #fff; box-shadow: 0 4px 12px rgba(124, 58, 237, 0.3); }
+
+.cpe-detail-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 16px; }
+.cpe-detail-value { padding: 18px 22px !important; display: flex; flex-direction: column; gap: 6px; }
+.cpe-detail-value span { color: #716b83; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px; }
+.cpe-detail-value strong { color: #eee8ff; font-size: 16px; font-weight: 600; }
+
+.wifi-analysis-panel { padding: 0 !important; overflow: hidden; border: 1px solid #292437; }
+.wifi-analysis-panel .cpe-panel-heading { padding: 24px 24px 12px; border-bottom: none; }
+.wifi-analysis-panel h2 { font-size: 18px; font-weight: 700; color: #fff; margin: 0 0 4px; }
+.wifi-analysis-panel p { color: #716b83; font-size: 13px; margin: 0; }
+.tab-toggle { display: flex; background: #15121f; padding: 3px; border-radius: 8px; border: 1px solid #292437; }
+.tab-toggle button { background: transparent; border: none; padding: 6px 14px; border-radius: 6px; color: #716b83; font-size: 12px; font-weight: 700; cursor: pointer; }
+.tab-toggle button.selected { background: #211c30; color: #eee8ff; box-shadow: 0 2px 6px rgba(0,0,0,0.2); }
+
+.cpe-safe-data { display: flex; flex-direction: column; gap: 12px; }
+.cpe-safe-data h3 { font-size: 14px; font-weight: 800; color: #716b83; letter-spacing: 1px; text-transform: uppercase; margin: 24px 0 12px; }
+.cpe-safe-data article { background: #15121f; border: 1px solid #252134; border-radius: 10px; padding: 16px; transition: 0.2s; }
+.cpe-safe-data article:hover { border-color: #312b45; background: #171424; }
+.cpe-safe-data article strong { display: block; color: #9c7bf0; font-size: 14px; font-weight: 700; margin-bottom: 12px; border-bottom: 1px solid #252134; padding-bottom: 8px; }
+.cpe-safe-data dl { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 16px; }
+.cpe-safe-data dt { color: #716b83; font-size: 11px; font-weight: 700; text-transform: uppercase; margin-bottom: 4px; }
+.cpe-safe-data dd { color: #eee8ff; font-size: 13px; font-weight: 500; margin: 0; word-break: break-all; }
+
+.cpe-heading-link { background: none; border: none; color: inherit; font: inherit; padding: 0; cursor: pointer; }
+.cpe-heading-link:hover { text-decoration: underline; color: #9c7bf0; }
+.cpe-heading-separator { color: #393446; margin: 0 4px; }
+
+/* UniFi/GACS specific overrides */
+.theme-gacs .cpe-detail-tabs { background: #121d26; border-color: rgba(220, 235, 245, 0.15); }
+.theme-gacs .cpe-detail-tabs button.selected { background: #36a9e1; box-shadow: 0 4px 12px rgba(54, 169, 225, 0.3); }
+.theme-gacs .cpe-identity p { color: #74ccf4; }
 
 .brand span {
   display: block;

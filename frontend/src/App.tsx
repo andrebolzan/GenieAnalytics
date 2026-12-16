@@ -43,12 +43,6 @@ type Quality = {
   }
 }
 
-type ManufacturerGuide = {
-  manufacturer: string
-  totalDevices: number
-  models: { model: string; devices: number; firmware: { version: string; devices: number }[] }[]
-}
-
 type SystemMetrics = {
   collectedAt: string
   cpuCount: number
@@ -60,7 +54,7 @@ type SystemMetrics = {
 }
 
 type InventoryKind = 'devices' | 'tasks' | 'faults' | 'virtualParameters'
-type MainPage = 'dashboard' | 'cpes' | 'map'
+type MainPage = 'dashboard' | 'cpes' | 'map' | 'inventory'
 type InventoryList = {
   kind: InventoryKind
   page: number
@@ -70,17 +64,33 @@ type InventoryList = {
 }
 
 const numberFormat = new Intl.NumberFormat('pt-BR')
+const inventoryTitles: Record<InventoryKind, string> = { devices: 'Lista de CPEs', tasks: 'Lista de Tasks', faults: 'Lista de Faults', virtualParameters: 'Lista de Virtual Parameters' }
+const cpeTabs = new Set(['overview', 'cpu', 'wifi-analysis', 'clients', 'diagnostic', 'history', 'configuration', 'logins', 'neighbors', 'wifi'])
+
+function parseAnalyticsHash(hash: string) {
+  const parts = hash.replace(/^#\/?/, '').split('/').filter(Boolean)
+  if (parts[0] === 'cpe' && parts[1]) {
+    let id = parts[1]
+    try { id = decodeURIComponent(id) } catch { /* hash inválido cai no identificador literal */ }
+    return { page: 'cpes' as MainPage, cpeId: id, cpeTab: cpeTabs.has(parts[2]) ? parts[2] : 'overview', inventoryKind: null as InventoryKind | null }
+  }
+  if (parts[0] === 'inventory' && ['devices', 'tasks', 'faults', 'virtualParameters'].includes(parts[1])) {
+    return { page: 'inventory' as MainPage, cpeId: '', cpeTab: 'overview', inventoryKind: parts[1] as InventoryKind }
+  }
+  if (parts[0] === 'cpes') return { page: 'cpes' as MainPage, cpeId: '', cpeTab: 'overview', inventoryKind: null }
+  if (parts[0] === 'map') return { page: 'map' as MainPage, cpeId: '', cpeTab: 'overview', inventoryKind: null }
+  return { page: 'dashboard' as MainPage, cpeId: '', cpeTab: 'overview', inventoryKind: null }
+}
 
 function App() {
+  const initialRoute = parseAnalyticsHash(window.location.hash)
   const [overview, setOverview] = useState<Overview | null>(null)
+  const [cpeInventoryCount, setCpeInventoryCount] = useState<number>()
   const [distribution, setDistribution] = useState<Distribution | null>(null)
   const [quality, setQuality] = useState<Quality | null>(null)
-  const [manufacturerGuide, setManufacturerGuide] = useState<ManufacturerGuide | null>(null)
-  const [manufacturerGuideLoading, setManufacturerGuideLoading] = useState(false)
-  const [manufacturerGuideError, setManufacturerGuideError] = useState('')
   const [systemMetrics, setSystemMetrics] = useState<SystemMetrics | null>(null)
   const [systemHistory, setSystemHistory] = useState<{ time: string; cpu: number | null; ram: number }[]>([])
-  const [inventoryDialog, setInventoryDialog] = useState<{ kind: InventoryKind; title: string } | null>(null)
+  const [inventoryDialog, setInventoryDialog] = useState<{ kind: InventoryKind; title: string } | null>(() => initialRoute.inventoryKind ? { kind: initialRoute.inventoryKind, title: inventoryTitles[initialRoute.inventoryKind] } : null)
   const [inventoryList, setInventoryList] = useState<InventoryList | null>(null)
   const [inventoryLoading, setInventoryLoading] = useState(false)
   const [inventoryError, setInventoryError] = useState('')
@@ -103,8 +113,10 @@ function App() {
   const [profileError, setProfileError] = useState('')
   const [profileMessage, setProfileMessage] = useState('')
   const [savingProfile, setSavingProfile] = useState(false)
-  const [activePage, setActivePage] = useState<MainPage>('dashboard')
-  const [selectedCpeId, setSelectedCpeId] = useState('')
+  const [activePage, setActivePage] = useState<MainPage>(initialRoute.page)
+  const [selectedCpeId, setSelectedCpeId] = useState(initialRoute.cpeId)
+  const [selectedCpeTab, setSelectedCpeTab] = useState(initialRoute.cpeTab)
+  const [manufacturerFilterRequest, setManufacturerFilterRequest] = useState<{ manufacturer: string; nonce: number } | null>(null)
   const [mapFocusId, setMapFocusId] = useState('')
   const [theme, setTheme] = useState<'current' | 'netbox' | 'gacs'>(() => {
     try {
@@ -117,6 +129,28 @@ function App() {
     try { localStorage.setItem('genieacs-analytics-theme', theme) } catch { /* armazenamento local indisponível */ }
   }, [theme])
 
+  useEffect(() => {
+    const syncFromLocation = () => {
+      const route = parseAnalyticsHash(window.location.hash)
+      setActivePage(route.page)
+      setSelectedCpeId(route.cpeId)
+      setSelectedCpeTab(route.cpeTab)
+      setInventoryDialog(route.inventoryKind ? { kind: route.inventoryKind, title: inventoryTitles[route.inventoryKind] } : null)
+    }
+    window.addEventListener('popstate', syncFromLocation)
+    window.addEventListener('hashchange', syncFromLocation)
+    return () => { window.removeEventListener('popstate', syncFromLocation); window.removeEventListener('hashchange', syncFromLocation) }
+  }, [])
+
+  useEffect(() => {
+    let hash = '#dashboard'
+    if (activePage === 'cpes') hash = selectedCpeId ? `#/cpe/${encodeURIComponent(selectedCpeId)}/${selectedCpeTab}` : '#/cpes'
+    else if (activePage === 'map') hash = '#/map'
+    else if (activePage === 'inventory' && inventoryDialog) hash = `#/inventory/${inventoryDialog.kind}`
+    else if (activePage === 'dashboard') hash = '#/dashboard'
+    if (window.location.hash !== hash) window.history.pushState({ analytics: true }, '', `${window.location.pathname}${window.location.search}${hash}`)
+  }, [activePage, selectedCpeId, selectedCpeTab, inventoryDialog])
+
 
   const loadDashboard = useCallback(async () => {
     setLoading(true)
@@ -127,19 +161,21 @@ function App() {
         fetch('/analytics/api/overview'),
         fetch('/analytics/api/distribution'),
         fetch('/analytics/api/data-quality'),
+        fetch('/analytics/api/inventory/devices?page=1&limit=1&search='),
       ])
 
       if (responses.some((response) => !response.ok)) {
         throw new Error('A API retornou uma resposta inválida.')
       }
 
-      const [overviewData, distributionData, qualityData] = await Promise.all(
+      const [overviewData, distributionData, qualityData, cpeInventoryData] = await Promise.all(
         responses.map((response) => response.json())
       )
 
       setOverview(overviewData)
       setDistribution(distributionData)
       setQuality(qualityData)
+      setCpeInventoryCount(cpeInventoryData.total)
       setLastUpdate(new Date())
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Falha ao consultar a API.')
@@ -160,20 +196,10 @@ function App() {
     } catch { /* telemetria do servidor é auxiliar; o dashboard permanece disponível */ }
   }, [timezone])
 
-  const openManufacturerGuide = useCallback(async (manufacturer: string) => {
-    setManufacturerGuide(null)
-    setManufacturerGuideError('')
-    setManufacturerGuideLoading(true)
-    try {
-      const response = await fetch(`/analytics/api/manufacturers/${encodeURIComponent(manufacturer)}/models`, { credentials: 'same-origin' })
-      const data = await response.json()
-      if (!response.ok) throw new Error(data.error || 'Não foi possível abrir o guia do fabricante.')
-      setManufacturerGuide(data)
-    } catch (err) {
-      setManufacturerGuideError(err instanceof Error ? err.message : 'Não foi possível abrir o guia do fabricante.')
-    } finally {
-      setManufacturerGuideLoading(false)
-    }
+  const openManufacturerCpes = useCallback((manufacturer: string) => {
+    setSelectedCpeId('')
+    setManufacturerFilterRequest({ manufacturer, nonce: Date.now() })
+    setActivePage('cpes')
   }, [])
 
   const loadInventoryList = useCallback(async (kind: InventoryKind, page: number, search: string) => {
@@ -193,9 +219,10 @@ function App() {
   }, [])
 
   const openInventoryList = useCallback((kind: InventoryKind, title: string) => {
-    setInventoryDialog({ kind, title })
+    setInventoryDialog({ kind, title: title || inventoryTitles[kind] })
     setInventoryList(null)
     setInventorySearch('')
+    setActivePage('inventory')
     void loadInventoryList(kind, 1, '')
   }, [loadInventoryList])
 
@@ -438,8 +465,11 @@ function App() {
           <button className={`nav-item ${activePage === 'dashboard' ? 'active' : ''}`} onClick={() => setActivePage('dashboard')}>
             <LayoutDashboard size={17} /> Painel CPE
           </button>
-          <button className={`nav-item ${activePage === 'cpes' ? 'active' : ''}`} onClick={() => { setSelectedCpeId(''); setActivePage('cpes') }}>
+          <button className={`nav-item ${activePage === 'cpes' ? 'active' : ''}`} onClick={() => { setSelectedCpeId(''); setManufacturerFilterRequest({ manufacturer: '', nonce: Date.now() }); setActivePage('cpes') }}>
             <Router size={17} /> CPEs
+          </button>
+          <button className={`nav-item ${activePage === 'inventory' && inventoryDialog?.kind === 'tasks' ? 'active' : ''}`} onClick={() => openInventoryList('tasks', 'Lista de Tasks')}>
+            <Server size={17} /> Tasks
           </button>
           <button className={`nav-item ${activePage === 'map' ? 'active' : ''}`} onClick={() => setActivePage('map')}>
             <MapPinned size={17} /> Mapa
@@ -465,7 +495,7 @@ function App() {
               <small>MongoDB · read-only</small>
             </div>
           </div>
-          <div className="version">{appName} · v0.9.0-preview</div>
+          <div className="version">{appName} · v0.9.1-preview</div>
           <button className="logout-button" onClick={() => void logout()}>
             Sair
           </button>
@@ -474,15 +504,15 @@ function App() {
 
       <main className="main-content">
         <header className="topbar">
-          <div className="breadcrumb">Analytics <ChevronRight size={14} /> <strong>{activePage === 'dashboard' ? 'Painel CPE' : activePage === 'cpes' ? selectedCpeId ? 'Detalhe da CPE' : 'CPEs' : 'Mapa'}</strong></div>
+          <div className="breadcrumb">Analytics <ChevronRight size={14} /> <strong>{activePage === 'dashboard' ? 'Painel CPE' : activePage === 'cpes' ? selectedCpeId ? 'Detalhe da CPE' : 'CPEs' : activePage === 'inventory' ? inventoryDialog?.title || 'Inventário GenieACS' : 'Mapa'}</strong></div>
           <div className="topbar-right">
             <div className="theme-picker" role="group" aria-label="Tema visual">
               {([['current', 'Atual'], ['netbox', 'NetBox'], ['gacs', 'GACS']] as const).map(([id, label]) => <button key={id} type="button" aria-pressed={theme === id} className={theme === id ? 'selected' : ''} onClick={() => setTheme(id)}>{label}</button>)}
             </div>
             <span className="live-status"><span /> SISTEMA ONLINE</span>
-            <button className="refresh-button" onClick={() => void loadDashboard()} disabled={loading}>
-              <RefreshCw size={15} className={loading ? 'spin' : ''} />
-              {loading ? 'Atualizando' : 'Atualizar'}
+            <button className="refresh-button" onClick={() => activePage === 'inventory' && inventoryDialog ? void loadInventoryList(inventoryDialog.kind, inventoryList?.page ?? 1, inventorySearch) : void loadDashboard()} disabled={loading || inventoryLoading}>
+              <RefreshCw size={15} className={loading || inventoryLoading ? 'spin' : ''} />
+              {loading || inventoryLoading ? 'Atualizando' : 'Atualizar'}
             </button>
           </div>
         </header>
@@ -509,11 +539,13 @@ function App() {
           )}
 
           <div className="section-caption"><span>INVENTÁRIO</span><i /></div>
-          <div className="stats-grid">
-            <StatCard icon={<Wifi />} label="CPEs inventariadas" value={overview?.inventory.devices} accent="purple" loading={loading} detail="Clique para abrir o inventário" onClick={() => openInventoryList('devices', 'Lista de CPEs')} />
-            <StatCard icon={<Server />} label="Tasks" value={overview?.inventory.tasks} accent="blue" loading={loading} detail="Clique para abrir as tasks" onClick={() => openInventoryList('tasks', 'Lista de Tasks')} />
-            <StatCard icon={<AlertTriangle />} label="Faults" value={overview?.inventory.faults} accent="orange" loading={loading} detail="Clique para abrir as faults" onClick={() => openInventoryList('faults', 'Lista de Faults')} />
-            <StatCard icon={<Zap />} label="Virtual Parameters" value={overview?.inventory.virtualParameters} accent="pink" loading={loading} detail="Clique para abrir os parâmetros" onClick={() => openInventoryList('virtualParameters', 'Lista de Virtual Parameters')} />
+          <div className="dashboard-kpis">
+            <StatCard className="stat-card-primary" icon={<Wifi />} label="CPEs identificadas" value={cpeInventoryCount} accent="purple" loading={loading} detail="SN válido · abrir inventário" onClick={() => openInventoryList('devices', 'Lista de CPEs')} />
+            <div className="dashboard-secondary-kpis">
+              <StatCard className="stat-card-compact" icon={<Server />} label="Tasks" value={overview?.inventory.tasks} accent="blue" loading={loading} detail="Ver lista" onClick={() => openInventoryList('tasks', 'Lista de Tasks')} />
+              <StatCard className="stat-card-compact" icon={<AlertTriangle />} label="Faults" value={overview?.inventory.faults} accent="orange" loading={loading} detail="Ver lista" onClick={() => openInventoryList('faults', 'Lista de Faults')} />
+              <StatCard className="stat-card-compact" icon={<Zap />} label="Virtual Parameters" value={overview?.inventory.virtualParameters} accent="pink" loading={loading} detail="Ver lista" onClick={() => openInventoryList('virtualParameters', 'Lista de Virtual Parameters')} />
+            </div>
           </div>
 
           <div className="charts-grid" id="manufacturers">
@@ -522,13 +554,13 @@ function App() {
               {distribution?.manufacturers.length ? (
                 <>
                   <div className="chart-wrap donut-chart">
-                    <ReactECharts option={manufacturerOption} style={{ height: 260, width: '100%' }} onEvents={{ click: (params: { name?: string }) => { if (params.name) void openManufacturerGuide(params.name) } }} />
+                    <ReactECharts option={manufacturerOption} style={{ height: 260, width: '100%' }} onEvents={{ click: (params: { name?: string }) => { if (params.name) openManufacturerCpes(params.name) } }} />
                     <div className="donut-center">
-                      <strong>{numberFormat.format(overview?.inventory.devices ?? 0)}</strong>
+                      <strong>{numberFormat.format(cpeInventoryCount ?? 0)}</strong>
                       <span>DISPOSITIVOS</span>
                     </div>
                   </div>
-                  <div className="panel-foot">Clique em uma fatia para abrir modelos e firmwares do fabricante.</div>
+                  <div className="panel-foot">Selecione um fabricante para abrir as CPEs correspondentes no inventário.</div>
                 </>
               ) : <EmptyChart loading={loading} />}
             </section>
@@ -545,7 +577,7 @@ function App() {
             <section className="panel firmware-panel">
               <PanelHeader title="Firmware por fabricante" subtitle="Guia rápido — cinco principais fabricantes" />
               <div className="manufacturer-shortcuts" aria-label="Principais fabricantes">
-                {topManufacturers.map((item, index) => <button type="button" key={item._id} onClick={() => void openManufacturerGuide(item._id)}><span>{String(index + 1).padStart(2, '0')}</span><strong>{item._id}</strong><small>{numberFormat.format(item.devices)} CPEs</small><ChevronRight size={15} /></button>)}
+                {topManufacturers.map((item, index) => <button type="button" key={item._id} onClick={() => openManufacturerCpes(item._id)}><span>{String(index + 1).padStart(2, '0')}</span><strong>{item._id}</strong><small>{numberFormat.format(item.devices)} CPEs · filtrar lista</small><ChevronRight size={15} /></button>)}
                 {!topManufacturers.length && <p>Fabricantes ainda não identificados.</p>}
               </div>
               {distribution?.firmware.length ? (
@@ -574,7 +606,9 @@ function App() {
             </section>
           </div>
 
-          <section className="panel server-guide-panel" id="server-guide">
+          <details className="server-guide-disclosure" id="server-guide">
+            <summary><span><strong>Saúde do servidor Analytics</strong><small>Indicadores do host · abrir detalhes</small></span><ChevronRight size={18} /></summary>
+            <section className="panel server-guide-panel">
             <PanelHeader title="Indicadores do servidor" subtitle="Referência operacional do host do Analytics; não representa telemetria das CPEs" />
             <div className="server-guide-layout">
               <div className="server-chart"><ReactECharts option={systemOption} style={{ height: 230, width: '100%' }} /></div>
@@ -586,7 +620,8 @@ function App() {
                 <p>Gráfico amostrado a cada 30 segundos enquanto esta tela estiver aberta. Histórico apenas da sessão atual.</p>
               </div>
             </div>
-          </section>
+            </section>
+          </details>
 
           <footer className="dashboard-footer">
             <div><ShieldCheck size={15} /> Modo de consulta somente leitura</div>
@@ -597,12 +632,36 @@ function App() {
         {(activePage === 'cpes' || activePage === 'map') && <CpeWorkspace
           view={activePage}
           role={role}
+          manufacturerFilterRequest={manufacturerFilterRequest}
           selectedCpeId={selectedCpeId}
           mapFocusId={mapFocusId}
-          onSelectCpe={setSelectedCpeId}
+          selectedCpeTab={selectedCpeTab}
+          onSelectCpe={id => { setSelectedCpeId(id); setSelectedCpeTab('overview') }}
+          onCpeTabChange={setSelectedCpeTab}
           onOpenMap={id => { setMapFocusId(id || ''); setActivePage('map') }}
-          onOpenCpe={id => { setSelectedCpeId(id); setActivePage('cpes') }}
+          onOpenCpe={id => { setSelectedCpeId(id); setSelectedCpeTab('overview'); setActivePage('cpes') }}
         />}
+
+        {activePage === 'inventory' && inventoryDialog && <section className="page-content inventory-page">
+          <button className="back-link" type="button" onClick={() => setActivePage('dashboard')}><ChevronRight size={16} className="back-chevron" /> Voltar ao painel</button>
+          <div className="page-heading"><div><div className="eyebrow">INVENTÁRIO GENIEACS</div><h1>{inventoryDialog.title}</h1><p>Consulta dos registros atuais, sem sair do fluxo principal.</p></div><strong className="inventory-page-count">{numberFormat.format(inventoryList?.total ?? 0)} registros</strong></div>
+          <section className="panel inventory-page-panel">
+            <form className="inventory-search" onSubmit={event => { event.preventDefault(); void loadInventoryList(inventoryDialog.kind, 1, inventorySearch) }}>
+              <Search size={17} /><input value={inventorySearch} onChange={event => setInventorySearch(event.target.value)} placeholder={inventoryDialog.kind === 'devices' ? 'Buscar por ID, fabricante ou modelo' : 'Buscar na lista'} aria-label="Buscar na lista" />
+              <button type="submit" disabled={inventoryLoading}>Buscar</button>
+            </form>
+            {inventoryError && <div className="error-banner">{inventoryError}</div>}
+            <div className="inventory-list-status">{inventoryLoading ? 'Carregando registros…' : `${numberFormat.format(inventoryList?.total ?? 0)} registros encontrados`}</div>
+            <div className="inventory-items">
+              {inventoryList?.items.map(item => <article key={item.id}><strong>{item.title}</strong><span>{item.subtitle}</span><small>{item.meta}</small></article>)}
+              {!inventoryLoading && !inventoryError && inventoryList?.items.length === 0 && <div className="inventory-empty">Nenhum registro encontrado.</div>}
+            </div>
+            <footer className="inventory-pagination"><span>Página {inventoryList?.page ?? 1} de {Math.max(1, inventoryList?.pages ?? 1)}</span><div>
+              <button type="button" disabled={inventoryLoading || !inventoryList || inventoryList.page <= 1} onClick={() => void loadInventoryList(inventoryDialog.kind, inventoryList!.page - 1, inventorySearch)}>Anterior</button>
+              <button type="button" disabled={inventoryLoading || !inventoryList || inventoryList.page >= inventoryList.pages} onClick={() => void loadInventoryList(inventoryDialog.kind, inventoryList!.page + 1, inventorySearch)}>Próxima</button>
+            </div></footer>
+          </section>
+        </section>}
 
         {profileOpen && (
           <div className="profile-overlay" onMouseDown={e => {
@@ -646,45 +705,6 @@ function App() {
             </section>
           </div>
         )}
-        {(manufacturerGuide || manufacturerGuideLoading || manufacturerGuideError) && <div className="guide-overlay" onMouseDown={event => { if (event.target === event.currentTarget) { setManufacturerGuide(null); setManufacturerGuideError('') } }}>
-          <section className="manufacturer-guide" role="dialog" aria-modal="true" aria-label="Guia de fabricante">
-            <header><div><span className="profile-eyebrow">GUIA DO FABRICANTE</span><h2>{manufacturerGuide?.manufacturer || 'Carregando…'}</h2><p>Modelos, quantidade de CPEs e firmwares observados no GenieACS.</p></div><button type="button" className="profile-close" onClick={() => { setManufacturerGuide(null); setManufacturerGuideError('') }} aria-label="Fechar"><X /></button></header>
-            {manufacturerGuideLoading && <div className="guide-empty">Consultando inventário…</div>}
-            {manufacturerGuideError && <div className="profile-feedback error">{manufacturerGuideError}</div>}
-            {manufacturerGuide && <><div className="guide-summary"><strong>{numberFormat.format(manufacturerGuide.totalDevices)}</strong><span>CPEs identificadas</span><strong>{numberFormat.format(manufacturerGuide.models.length)}</strong><span>modelos</span></div>
-              {manufacturerGuide.models.length ? <div className="guide-model-list">{manufacturerGuide.models.map(item => <article key={item.model}><div className="guide-model-title"><strong>{item.model}</strong><span>{numberFormat.format(item.devices)} CPEs</span></div><div className="guide-firmware-list"><b>Firmwares observados</b>{item.firmware.map(version => <div key={`${item.model}-${version.version}`}><code>{version.version}</code><span>{numberFormat.format(version.devices)}</span></div>)}</div></article>)}</div> : <div className="guide-empty">Não há modelos identificados para este fabricante.</div>}
-              <p className="guide-note">Este guia mostra os valores encontrados no inventário atual. Não recomenda atualização nem confirma compatibilidade de firmware.</p>
-            </>}
-          </section>
-        </div>}
-        {inventoryDialog && <div className="inventory-overlay" onMouseDown={event => { if (event.target === event.currentTarget) setInventoryDialog(null) }}>
-          <section className="inventory-dialog" role="dialog" aria-modal="true" aria-label={inventoryDialog.title}>
-            <header className="inventory-dialog-head">
-              <div><span className="profile-eyebrow">INVENTÁRIO GENIEACS</span><h2>{inventoryDialog.title}</h2><p>Consulta somente leitura dos registros atuais.</p></div>
-              <button type="button" className="profile-close" onClick={() => setInventoryDialog(null)} aria-label="Fechar"><X /></button>
-            </header>
-            <form className="inventory-search" onSubmit={event => { event.preventDefault(); void loadInventoryList(inventoryDialog.kind, 1, inventorySearch) }}>
-              <Search size={17} />
-              <input value={inventorySearch} onChange={event => setInventorySearch(event.target.value)} placeholder={inventoryDialog.kind === 'devices' ? 'Buscar por ID, fabricante ou modelo' : 'Buscar na lista'} aria-label="Buscar na lista" />
-              <button type="submit" disabled={inventoryLoading}>Buscar</button>
-            </form>
-            {inventoryError && <div className="profile-feedback error">{inventoryError}</div>}
-            <div className="inventory-list-status">{inventoryLoading ? 'Carregando registros…' : `${numberFormat.format(inventoryList?.total ?? 0)} registros encontrados`}</div>
-            <div className="inventory-items">
-              {inventoryList?.items.map(item => <article key={item.id}>
-                <strong>{item.title}</strong><span>{item.subtitle}</span><small>{item.meta}</small>
-              </article>)}
-              {!inventoryLoading && !inventoryError && inventoryList?.items.length === 0 && <div className="inventory-empty">Nenhum registro encontrado.</div>}
-            </div>
-            <footer className="inventory-pagination">
-              <span>Página {inventoryList?.page ?? 1} de {Math.max(1, inventoryList?.pages ?? 1)}</span>
-              <div>
-                <button type="button" disabled={inventoryLoading || !inventoryList || inventoryList.page <= 1} onClick={() => inventoryDialog && inventoryList && void loadInventoryList(inventoryDialog.kind, inventoryList.page - 1, inventorySearch)}>Anterior</button>
-                <button type="button" disabled={inventoryLoading || !inventoryList || inventoryList.page >= inventoryList.pages} onClick={() => inventoryDialog && inventoryList && void loadInventoryList(inventoryDialog.kind, inventoryList.page + 1, inventorySearch)}>Próxima</button>
-              </div>
-            </footer>
-          </section>
-        </div>}
         {adminOpen && <AdminPanel onClose={() => {
           setAdminOpen(false)
           fetch('/analytics/api/settings', { credentials: 'same-origin' }).then(r => r.ok ? r.json() : null).then(s => {
@@ -699,7 +719,7 @@ function App() {
 }
 
 function StatCard({
-  icon, label, value, accent, loading, detail, onClick,
+  icon, label, value, accent, loading, detail, onClick, className = '',
 }: {
   icon: React.ReactNode
   label: string
@@ -708,9 +728,10 @@ function StatCard({
   loading: boolean
   detail: string
   onClick: () => void
+  className?: string
 }) {
   return (
-    <button type="button" className="stat-card" onClick={onClick} aria-label={`${label}: ${numberFormat.format(value ?? 0)}. ${detail}`}>
+    <button type="button" className={`stat-card ${className}`} onClick={onClick} aria-label={`${label}: ${numberFormat.format(value ?? 0)}. ${detail}`}>
       <div className={`stat-icon ${accent}`}>{icon}</div>
       <div className="stat-label">{label}</div>
       <div className="stat-value">{loading && value === undefined ? '—' : numberFormat.format(value ?? 0)}</div>

@@ -20,9 +20,11 @@ Prevalece sobre a especificação v3 e o plano v0.8 onde houver conflito.
 - Coleta a cada 50 minutos, sem forçar coleta na CPE.
 - Endereço: CEP por consulta, posição confirmada ou ajustada manualmente.
 
-## Estado atual: prévia local v0.9.0
+## Estado atual: prévia local v0.9.1
 
-Os arquivos de referência originalmente citados para a v0.9 (`backend/src/cpe.mjs`, `frontend/src/CpePage.tsx` e `instalar-v09.sh`) não existem neste checkout. A branch ativa é `codex/v0.8.0`; os requisitos desta instrução foram adaptados aos arquivos atuais e estão implementados como prévia local `0.9.0-preview`. Não houve instalação no ACS nem pacote de produção.
+Os arquivos de referência originalmente citados para a v0.9 (`backend/src/cpe.mjs`, `frontend/src/CpePage.tsx` e `instalar-v09.sh`) não existem neste checkout. A branch ativa é `codex/v0.8.0`; os requisitos foram adaptados aos arquivos atuais e estão sendo fechados como prévia local `0.9.1-preview`. Não houve instalação no ACS nem pacote de produção.
+
+No Compose `APP_MODE=development`, o login local é `admin` / `admin`. A sobrescrita de senha fica condicionada ao modo development e não se aplica ao instalador ACS; o build integrado confirmou o login local.
 
 | Arquivo ativo | Responsabilidade |
 |---|---|
@@ -30,21 +32,20 @@ Os arquivos de referência originalmente citados para a v0.9 (`backend/src/cpe.m
 | `backend/src/history.mjs` | PostgreSQL, snapshots, histórico, CPU, mapa e ACL |
 | `backend/src/control.mjs` | controle PostgreSQL e migração única do controle Mongo legado |
 | `frontend/src/CpeWorkspace.tsx` | lista, ficha CPE, guias, mapa e colunas por usuário |
-| `instalar-v08-preview.sh` | instalador anterior; precisa ser atualizado antes de qualquer pacote v0.9 |
+| `instalar-v09-preview.sh` | instalador de prévia com backup e rollback; não executado contra o ACS |
 
 No Compose local, `ANALYTICS_HISTORY_URL` aponta para PostgreSQL `_dev`; MongoDB operacional local também usa database `_dev`. As conexões operacionais Mongo são read-only. Redis ainda não foi integrado. Coleta configurada em 50 minutos, CPU em 30 dias, lifecycle/login ficam persistidos no PostgreSQL.
 
-**Validado localmente:** build Docker com TypeScript/Vite, healthcheck, login/admin/viewer, CRUD de usuários/configuração/conexão, lista por SN, detalhe, guias de diff/histórico/logins/vizinhos/Wi-Fi, snapshots sem paths/valores de senha, ACL do mapa e ciclo de ausência/retorno usando fixtures locais.
+**Validado localmente:** build Docker com TypeScript/Vite, healthcheck, login admin/admin development, rotas autenticadas de usuários/configuração/conexão, lista por SN, detalhe, Tasks, Clientes, WiFi Analyzer, diagnóstico, configuração/histórico, filtro de fabricante por donut e atalho, URL de guia/voltar, ACL de mapa e lifecycle/retention com registros sintéticos. Migração inicial passou em PostgreSQL descartável com URI sintética criptografada. A fixture inclui login, IP WAN, DNS, cliente Wi-Fi, rádio e redes vizinhas fictícias.
 
-**Não validado:** MongoDB ACS real, instalação remota, comportamento por modelos/firmwares reais, pacote v0.9 e instalador atualizado. A revisão detalhada da migração e allowlist deve ocorrer antes de instalação ACS.
+**Não validado:** MongoDB ACS real, instalação remota, comportamento por modelos/firmwares reais, OUI atualizado, carga >1000 CPEs e coleta real após 50 minutos. O saneamento/migração foi exercitado apenas com bancos e URIs sintéticos locais.
 
 ## Pendente (linha v0.9+)
-1. Revisar visual e clareza das guias com operadores.
-2. Validar cobertura dos paths por fabricante/modelo em fixtures e ACS de teste autorizado.
-3. Confirmar RSSI/unidades antes de indicadores visuais de sinal.
-4. Fazer revisão de segurança do fluxo de migração e snapshots antes do ACS remoto.
-5. Gerar pacote versionável e instalador v0.9 com rollback, depois da validação local completa.
-6. Redis, separação física de API/frontend, instalador via Git e documentação final permanecem no roadmap de fechamento v0.6/v1.0 conforme plano consolidado.
+1. Revisar visual e clareza das guias com operadores e validar paths por fabricante/modelo em ACS de teste autorizado.
+2. Confirmar RSSI/OUI por fabricante antes de classificar sinal ou fabricante de cliente.
+3. Validar coleta com amostras reais após 50 minutos em ambiente autorizado.
+4. Registrar versões por commit/tag Git local; gerar pacote apenas quando solicitado.
+5. Redis, separação física de API/frontend e instalador Git permanecem no roadmap futuro.
 
 ## Pontos a conferir
 - Em TR-181, `Device.IP.Interface.*` pode trazer IP da LAN como se fosse WAN.
@@ -52,12 +53,11 @@ No Compose local, `ANALYTICS_HISTORY_URL` aponta para PostgreSQL `_dev`; MongoDB
 - CPE sem SN ou com SN repetido é ignorada e registrada no log.
 
 ## Pendente (o dono quer na linha v0.8+)
-1. Fazer build e teste real da v0.9.0 e corrigir o que falhar.
-2. Visual no estilo do GACS.
-3. Mapa geral com várias CPEs e ACL.
-4. Neighbors.
-5. Sinal Wi-Fi.
-6. Migrar login e usuários do painel para PostgreSQL.
+1. Validar com dados reais de homologação, sem acessar ou escrever no ACS de produção.
+2. Revisar visual GACS/NetBox com operadores.
+3. Validar mapa/ACL com política real por contrato/residência.
+4. Adicionar fontes LLDP/IPv6 ND apenas quando reportadas pelas CPEs.
+5. Implementar OUI local atualizado e confirmar unidade de RSSI antes de criar indicadores de sinal.
 
 ## Análises sugeridas (ainda não aprovadas)
 Quedas em massa, problemas por firmware, Wi-Fi, instabilidade PPPoE, troca de equipamento (mesmo login em SN novo) e ranking de piores CPEs.

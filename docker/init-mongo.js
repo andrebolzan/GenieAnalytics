@@ -23,7 +23,20 @@ mainDb.devices.updateOne({ _id: "cpe-demo-001" }, { $set: {
   "Device.WiFi.AccessPoint.1.AssociatedDevice.1.IPAddress._value": "192.0.2.101",
   "Device.WiFi.AccessPoint.1.AssociatedDevice.1.SignalStrength._value": -57,
   "Device.WiFi.AccessPoint.1.AssociatedDevice.1.LastDataDownlinkRate._value": 300000000,
-  "Device.WiFi.AccessPoint.1.AssociatedDevice.1.LastDataUplinkRate._value": 86600000
+  "Device.WiFi.AccessPoint.1.AssociatedDevice.1.LastDataUplinkRate._value": 86600000,
+  "Device.WiFi.Radio.1.Channel._value": 6,
+  "Device.WiFi.Radio.1.OperatingChannelBandwidth._value": "20MHz",
+  "Device.WiFi.Radio.1.AutoChannelEnable._value": false,
+  "Device.WiFi.NeighboringWiFiDiagnostic.Result.1.SSID._value": "Demo-Net-2G",
+  "Device.WiFi.NeighboringWiFiDiagnostic.Result.1.BSSID._value": "02:00:00:00:20:01",
+  "Device.WiFi.NeighboringWiFiDiagnostic.Result.1.Channel._value": 6,
+  "Device.WiFi.NeighboringWiFiDiagnostic.Result.1.SignalStrength._value": -58,
+  "Device.WiFi.NeighboringWiFiDiagnostic.Result.1.OperatingChannelBandwidth._value": "20MHz",
+  "Device.WiFi.NeighboringWiFiDiagnostic.Result.2.SSID._value": "Demo-Net-5G",
+  "Device.WiFi.NeighboringWiFiDiagnostic.Result.2.BSSID._value": "02:00:00:00:20:02",
+  "Device.WiFi.NeighboringWiFiDiagnostic.Result.2.Channel._value": 44,
+  "Device.WiFi.NeighboringWiFiDiagnostic.Result.2.SignalStrength._value": -72,
+  "Device.WiFi.NeighboringWiFiDiagnostic.Result.2.OperatingChannelBandwidth._value": "80MHz"
 } });
 
 const secondaryDb = db.getSiblingDB("genieacs_secondary_dev");

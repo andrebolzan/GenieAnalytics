@@ -33,7 +33,7 @@ services:
       retries: 20
 
   analytics:
-    image: genieacs-analytics:v0.9.0-preview
+    image: genieacs-analytics:v0.9.1-preview
     build:
       context: .
       network: host
@@ -59,6 +59,7 @@ services:
       ANALYTICS_AUTH_DB: genieAnalytics_dev
       ANALYTICS_HISTORY_URL: postgres://analytics_history:local_history_only@history-db:5432/genieanalytics_history_dev
       ANALYTICS_INITIAL_ADMIN_PASSWORD: Local-Admin@2026
+      ANALYTICS_DEV_ADMIN_PASSWORD: admin
       ANALYTICS_CONFIG_KEY: local_only_change_for_real_deployments
       ANALYTICS_CPE_SAMPLE_INTERVAL_MS: "3000000"
       ANALYTICS_CPE_SAMPLE_RETENTION_DAYS: "30"

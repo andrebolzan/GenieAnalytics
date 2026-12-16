@@ -40,7 +40,7 @@ async function migrateExistingHistoryKeys(operationalDatabase) {
   await sql`INSERT INTO app_migrations (migration_key,details) VALUES (${SERIAL_KEY_MIGRATION},${sql.json({ candidates: keys.length })}) ON CONFLICT (migration_key) DO NOTHING`;
 }
 
-export async function initializeControlStore({ legacyDatabase, operationalDatabase, bootstrapUser, mode, environmentConnections }) {
+export async function initializeControlStore({ legacyDatabase, operationalDatabase, bootstrapUser, mode, environmentConnections, encryptConnectionUri }) {
   const sql = postgresClient();
   await migrateExistingHistoryKeys(operationalDatabase);
   const migration = await sql`SELECT migration_key FROM app_migrations WHERE migration_key=${MIGRATION_KEY}`;
@@ -82,8 +82,13 @@ export async function initializeControlStore({ legacyDatabase, operationalDataba
       }
       for (const item of connections) {
         if (!item.uri) continue;
+        const uri = String(item.uri);
+        if (!/^mongodb(?:\+srv)?:\/\//i.test(uri) || uri.length > 2048 || typeof encryptConnectionUri !== "function") {
+          throw new Error("Conexão MongoDB legada inválida; migração cancelada para evitar persistir credenciais sem criptografia.");
+        }
+        const encryptedUri = encryptConnectionUri(uri);
         await tx`INSERT INTO mongo_connections (id,name,database_name,uri_encrypted,source,env_key,active,created_at,updated_at,updated_by)
-          VALUES (${String(item._id)},${item.name || "Conexão importada"},${item.database || "genieacs"},${tx.json(item.uri)},${item.source || "saved"},${item.envKey || null},${item.active === true},${item.createdAt || new Date()},${item.updatedAt || null},${item.updatedBy || null})
+          VALUES (${String(item._id)},${item.name || "Conexão importada"},${item.database || "genieacs"},${tx.json(encryptedUri)},${item.source || "saved"},${item.envKey || null},${item.active === true},${item.createdAt || new Date()},${item.updatedAt || null},${item.updatedBy || null})
           ON CONFLICT (id) DO NOTHING`;
       }
       for (const sample of cpuSamples) {

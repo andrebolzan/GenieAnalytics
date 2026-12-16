@@ -7,7 +7,7 @@ BACKUP_ROOT="${BACKUP_ROOT:-/root/dashACS/backups}"
 PORT="${PORT:-}"
 PKG_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 STAMP="$(date +%Y%m%d-%H%M%S)"
-BACKUP="$BACKUP_ROOT/v0.9.0-preview-$STAMP"
+BACKUP="$BACKUP_ROOT/v0.9.1-preview-$STAMP"
 
 read_service_env() {
   local key="$1" pid entry value=""
@@ -81,7 +81,7 @@ done
 curl --fail --silent --show-error --insecure --connect-timeout 5 "$PROTOCOL://127.0.0.1:$PORT/analytics/" -o /dev/null
 trap - ERR
 
-echo 'GenieACS Analytics v0.9.0-preview instalado.'
+echo 'GenieACS Analytics v0.9.1-preview instalado.'
 echo "Backup: $BACKUP"
 echo "Rollback: bash $PKG_DIR/rollback-v09-preview.sh '$BACKUP' '$APP_DIR' '$SERVICE'"
 echo "Verificação HTTP: $PROTOCOL://127.0.0.1:$PORT/analytics/"

@@ -2,6 +2,7 @@ import postgres from "postgres";
 
 const INTERVAL_MS = Number(process.env.ANALYTICS_CPE_SAMPLE_INTERVAL_MS || 50 * 60 * 1000);
 const RETENTION_DAYS = Number(process.env.ANALYTICS_CPE_SAMPLE_RETENTION_DAYS || 30);
+const DIFF_RETENTION_DAYS = Number(process.env.ANALYTICS_CPE_DIFF_RETENTION_DAYS || 7);
 let sql;
 
 export async function initHistoryStore() {
@@ -55,18 +56,27 @@ export async function initHistoryStore() {
   await sql`CREATE UNIQUE INDEX IF NOT EXISTS cpe_current_state_genieacs_id_idx ON cpe_current_state (genieacs_id)`;
   await sql`CREATE TABLE IF NOT EXISTS cpe_snapshots (id BIGSERIAL PRIMARY KEY,sn TEXT NOT NULL,captured_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),fields JSONB NOT NULL)`;
   await sql`CREATE INDEX IF NOT EXISTS cpe_snapshots_sn_time_idx ON cpe_snapshots (sn,captured_at DESC)`;
+  await sql`CREATE INDEX IF NOT EXISTS cpe_snapshots_time_idx ON cpe_snapshots (captured_at)`;
   await sql`CREATE TABLE IF NOT EXISTS cpe_changes (id BIGSERIAL PRIMARY KEY,sn TEXT NOT NULL,changed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),field_path TEXT NOT NULL,category TEXT NOT NULL,old_value JSONB,new_value JSONB)`;
   await sql`CREATE INDEX IF NOT EXISTS cpe_changes_sn_time_idx ON cpe_changes (sn,changed_at DESC)`;
+  await sql`CREATE INDEX IF NOT EXISTS cpe_changes_time_idx ON cpe_changes (changed_at)`;
   await sql`CREATE TABLE IF NOT EXISTS cpe_lifecycle_events (id BIGSERIAL PRIMARY KEY,sn TEXT NOT NULL,event_type TEXT NOT NULL,occurred_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),details JSONB NOT NULL DEFAULT '{}'::jsonb)`;
   await sql`CREATE INDEX IF NOT EXISTS cpe_lifecycle_sn_time_idx ON cpe_lifecycle_events (sn,occurred_at DESC)`;
   await sql`CREATE TABLE IF NOT EXISTS cpe_login_history (id BIGSERIAL PRIMARY KEY,sn TEXT NOT NULL,login_type TEXT NOT NULL,login_value TEXT NOT NULL,source_path TEXT NOT NULL,first_seen TIMESTAMPTZ NOT NULL DEFAULT NOW(),last_seen TIMESTAMPTZ NOT NULL DEFAULT NOW(),UNIQUE(sn,login_type,login_value))`;
   await sql`CREATE INDEX IF NOT EXISTS cpe_login_history_sn_time_idx ON cpe_login_history (sn,last_seen DESC)`;
   await sql`CREATE TABLE IF NOT EXISTS cpe_identity_history (id BIGSERIAL PRIMARY KEY,sn TEXT NOT NULL,identity_type TEXT NOT NULL,identity_value TEXT NOT NULL,source_path TEXT NOT NULL,first_seen TIMESTAMPTZ NOT NULL DEFAULT NOW(),last_seen TIMESTAMPTZ NOT NULL DEFAULT NOW(),UNIQUE(sn,identity_type,identity_value))`;
-  await sql`CREATE TABLE IF NOT EXISTS cpe_neighbors (sn TEXT NOT NULL,source TEXT NOT NULL,neighbor_mac TEXT NOT NULL,ip_address TEXT,hostname TEXT,interface_type TEXT,last_seen TIMESTAMPTZ NOT NULL DEFAULT NOW(),PRIMARY KEY(sn,source,neighbor_mac))`;
+  await sql`CREATE TABLE IF NOT EXISTS cpe_neighbors (sn TEXT NOT NULL,source TEXT NOT NULL,neighbor_mac TEXT NOT NULL,ip_address TEXT,hostname TEXT,interface_type TEXT,first_seen TIMESTAMPTZ NOT NULL DEFAULT NOW(),last_seen TIMESTAMPTZ NOT NULL DEFAULT NOW(),PRIMARY KEY(sn,source,neighbor_mac))`;
+  await sql`ALTER TABLE cpe_neighbors ADD COLUMN IF NOT EXISTS first_seen TIMESTAMPTZ NOT NULL DEFAULT NOW()`;
   await sql`CREATE INDEX IF NOT EXISTS cpe_neighbors_sn_time_idx ON cpe_neighbors (sn,last_seen DESC)`;
-  await sql`CREATE TABLE IF NOT EXISTS cpe_wifi_clients (sn TEXT NOT NULL,access_point TEXT NOT NULL,client_mac TEXT NOT NULL,ip_address TEXT,rssi INTEGER,downlink_rate BIGINT,uplink_rate BIGINT,last_seen TIMESTAMPTZ NOT NULL DEFAULT NOW(),PRIMARY KEY(sn,access_point,client_mac))`;
+  await sql`CREATE TABLE IF NOT EXISTS cpe_wifi_clients (sn TEXT NOT NULL,access_point TEXT NOT NULL,client_mac TEXT NOT NULL,ip_address TEXT,rssi INTEGER,downlink_rate BIGINT,uplink_rate BIGINT,first_seen TIMESTAMPTZ NOT NULL DEFAULT NOW(),last_seen TIMESTAMPTZ NOT NULL DEFAULT NOW(),PRIMARY KEY(sn,access_point,client_mac))`;
+  await sql`ALTER TABLE cpe_wifi_clients ADD COLUMN IF NOT EXISTS first_seen TIMESTAMPTZ NOT NULL DEFAULT NOW()`;
   await sql`CREATE INDEX IF NOT EXISTS cpe_wifi_clients_sn_time_idx ON cpe_wifi_clients (sn,last_seen DESC)`;
+  await sql`CREATE TABLE IF NOT EXISTS cpe_wifi_channel_history (id BIGSERIAL PRIMARY KEY,sn TEXT NOT NULL,radio_index INTEGER NOT NULL,channel INTEGER NOT NULL,bandwidth INTEGER,is_auto BOOLEAN,is_dfs BOOLEAN,changed_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`;
+  await sql`CREATE INDEX IF NOT EXISTS cpe_wifi_channel_history_sn_idx ON cpe_wifi_channel_history (sn,changed_at DESC)`;
+  await sql`CREATE TABLE IF NOT EXISTS cpe_wifi_site_survey_samples (id BIGSERIAL PRIMARY KEY,sn TEXT NOT NULL,ssid TEXT,bssid TEXT NOT NULL,channel INTEGER NOT NULL,bandwidth INTEGER,rssi INTEGER NOT NULL,collected_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`;
+  await sql`CREATE INDEX IF NOT EXISTS cpe_wifi_site_survey_sn_time_idx ON cpe_wifi_site_survey_samples (sn,collected_at DESC)`;
   await sql`CREATE TABLE IF NOT EXISTS app_acl (username TEXT NOT NULL,resource TEXT NOT NULL,can_read BOOLEAN NOT NULL DEFAULT FALSE,can_write BOOLEAN NOT NULL DEFAULT FALSE,updated_by TEXT,updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),PRIMARY KEY(username,resource))`;
+  await sanitizeLegacyConfigurationHistory();
   return sql;
 }
 
@@ -76,6 +86,7 @@ export function historyAvailable() { return Boolean(sql); }
 export async function pingHistoryStore() { if (!sql) throw new Error("PostgreSQL do Analytics não está configurado."); await sql`SELECT 1`; }
 export function cpuSampleIntervalMs() { return Number.isFinite(INTERVAL_MS) && INTERVAL_MS >= 60000 ? INTERVAL_MS : 50 * 60 * 1000; }
 export function cpuSampleRetentionDays() { return Number.isFinite(RETENTION_DAYS) && RETENTION_DAYS >= 1 ? Math.min(RETENTION_DAYS, 3650) : 30; }
+export function cpeDiffRetentionDays() { return Number.isFinite(DIFF_RETENTION_DAYS) && DIFF_RETENTION_DAYS >= 1 ? Math.min(DIFF_RETENTION_DAYS, 90) : 7; }
 
 export async function recordCpuSample(deviceId, metric) {
   if (!sql || !metric) return;
@@ -125,17 +136,39 @@ export async function saveCpeListProfile(username, preferences) {
     ON CONFLICT (username) DO UPDATE SET preferences=EXCLUDED.preferences,updated_at=NOW()`;
 }
 
-const forbiddenSnapshotPath = /password|passwd|secret|private.?key|passphrase|credential|token|authkey|community/i;
+const forbiddenSnapshotPath = /password|passwd|secret|private.?key|(?:pre.?shared|wpa|wep|psk).?key|(?:^|[._])key(?:[._]|$)|passphrase|credential|token|authkey|community/i;
+const rejectedHistoryPathSql = "password|passwd|secret|private.?key|pre.?shared.?key|wpa.?key|wep.?key|psk.?key|(^|\\.|_)(key|psk|wep)(\\.|_|$)|passphrase|credential|token|authkey|community|(^|\\.)(logs?|events?|transfercomplete|import|export|download|upload|diagnostic|testresult|[^.]*ssid[^.]*|[^.]*bssid[^.]*|associateddevice|hosts?|client|neighboringwifi|result|[^.]*status|[^.]*state)(\\.|$)|\\.(status|state|uptime|lastinform|timestamp|lastchange|signalstrength|x_rssi|cpuusage|cpuload|processorload|memoryusage|bytes|packets|errors|discards|retransmissions|counter|lease|active)$";
+// Keep the configuration timeline small and safe. DNS is intentionally included
+// per AGENTS.md; identifiers and connection settings are useful for lifecycle analysis.
+const volatileSnapshotSegment = /^(?:logs?|events?|transfercomplete|import|export|download|upload|diagnostic|testresult|.*ssid.*|.*bssid.*|associateddevice|hosts?|client|neighboringwifi|result|.*(?:status|state))$/i;
+const volatileSnapshotLeaf = /(?:status|state|uptime|lastinform|timestamp|lastchange|signalstrength|x_rssi|cpuusage|cpuload|processorload|memoryusage|bytes|packets|errors|discards|retransmissions|counter|lease|active)$/i;
+function isSnapshotPathAllowed(path) {
+  if (typeof path !== "string" || forbiddenSnapshotPath.test(path)) return false;
+  const segments = path.split(".");
+  return !segments.some(segment => volatileSnapshotSegment.test(segment)) && !volatileSnapshotLeaf.test(segments.at(-1) || "");
+}
 const changeCategory = path => path.startsWith("DNS.") ? "dns" : path.startsWith("WiFi.") ? "wifi" : path.startsWith("Hosts.") || path.startsWith("Neighbor.") ? "neighbor" : path.startsWith("Identity.") ? "identity" : path.startsWith("WAN.") || path.startsWith("IP.") ? "network" : "device";
 
 export function sanitizeSnapshotFields(fields) {
   return Object.fromEntries(Object.entries(fields || {}).filter(([path, value]) =>
-    !forbiddenSnapshotPath.test(path) && ["string", "number", "boolean"].includes(typeof value) &&
+    isSnapshotPathAllowed(path) && ["string", "number", "boolean"].includes(typeof value) &&
     Number.isFinite(typeof value === "number" ? value : 0)
   ));
 }
 
-export async function captureCpeSnapshot({ sn, genieacsId, manufacturer, model, firmware, hardware, mac, login, wanIp, lastInform, online, fields, wifiClients = [], neighbors = [] }) {
+async function sanitizeLegacyConfigurationHistory() {
+  const migrationKey = "cpe-snapshot-safe-fields-v1";
+  if ((await sql`SELECT 1 FROM app_migrations WHERE migration_key=${migrationKey}`).length) return;
+  const [snapshotCount] = await sql`SELECT count(*)::int AS count FROM cpe_snapshots s WHERE EXISTS (SELECT 1 FROM jsonb_object_keys(s.fields) AS keys(field_path) WHERE keys.field_path ~* ${rejectedHistoryPathSql})`;
+  const [currentStateCount] = await sql`SELECT count(*)::int AS count FROM cpe_current_state s WHERE EXISTS (SELECT 1 FROM jsonb_object_keys(s.current_fields) AS keys(field_path) WHERE keys.field_path ~* ${rejectedHistoryPathSql})`;
+  const [changeCount] = await sql`SELECT count(*)::int AS count FROM cpe_changes WHERE field_path ~* ${rejectedHistoryPathSql}`;
+  await sql`UPDATE cpe_snapshots AS s SET fields=COALESCE((SELECT jsonb_object_agg(entry.key,entry.value) FROM jsonb_each(s.fields) AS entry(key,value) WHERE entry.key !~* ${rejectedHistoryPathSql}),'{}'::jsonb) WHERE EXISTS (SELECT 1 FROM jsonb_object_keys(s.fields) AS keys(field_path) WHERE keys.field_path ~* ${rejectedHistoryPathSql})`;
+  await sql`UPDATE cpe_current_state AS s SET current_fields=COALESCE((SELECT jsonb_object_agg(entry.key,entry.value) FROM jsonb_each(s.current_fields) AS entry(key,value) WHERE entry.key !~* ${rejectedHistoryPathSql}),'{}'::jsonb) WHERE EXISTS (SELECT 1 FROM jsonb_object_keys(s.current_fields) AS keys(field_path) WHERE keys.field_path ~* ${rejectedHistoryPathSql})`;
+  await sql`DELETE FROM cpe_changes WHERE field_path ~* ${rejectedHistoryPathSql}`;
+  await sql`INSERT INTO app_migrations (migration_key,details) VALUES (${migrationKey},${sql.json({ sanitizedSnapshots: snapshotCount.count, sanitizedCurrentStates: currentStateCount.count, removedChanges: changeCount.count })}) ON CONFLICT (migration_key) DO NOTHING`;
+}
+
+export async function captureCpeSnapshot({ sn, genieacsId, manufacturer, model, firmware, hardware, mac, login, wanIp, lastInform, online, fields, wifiClients = [], neighbors = [], wifiChannels = [], wifiSiteSurvey = [] }) {
   if (!sql) throw new Error("Banco PostgreSQL do Analytics não configurado.");
   const safeFields = sanitizeSnapshotFields(fields);
   const observedAt = new Date();
@@ -150,7 +183,7 @@ export async function captureCpeSnapshot({ sn, genieacsId, manufacturer, model, 
       const before = previous.current_fields || {};
       const paths = new Set([...Object.keys(before), ...Object.keys(safeFields)]);
       for (const path of paths) {
-        if (forbiddenSnapshotPath.test(path)) continue;
+        if (!isSnapshotPathAllowed(path)) continue;
         const oldValue = Object.hasOwn(before, path) ? before[path] : null;
         const newValue = Object.hasOwn(safeFields, path) ? safeFields[path] : null;
         if (JSON.stringify(oldValue) === JSON.stringify(newValue)) continue;
@@ -176,15 +209,27 @@ export async function captureCpeSnapshot({ sn, genieacsId, manufacturer, model, 
       ON CONFLICT (sn,identity_type,identity_value) DO UPDATE SET last_seen=EXCLUDED.last_seen`;
     for (const item of wifiClients) {
       if (!item.mac) continue;
-      await tx`INSERT INTO cpe_wifi_clients (sn,access_point,client_mac,ip_address,rssi,downlink_rate,uplink_rate,last_seen)
-        VALUES (${sn},${item.accessPoint || "desconhecido"},${item.mac},${item.ip || null},${Number.isFinite(item.rssi) ? item.rssi : null},${Number.isFinite(item.downlinkRate) ? item.downlinkRate : null},${Number.isFinite(item.uplinkRate) ? item.uplinkRate : null},${observedAt})
+      await tx`INSERT INTO cpe_wifi_clients (sn,access_point,client_mac,ip_address,rssi,downlink_rate,uplink_rate,first_seen,last_seen)
+        VALUES (${sn},${item.accessPoint || "desconhecido"},${item.mac},${item.ip || null},${Number.isFinite(item.rssi) ? item.rssi : null},${Number.isFinite(item.downlinkRate) ? item.downlinkRate : null},${Number.isFinite(item.uplinkRate) ? item.uplinkRate : null},${observedAt},${observedAt})
         ON CONFLICT (sn,access_point,client_mac) DO UPDATE SET ip_address=EXCLUDED.ip_address,rssi=EXCLUDED.rssi,downlink_rate=EXCLUDED.downlink_rate,uplink_rate=EXCLUDED.uplink_rate,last_seen=EXCLUDED.last_seen`;
     }
     for (const item of neighbors) {
       if (!item.mac) continue;
-      await tx`INSERT INTO cpe_neighbors (sn,source,neighbor_mac,ip_address,hostname,interface_type,last_seen)
-        VALUES (${sn},${item.source},${item.mac},${item.ip || null},${item.hostname || null},${item.interfaceType || null},${observedAt})
+      await tx`INSERT INTO cpe_neighbors (sn,source,neighbor_mac,ip_address,hostname,interface_type,first_seen,last_seen)
+        VALUES (${sn},${item.source},${item.mac},${item.ip || null},${item.hostname || null},${item.interfaceType || null},${observedAt},${observedAt})
         ON CONFLICT (sn,source,neighbor_mac) DO UPDATE SET ip_address=EXCLUDED.ip_address,hostname=EXCLUDED.hostname,interface_type=EXCLUDED.interface_type,last_seen=EXCLUDED.last_seen`;
+    }
+    for (const channel of wifiChannels) {
+      const prev = await tx`SELECT id,channel,bandwidth FROM cpe_wifi_channel_history WHERE sn=${sn} AND radio_index=${channel.radioIndex} ORDER BY changed_at DESC LIMIT 1`;
+      if (!prev[0] || prev[0].channel !== channel.channel || prev[0].bandwidth !== channel.bandwidth) {
+        await tx`INSERT INTO cpe_wifi_channel_history (sn,radio_index,channel,bandwidth,is_auto,is_dfs,changed_at)
+          VALUES (${sn},${channel.radioIndex},${channel.channel},${channel.bandwidth ?? null},${channel.isAuto ?? null},${channel.isDfs ?? null},${observedAt})`;
+      }
+    }
+    for (const sample of wifiSiteSurvey) {
+      if (!sample.bssid || !sample.channel) continue;
+      await tx`INSERT INTO cpe_wifi_site_survey_samples (sn,ssid,bssid,channel,bandwidth,rssi,collected_at)
+        VALUES (${sn},${sample.ssid || null},${sample.bssid},${sample.channel},${sample.bandwidth || null},${sample.rssi},${observedAt})`;
     }
   });
 }
@@ -194,7 +239,7 @@ export async function markCpesMissingFromInventory(seenSns, duplicateSns) {
   const seen = seenSns.size ? sql.array([...seenSns]) : sql`ARRAY[]::text[]`;
   const duplicates = duplicateSns.size ? sql.array([...duplicateSns]) : sql`ARRAY[]::text[]`;
   const rows = await sql`WITH missing AS (
-      UPDATE cpe_current_state SET online=FALSE,in_inventory=FALSE,observed_at=NOW()
+      UPDATE cpe_current_state SET online=FALSE,in_inventory=FALSE
       WHERE in_inventory=TRUE AND NOT (sn=ANY(${seen})) AND NOT (sn=ANY(${duplicates})) RETURNING sn
     )
     INSERT INTO cpe_lifecycle_events (sn,event_type,occurred_at,details)
@@ -203,25 +248,72 @@ export async function markCpesMissingFromInventory(seenSns, duplicateSns) {
   return rows.length;
 }
 
+export async function purgeOldHistoryData() {
+  if (!sql) return;
+  const retention = cpuSampleRetentionDays();
+  const diffRetention = cpeDiffRetentionDays();
+  await sql`DELETE FROM cpe_cpu_samples WHERE collected_at < NOW() - (${retention} * INTERVAL '1 day')`;
+  await sql`DELETE FROM cpe_wifi_site_survey_samples WHERE collected_at < NOW() - (7 * INTERVAL '1 day')`;
+  await sql`DELETE FROM cpe_changes WHERE changed_at < NOW() - (${diffRetention} * INTERVAL '1 day')`;
+  await sql`DELETE FROM cpe_snapshots WHERE captured_at < NOW() - (${diffRetention} * INTERVAL '1 day')`;
+}
+
+export async function checkCpeAbandonmentAndArchiving() {
+  if (!sql) return { abandoned: 0, archived: 0 };
+  const abandonmentDays = 7;
+  const archivingDays = 30;
+
+  const abandonedRows = await sql`
+    WITH to_abandon AS (
+      SELECT sn FROM cpe_current_state
+      WHERE observed_at < NOW() - (${abandonmentDays} * INTERVAL '1 day')
+      AND NOT EXISTS (
+        SELECT 1 FROM cpe_lifecycle_events
+        WHERE sn=cpe_current_state.sn AND event_type='abandoned'
+        AND occurred_at > cpe_current_state.observed_at
+      )
+    )
+    INSERT INTO cpe_lifecycle_events (sn,event_type,occurred_at,details)
+    SELECT sn,'abandoned',NOW(),${sql.json({ days: abandonmentDays })} FROM to_abandon
+    RETURNING sn`;
+
+  const archivedRows = await sql`
+    WITH to_archive AS (
+      SELECT sn FROM cpe_current_state
+      WHERE in_inventory=FALSE AND observed_at < NOW() - (${archivingDays} * INTERVAL '1 day')
+      AND NOT EXISTS (
+        SELECT 1 FROM cpe_lifecycle_events
+        WHERE sn=cpe_current_state.sn AND event_type='archived'
+        AND occurred_at > cpe_current_state.observed_at
+      )
+    )
+    INSERT INTO cpe_lifecycle_events (sn,event_type,occurred_at,details)
+    SELECT sn,'archived',NOW(),${sql.json({ days: archivingDays })} FROM to_archive
+    RETURNING sn`;
+
+  return { abandoned: abandonedRows.length, archived: archivedRows.length };
+}
+
 export async function getCpeCurrentState(sn) {
   if (!sql) return null;
   const rows = await sql`SELECT sn,genieacs_id AS "genieacsId",manufacturer,model,firmware,hardware,mac,login_value AS "loginValue",login_path AS "loginPath",wan_ip AS "wanIp",last_inform AS "lastInform",online,current_fields AS fields,observed_at AS "observedAt" FROM cpe_current_state WHERE sn=${sn}`;
-  return rows[0] || null;
+  return rows[0] ? { ...rows[0], fields: sanitizeSnapshotFields(rows[0].fields) } : null;
 }
 
 export async function getCpeChanges(sn, limit = 500) {
   const safeLimit = Math.min(2000, Math.max(1, Number(limit) || 500));
-  return sql`SELECT field_path AS "fieldPath",category,old_value AS "oldValue",new_value AS "newValue",changed_at AS "changedAt" FROM cpe_changes WHERE sn=${sn} ORDER BY changed_at DESC LIMIT ${safeLimit}`;
+  const rows = await sql`SELECT field_path AS "fieldPath",category,old_value AS "oldValue",new_value AS "newValue",changed_at AS "changedAt" FROM cpe_changes WHERE sn=${sn} AND changed_at >= NOW() - (${cpeDiffRetentionDays()} * INTERVAL '1 day') ORDER BY changed_at DESC LIMIT ${safeLimit}`;
+  return rows.filter(row => isSnapshotPathAllowed(row.fieldPath));
 }
 
 export async function compareCpeSnapshot(sn, currentFields) {
   const safeFields = sanitizeSnapshotFields(currentFields);
   const latest = await sql`SELECT fields,captured_at AS "capturedAt" FROM cpe_snapshots WHERE sn=${sn} ORDER BY captured_at DESC LIMIT 1`;
-  const before = latest[0]?.fields || {};
+  const before = sanitizeSnapshotFields(latest[0]?.fields || {});
   const paths = new Set([...Object.keys(before), ...Object.keys(safeFields)]);
   const changes = [];
   for (const path of paths) {
-    if (forbiddenSnapshotPath.test(path)) continue;
+    if (!isSnapshotPathAllowed(path)) continue;
     const oldValue = Object.hasOwn(before, path) ? before[path] : null;
     const newValue = Object.hasOwn(safeFields, path) ? safeFields[path] : null;
     if (JSON.stringify(oldValue) !== JSON.stringify(newValue)) changes.push({ fieldPath: path, category: changeCategory(path), oldValue, newValue });
@@ -239,16 +331,27 @@ export async function getCpeLoginHistory(sn) {
 }
 
 export async function getCpeNeighbors(sn) {
-  return sql`SELECT source,neighbor_mac AS mac,ip_address AS ip,hostname,interface_type AS "interfaceType",last_seen AS "lastSeen" FROM cpe_neighbors WHERE sn=${sn} ORDER BY source,hostname,ip_address`;
+  const observationWindowMs = cpuSampleIntervalMs() * 2;
+  return sql`SELECT source,neighbor_mac AS mac,ip_address AS ip,hostname,interface_type AS "interfaceType",first_seen AS "firstSeen",last_seen AS "lastSeen",last_seen >= NOW() - (${observationWindowMs} * INTERVAL '1 millisecond') AS "recentlyObserved" FROM cpe_neighbors WHERE sn=${sn} ORDER BY source,hostname,ip_address`;
 }
 
 export async function getCpeWifiClients(sn) {
-  return sql`SELECT access_point AS "accessPoint",client_mac AS mac,ip_address AS ip,rssi,downlink_rate AS "downlinkRate",uplink_rate AS "uplinkRate",last_seen AS "lastSeen" FROM cpe_wifi_clients WHERE sn=${sn} ORDER BY access_point,client_mac`;
+  const observationWindowMs = cpuSampleIntervalMs() * 2;
+  return sql`SELECT access_point AS "accessPoint",client_mac AS mac,ip_address AS ip,rssi,downlink_rate AS "downlinkRate",uplink_rate AS "uplinkRate",first_seen AS "firstSeen",last_seen AS "lastSeen",last_seen >= NOW() - (${observationWindowMs} * INTERVAL '1 millisecond') AS "recentlyObserved" FROM cpe_wifi_clients WHERE sn=${sn} ORDER BY access_point,client_mac`;
+}
+
+export async function getCpeWifiChannelHistory(sn) {
+  return sql`SELECT radio_index AS "radioIndex",channel,bandwidth,is_auto AS "isAuto",is_dfs AS "isDfs",changed_at AS "changedAt" FROM cpe_wifi_channel_history WHERE sn=${sn} ORDER BY changed_at DESC LIMIT 100`;
+}
+
+export async function getCpeWifiSiteSurvey(sn) {
+  return sql`SELECT ssid,bssid,channel,bandwidth,rssi,collected_at AS "collectedAt" FROM cpe_wifi_site_survey_samples WHERE sn=${sn} AND collected_at > NOW() - INTERVAL '7 days' ORDER BY collected_at DESC,rssi DESC LIMIT 1000`;
 }
 
 export async function getCpeSnapshots(sn, limit = 200) {
   const safeLimit = Math.min(1000, Math.max(1, Number(limit) || 200));
-  return sql`SELECT captured_at AS "capturedAt",fields FROM cpe_snapshots WHERE sn=${sn} ORDER BY captured_at DESC LIMIT ${safeLimit}`;
+  const rows = await sql`SELECT captured_at AS "capturedAt",fields FROM cpe_snapshots WHERE sn=${sn} ORDER BY captured_at DESC LIMIT ${safeLimit}`;
+  return rows.map(row => ({ ...row, fields: sanitizeSnapshotFields(row.fields) }));
 }
 
 export async function purgeOldCpuSamples() {

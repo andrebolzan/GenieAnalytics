@@ -1211,11 +1211,63 @@ Base de trabalho: branch `codex/v0.8.0`, consolidada localmente com as regras do
 - [x] Mapa protegido por ACL de leitura e edição por usuário, administrável pela interface.
 - [x] Build de produção (TypeScript/Vite) dentro do Docker.
 - [x] Healthcheck local 200, PostgreSQL conectado; teste manual de auth/admin/viewer, ACL (GET 200 e POST 403 sem escrita), inventário, detalhe, diff, histórico, logins, vizinhos, Wi-Fi, mapa, conexões e configurações.
-- [ ] Incluir fixture sintética de login PPPoE/IP WAN/DNS e associados Wi-Fi para validar renderização com exemplos completos (hoje os endpoints respondem e campos ausentes são corretamente vazios).
-- [ ] Fazer revisão de segurança detalhada da migração inicial e dos paths allowlist antes de instalar remotamente.
+- [x] Incluir fixture sintética de login PPPoE/IP WAN/DNS, cliente Wi-Fi, rádio e levantamento de redes para validar a renderização com exemplos completos.
+- [x] Revisar paths de snapshots/diff e corrigir a migração de URI legada para criptografar os segredos antes de persistir no PostgreSQL.
+- [ ] Exercitar a migração inicial de conexões legadas em banco descartável antes de qualquer instalação remota.
 - [ ] Gerar pacote e instalador versionável v0.9 depois de terminar a validação local.
 - [ ] Redis, retenção diferenciada de detalhes, frontend/API separados e instalador Git ainda não foram implementados; permanecem no plano posterior.
 
 A verificação foi feita apenas com o Compose local e fixtures sintéticas. Não houve acesso ao ACS remoto nem leitura de banco de produção. A conta viewer de fixture teve senha temporária alterada para os testes locais; estado fica restrito ao volume PostgreSQL `_dev`.
 
 O pacote `genieacs-analytics-v0.9.0-preview.tar.gz` foi criado localmente com checksum `.sha256`; o build Docker a partir do conteúdo extraído passou. Instalador e rollback passaram `bash -n`, mas não foram executados contra o ambiente ACS.
+
+### 29. Continuação funcional após o Design Reset — 16/12/2026
+
+- [x] Adicionar guia **Clientes** com busca por hostname/MAC/IP, filtro LAN/Wi-Fi e dados de clientes observados nos snapshots PostgreSQL.
+- [x] Completar fixture local com cliente Wi-Fi, canal próprio e duas redes vizinhas de exemplo (2,4 e 5 GHz); fixture não contém dados ACS reais.
+- [x] Remover a curva artificial de sinal da própria CPE no WiFi Analyzer; a tela agora usa somente redes reportadas e consolida a visualização pelo BSSID mais recente.
+- [x] Aplicar filtro conservador ao diff/snapshot para excluir credenciais, SSID/BSSID, hosts/clientes, estado e métricas voláteis; DNS é mantido por decisão do `AGENTS.md`.
+- [x] Aplicar retenção configurável do diff/snapshots (7 dias por padrão, máximo 90), sem apagar ciclo de vida/login/identidade.
+- [x] Corrigir sintaxe PostgreSQL na detecção de abandono/arquivamento que interrompia o coletor.
+- [x] Corrigir migração de conexões legadas para criptografar a URI antes de gravá-la no PostgreSQL.
+- [x] Revalidar build no Docker, healthcheck 200, coleta completa da fixture, rotas autenticadas da CPE e navegação no Chromium; guia Clientes, filtros e WiFi Analyzer foram acionados sem modal.
+- [x] Separar semanticamente Histórico (somente eventos de ciclo de vida), Configuração (parâmetros permitidos e diffs) e Diagnóstico (último Inform e campos atuais).
+- [x] Implementar deep link por hash da aplicação para lista, SN e guia, com suporte a voltar/avançar do navegador.
+- [x] Habilitar senha `admin/admin` somente no Compose `APP_MODE=development`; o caminho de produção não usa esse override.
+- [x] Testar abandono, arquivamento e retenção de 7 dias com registro sintético no PostgreSQL _dev; o registro de teste foi removido após validação.
+
+**Ainda pendente antes de chamar a versão de candidata ACS:** exercitar a migração inicial com dados legados em PostgreSQL descartável; revisar RSSI/OUI por fabricante/modelo; completar fontes LLDP/IPv6 ND somente quando presentes; produzir pacote versionável atualizado. Não houve conexão nem validação no ACS remoto. Redis, API/frontend separados e instalador por Git permanecem no roadmap posterior.
+
+### 30. Revisão integrada v0.9.1-preview — manhã de 16/12/2026
+
+- [x] Separar URLs por hash para Painel, lista de CPE, ficha e guia; histórico do navegador altera a página/guia sem abrir modal.
+- [x] Fazer **Histórico** conter somente eventos de ciclo de vida; **Configuração** mostra parâmetros permitidos e diffs persistidos/atuais; **Diagnóstico** mostra idade do último Inform e campos reportados.
+- [x] Na inicialização, executar uma migração única de saneamento de snapshots/diffs antigos para remover paths voláteis ou sensíveis já armazenados.
+- [x] Permitir senha `admin/admin` somente no Compose local development; APP_MODE production ignora a variável de override.
+- [x] Revisar `GEMINI.md` e `AUDITORIA_GEMINI.md`: orientação de modal foi corrigida para a preferência explícita do dono; guia em página e deep link prevalecem.
+- [x] Executar uma build Docker integrada e smoke tests locais após agrupar as mudanças; não rebuildar o container por cada ajuste pequeno.
+- [x] Criar commit/tag Git local após os testes; sem push e sem instalação ACS.
+
+**Pontos que seguem fora da revisão 0.9.1:** OUI atualizado para fabricante de cliente, validação de RSSI por modelo, LLDP/IPv6 ND quando suportados, carga em parque real e Redis/API frontend separados.
+
+
+### 31. Fechamento agrupado da revisão local v0.9.1-preview
+
+Esta seção atualiza o estado após as decisões de navegação e validação registradas na sessão. O código foi agrupado para uma única build do serviço Docker, seguida por smoke tests locais e registro no Git. Não recriar o container a cada ajuste pequeno. A fixture local contém somente dados sintéticos.
+
+- [x] Aplicar `admin/admin` exclusivamente no Compose local com `APP_MODE=development`; produção não usa o override.
+- [x] Trocar navegação de ficha modal por página dedicada; SN e guia são representados em hash routes.
+- [x] Separar conteúdo de Histórico de Ciclo de Vida e Configuração/params/diffs.
+- [x] Adicionar guia de diagnóstico baseada no último Inform, explicitando que não é probe em tempo real.
+- [x] Exibir Clientes com primeira/última observação, filtro Wi-Fi/LAN e pesquisa; janela de observação usa intervalo configurado.
+- [x] Registrar histórico de canal e amostras de site survey para o WiFi Analyzer.
+- [x] Revisar retenção e saneamento de diff, manter DNS como campo permitido e filtrar segredo/dados voláteis.
+- [x] Executar uma build Docker integrada e smoke tests no ambiente local.
+- [x] Testar migração de URI sintética em PostgreSQL descartável e confirmar envelope criptografado; banco temporário removido.
+- [x] Atualizar screenshots desktop/mobile de dashboard, Tasks e ficha CPE após os testes.
+- [x] Criar commit e tag Git locais; sem push remoto.
+
+O resumo da revisão Gemini e o registro UX foram copiados para `docs/AUDITORIA-GEMINI.md` e `docs/GEMINI-UX.md` para acompanhar esta versão no Git. Redis e integração ACS real continuam pendentes fora desta prévia.
+
+
+Resultado do navegador: donut e atalho Top 5 abrem a lista filtrada por fabricante; SN abre ficha dedicada; Configuração/Histórico são guias URL-driven, Voltar restaura a guia anterior e Tasks abre página própria. A busca da guia Clientes mostrou corretamente o estado sem correspondências. O build reportou apenas chunk JavaScript acima de 500 KB; dependências auditadas no build sem vulnerabilidades.

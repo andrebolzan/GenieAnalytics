@@ -1,6 +1,6 @@
 {
   "name": "genieacs-analytics-backend",
-  "version": "0.9.0-preview",
+  "version": "0.9.1-preview",
   "private": true,
   "type": "module",
   "scripts": {
