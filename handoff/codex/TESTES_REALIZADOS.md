@@ -11,6 +11,7 @@
 | `git log -1` / `git show --stat HEAD` | HEAD `27759eb`, handoff Gemini | Último commit e arquivos incluídos. |
 | `git log -5 --stat` e `git log -S ...` | Código consolidado em `1bcb40d`; handoff em `27759eb` | Os símbolos de uptime/timeline/firmware aparecem no checkpoint de código. Não valida execução. |
 | `find` de arquivos e `test -e .env` | Handoff Gemini presente; `.env` local presente (conteúdo não lido) | Presença/caminhos apenas. |
+| `jq empty handoff/codex/PROXIMAS_TAREFAS.json` | `json_valid` | Valida somente a sintaxe do backlog JSON. |
 | Leitura estática de `package.json`, `vite.config.ts`, scripts, rotas e módulos | Feita com `cat`, `sed`, `grep`, `find` | Inspeção da fonte; não compila nem executa lógica. |
 | `node --version; npm --version` | Ambos `command not found` | Ferramentas indisponíveis nesta sessão. |
 | `docker ps --format ...` | `permission denied` ao socket Docker | Não foi possível listar containers. Nenhum container foi iniciado/parado. |
