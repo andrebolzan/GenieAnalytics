@@ -27,8 +27,12 @@ docker compose -p genieacs-analytics-v07 up -d --build analytics
 
 Os parâmetros ausentes são exibidos como não reportados. Não há tarefas, connection requests ou escrita no banco operacional do GenieACS. Redis ainda não foi implementado.
 
+## Pacote de prévia ACS
+
+`../genieacs-analytics-v0.9.0-preview.tar.gz` contém o código, o instalador com backup/rollback e documentação. O checksum está no arquivo `.tar.gz.sha256`. A imagem Docker construída a partir do tar passou; o instalador não foi executado contra o serviço real.
+
 ## Limites e validação
 
-O ambiente local foi construído pelo Docker e validado em `localhost:8030`, usando somente MongoDB/PostgreSQL locais e dados sintéticos. Os endpoints de health, autenticação, usuários, ACL, inventário, detalhe por SN, diff, histórico, logins, vizinhos, Wi-Fi, mapa, conexões e configurações responderam corretamente. A ACL de viewer permitiu leitura e bloqueou escrita no mapa. Não foram testados com banco ACS real nem pacote/instalador de produção.
+O ambiente local foi construído pelo Docker e validado em `localhost:8030`, usando somente MongoDB/PostgreSQL locais e dados sintéticos. Os endpoints de health, autenticação, usuários, ACL, inventário, detalhe por SN, diff, histórico, logins, vizinhos, Wi-Fi, mapa, conexões e configurações responderam corretamente. A ACL de viewer permitiu leitura e bloqueou escrita no mapa. Não foram testados com banco ACS real nem instalados no serviço de produção.
 
 Não use credenciais, portas ou configurações do Compose em produção. O estado da implementação e roadmap está em [docs/GENIEACS-ANALYTICS-HISTORICO-E-ROADMAP.md](docs/GENIEACS-ANALYTICS-HISTORICO-E-ROADMAP.md).

@@ -1217,3 +1217,5 @@ Base de trabalho: branch `codex/v0.8.0`, consolidada localmente com as regras do
 - [ ] Redis, retenção diferenciada de detalhes, frontend/API separados e instalador Git ainda não foram implementados; permanecem no plano posterior.
 
 A verificação foi feita apenas com o Compose local e fixtures sintéticas. Não houve acesso ao ACS remoto nem leitura de banco de produção. A conta viewer de fixture teve senha temporária alterada para os testes locais; estado fica restrito ao volume PostgreSQL `_dev`.
+
+O pacote `genieacs-analytics-v0.9.0-preview.tar.gz` foi criado localmente com checksum `.sha256`; o build Docker a partir do conteúdo extraído passou. Instalador e rollback passaram `bash -n`, mas não foram executados contra o ambiente ACS.
