@@ -1,0 +1,11 @@
+{
+  "name": "postgres",
+  "version": "3.4.7",
+  "type": "module",
+  "license": "Unlicense",
+  "exports": {
+    "types": "./types/index.d.ts",
+    "import": "./src/index.js",
+    "default": "./src/index.js"
+  }
+}

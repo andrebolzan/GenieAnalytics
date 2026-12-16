@@ -160,7 +160,7 @@ Incluído no código-fonte preparado:
 
 - Alternância entre tema Atual e NetBox.
 - Lista e criação de usuários, ativação/desativação e redefinição de senha provisória, com autorização de administrador e proteção do último admin ativo.
-- Bootstrap único do usuário `admin` com senha provisória `senha temporária (valor omitido)` e troca obrigatória no primeiro acesso.
+- Bootstrap único do usuário `admin` com senha provisória `mudar@123` e troca obrigatória no primeiro acesso.
 - Cadastro, teste, edição, ativação e exclusão de conexões MongoDB criadas na interface; URIs são criptografadas no banco administrativo e removidas das respostas da API.
 - Detecção das conexões por `MONGODB_URI` e opcional `MONGODB_URI_2`, além da possibilidade de alternar a conexão ativa usada pelo dashboard.
 - Métricas de CPU, RAM, disco, load e uptime; tela Sobre e configurações persistidas.
@@ -169,7 +169,7 @@ Incluído no código-fonte preparado:
 
 **Validação local:** o build de produção passou no Docker com Node 22. O Compose local iniciou MongoDB de demonstração e API; `curl` confirmou saúde, login inicial com troca obrigatória, bloqueio do dashboard antes da troca, consulta de inventário, lista de usuários/conexões, métricas, configurações e teste de conexão MongoDB. Os dados usados são fictícios e isolados.
 
-**Estado remoto:** o usuário executou o instalador no servidor correto (`ACS de produção (endereço omitido)`). A verificação por `curl` confirmou os mesmos hashes de JS/CSS gerados no build v0.5 (assets HTTP 200), e o login `admin` respondeu `mustChangePassword: true`. A instalação está ativa; falta validar a aparência em navegador e o usuário concluir a troca da senha provisória. A mensagem `bash: genieacs-analytics-v0.5.zip: comando não encontrado` veio depois do instalador e indica tentativa de executar o nome do ZIP como comando, não falha na instalação concluída.
+**Estado remoto:** o usuário executou o instalador no servidor correto (`45.228.246.105`). A verificação por `curl` confirmou os mesmos hashes de JS/CSS gerados no build v0.5 (assets HTTP 200), e o login `admin` respondeu `mustChangePassword: true`. A instalação está ativa; falta validar a aparência em navegador e o usuário concluir a troca da senha provisória. A mensagem `bash: genieacs-analytics-v0.5.zip: comando não encontrado` veio depois do instalador e indica tentativa de executar o nome do ZIP como comando, não falha na instalação concluída.
 
 **Observação de segurança:** use permissões read-only no MongoDB operacional. As conexões criadas pelo painel ficam criptografadas com `ANALYTICS_CONFIG_KEY`; essa chave precisa permanecer estável. Se omitida, a chave deriva de `ANALYTICS_AUTH_PASSWORD`.
 
@@ -281,7 +281,7 @@ Requisitos transversais para as próximas versões:
 - [x] Validar via Compose e `curl` login inicial, troca obrigatória, dashboard read-only, conexão MongoDB, usuários, métricas e configurações.
 - [ ] Validar visualmente os dois temas em navegador e resoluções usadas no dia a dia.
 - [x] Ativar a v0.5 no host correto e validar o acesso externo via `curl`.
-- [x] Confirmar por API que `admin` exige a troca de `senha temporária (valor omitido)` no primeiro acesso.
+- [x] Confirmar por API que `admin` exige a troca de `mudar@123` no primeiro acesso.
 - [ ] Concluir a troca da senha provisória pelo usuário.
 - [ ] Fechar o checklist de segurança, rollback e documentação da instalação.
 
@@ -376,7 +376,7 @@ Estes critérios são propostas para orientar os testes; ainda não foram regist
 | `genieacs-analytics-v0.5-preview.zip` | Tema atual + tema NetBox e seletor | Prévia substituída; ZIP removido do workspace |
 | `genieacs-analytics-v0.5.zip` | Tema, administração, Docker Compose e instalador | Build/simulação local validados; ativação e assets confirmados por `curl` |
 | `genieacs-analytics-v0.6.zip` | Base de desenvolvimento v0.5 + Docker Compose + roadmap v0.6 | Pacote-base, não é release v0.6 funcional |
-| `genieacs-analytics-v0.6.1.zip` | Atualização de produção sobre v0.5 com validação de `APP_MODE` e instalador com backup/rollback | Instalada em `ACS de produção (endereço omitido)`; página, health e assets validados por `curl` |
+| `genieacs-analytics-v0.6.1.zip` | Atualização de produção sobre v0.5 com validação de `APP_MODE` e instalador com backup/rollback | Instalada em `45.228.246.105`; página, health e assets validados por `curl` |
 | `genieacs-analytics-v0.7.0.tar.gz` | Atualização candidata para teste ACS: guia fabricante/modelos/firmware, gráficos de referência do host e tema GACS | Build, Compose, API e interação Huawei validados localmente; aguardando revisão antes do ACS |
 | `GenieAnalytics/docs/GENIEACS-ANALYTICS-HISTORICO-E-ROADMAP.md` | Histórico fundido com a especificação técnica v3 | Documento consolidado para o repositório |
 | `GENIEACS-ANALYTICS-HISTORICO-E-ROADMAP.md` | Histórico, roadmap v0.7/v0.8 e especificação técnica v3 | Documento consolidado atual |
@@ -385,7 +385,7 @@ Estes critérios são propostas para orientar os testes; ainda não foram regist
 
 ## 11. Resumo executivo
 
-O projeto possui dashboard e administração read-only na linha v0.5/v0.6.1, e a v0.6.1 foi instalada em `ACS de produção (endereço omitido)`, com interface, health e assets confirmados por `curl`. A nova linha local v0.7.0 adiciona guia clicável por fabricante/modelo/firmware, gráficos de referência do host fora da Administração e tema GACS-inspired; Compose, build, perfil viewer, endpoint de health, endpoint de métricas e clique no Huawei passaram na validação local com dados sintéticos. A v0.7 ainda não foi enviada nem instalada no ACS. Esta versão não inclui mapa/ACL, histórico persistente, PostgreSQL, coletor CPE, DHCP/Wi-Fi ou diff. O roteiro de arquitetura da revisão v3 está anexado integralmente a este documento; as etapas v0.8+ exigem inspecionar dados reais anonimizados antes de implementar normalizações.
+O projeto possui dashboard e administração read-only na linha v0.5/v0.6.1, e a v0.6.1 foi instalada em `45.228.246.105`, com interface, health e assets confirmados por `curl`. A nova linha local v0.7.0 adiciona guia clicável por fabricante/modelo/firmware, gráficos de referência do host fora da Administração e tema GACS-inspired; Compose, build, perfil viewer, endpoint de health, endpoint de métricas e clique no Huawei passaram na validação local com dados sintéticos. A v0.7 ainda não foi enviada nem instalada no ACS. Esta versão não inclui mapa/ACL, histórico persistente, PostgreSQL, coletor CPE, DHCP/Wi-Fi ou diff. O roteiro de arquitetura da revisão v3 está anexado integralmente a este documento; as etapas v0.8+ exigem inspecionar dados reais anonimizados antes de implementar normalizações.
 
 A V2 amplia o objetivo: além de administrar e visualizar o ambiente, o Analytics deverá manter histórico temporal dos dados, comparar snapshots do MongoDB por diff e oferecer histórico de login/MAC, clientes Wi-Fi e neighbors. Para avançar corretamente, as fontes de eventos, o significado de “login”, o tipo de neighbor e o escopo do clone precisam ser definidos antes da implementação.
 
@@ -1168,22 +1168,32 @@ A interface deve adaptar as abas e gráficos às capacidades reais. Não mostrar
 
 **Nota:** TR-181 define objetos e parâmetros padronizados, mas não garante que toda CPE implemente ou reporte todos eles. A confirmação deve ser feita nos documentos reais armazenados no MongoDB por modelo e firmware.
 
-### 24. Navegação das listas de inventário — v0.7.0
+### 24. Direção confirmada: analisar ambiente e ciclo de vida da CPE
 
-Os cards CPEs, Tasks, Faults e Virtual Parameters abrem listas com busca e paginação. As rotas exigem autenticação e usam projeções explícitas para reduzir exposição de dados: valores de parâmetros das Tasks, detalhes internos de Faults e scripts de Virtual Parameters não são retornados. A implementação foi validada com fixture sintético local; a revisão com dados reais permanece pendente no ambiente ACS de teste.
+O objetivo do dashboard é analisar o ambiente que as CPEs reportam ao GenieACS e acompanhar o ciclo de vida delas. “Ambiente” inclui rede local, WAN/LAN, Wi-Fi e DHCP apenas quando esses dados existirem na CPE. “Ciclo de vida” deve cobrir primeiro registro, mudanças relevantes, períodos sem comunicação, retorno e arquivamento. O escopo desta etapa é exclusivo para CPE; BRAS, MikroTik, OLT, ODC/ODP, PON e sinal óptico permanecem fora.
 
-### 25. Direção corrigida pelo usuário — 15/12/2026
+### 25. Navegação e páginas CPE solicitadas — 16/12/2026
 
-O GACS-Dashboard é referência para a experiência e organização das telas, não somente para tema. O produto deve priorizar um dashboard de CPE, uma lista completa e navegável de CPEs e uma tela de detalhe individual; depois vêm mapa e histórico/telemetria CPE conforme esta especificação. O escopo atual inclui apenas CPE/ONT inventariada no GenieACS. BRAS, MikroTik, OLT, ODC/ODP, PON e sinal óptico não devem aparecer como entidades ou integrações. Tasks/Faults e métricas do host são recursos auxiliares e não devem substituir nem competir visualmente com o fluxo CPE.
+- Navegação em páginas Painel, CPEs e Mapa; sem rolagem/foco da dashboard como substituto de página.
+- Lista paginada de CPEs com abertura de ficha individual.
+- Ficha com guias Resumo e CPU; gráfico CPU somente quando houver parâmetro real reconhecido e timestamp.
+- Guia Mapa com localização manual por CPE. ViaCEP preenche endereço por CEP; latitude/longitude são informadas e conferidas manualmente. CEP não determina a coordenada exata.
+- A coleta de CPU acompanha a cadência indicada de 50 minutos, sem connection request/task. O histórico deve ser persistido no PostgreSQL próprio do Analytics, com retenção inicial de 30 dias. Banco operacional GenieACS permanece somente leitura. Os primeiros arquivos da prévia gravavam incorretamente CPU/localizações em MongoDB; a correção desta prévia grava ambos no PostgreSQL e verifica a conexão no health.
+- Redis segue como item de roadmap: não está configurado nem ativo na prévia.
+- Localização é privada e o mapa nesta prévia fica restrito a administrador até ACL específica.
 
-### 26. Objetivo do dashboard: ambiente e ciclo de vida da CPE
+### 26. Estado da prévia v0.8.0 — 16/12/2026
 
-O dashboard deve analisar o ambiente que a CPE reporta ao GenieACS e acompanhar sua trajetória ao longo do tempo. “Ambiente” abrange interfaces e rede local, DHCP, Wi-Fi e clientes conectados somente quando esses parâmetros existirem nos dados reais da CPE. “Ciclo de vida” abrange primeiro registro, identidade e mudanças relevantes (MAC, fabricante/modelo, firmware, login ou endereço quando disponíveis), períodos sem comunicação, retorno e arquivamento sem apagar histórico. Valores não reportados não podem ser inventados. Indicadores do host Analytics são auxiliares e não contam como métricas da CPE. O escopo segue exclusivo para CPE; BRAS/OLT e infraestrutura óptica permanecem fora.
+Implementados localmente: páginas e navegação CPE/Mapa, navegação de CPEs por fabricante/modelo, SN/nome clicável para abrir ficha, campos e ordem da lista editáveis e salvos por usuário no PostgreSQL, ficha Resumo/CPU, coletor de amostras em intervalos de 50 minutos, retenção configurável, cadastro CEP/endereço/coordenadas e consulta read-only aos dados operacionais. Build Docker, filtro por fabricante/modelo, leitura/gravação do perfil em PostgreSQL, amostra CPU, localização de demonstração e healthcheck passaram localmente. O ambiente está em `http://localhost:8030/analytics/`, no Compose `genieacs-analytics-v07`.
 
-### 27. Navegação, CPU e guia Mapa — direção solicitada em 16/12/2026
+Esta etapa serve para revisão local; não foi gerado pacote versionável. Os arquivos v0.8.0-preview já existentes são um snapshot anterior e não contêm as alterações recentes da lista. O histórico completo de eventos de ciclo de vida, ACL granular, normalização DHCP/Wi-Fi e revisão com dados reais permanecem pendentes. CPEs visíveis no ambiente local são fixtures sintéticas.
 
-- A navegação principal troca páginas/abas Painel, CPEs e Mapa; não deve apenas alterar o foco/scroll dentro da dashboard.
-- A lista de CPE abre uma ficha individual. A ficha possui guias, incluindo resumo e CPU. O gráfico usa somente o parâmetro de CPU e timestamps encontrados no documento da CPE.
-- A amostragem de CPU acompanha a cadência informada de 50 minutos, sem connection request ou task de coleta. As amostras ficam no banco de controle do Analytics, separado dos bancos operacionais somente leitura; retenção inicial de 30 dias, configurável.
-- A localização é cadastrada manualmente por CPE. ViaCEP preenche campos de endereço usando CEP; o operador confere o endereço e informa latitude/longitude exatas. A consulta do CEP não determina a coordenada do imóvel. A guia Mapa fica restrita a administrador até a implementação de ACL.
-- ViaCEP: https://viacep.com.br/ — consulta CEP e retorna endereço em JSON/XML; não fornece latitude/longitude.
+### 27. Diretrizes de implementação v0.9 recebidas em `AGENTS.md`
+
+- MongoDB GenieACS é somente leitura; PostgreSQL é o banco de controle do Analytics.
+- SN (`_deviceId._SerialNumber`) é a chave primária da CPE. Dashboard e lista devem priorizar SN, login e IP WAN quando reportados.
+- A ficha da CPE terá guias de dados, diagnóstico, histórico, configuração e logins daquele SN.
+- Diff compara o documento atual do MongoDB com snapshots no PostgreSQL. DNS entra na comparação; senhas e segredos nunca são lidos para o diff nem persistidos.
+- Coleta a cada 50 minutos, sem forçar conexão na CPE; CEP auxilia o endereço e as coordenadas são confirmadas/ajustadas manualmente.
+
+O `AGENTS.md` cita `backend/src/cpe.mjs`, `frontend/src/CpePage.tsx` e `instalar-v09.sh` como base v0.9, mas esses arquivos não foram encontrados no workspace. O checkout permanece na branch `codex/v0.8.0`; não declarar v0.9 incorporada ou validada até localizar essa base. A revisão visual desta etapa local pelo usuário ainda está pendente.

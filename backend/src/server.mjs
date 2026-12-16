@@ -15,7 +15,7 @@ const app = Fastify({ logger: true, ...httpsOptions });
 
 
 import { installAuth, revokeSessions } from "./auth.mjs";
-import { closeHistoryStore, cpuSampleIntervalMs, cpuSampleRetentionDays, getCpeLocations, getCpuSamples, historyAvailable, initHistoryStore, purgeOldCpuSamples, recordCpuSample, saveCpeLocation } from "./history.mjs";
+import { closeHistoryStore, cpuSampleIntervalMs, cpuSampleRetentionDays, getCpeListProfile, getCpeLocations, getCpuSamples, historyAvailable, initHistoryStore, pingHistoryStore, purgeOldCpuSamples, recordCpuSample, saveCpeListProfile, saveCpeLocation } from "./history.mjs";
 
 const PORT = Number(process.env.PORT || 3080);
 const HOST = "0.0.0.0";
@@ -30,17 +30,24 @@ function mongoHost(uri) {
   catch { return ""; }
 }
 
+function historyHost(uri) {
+  try { return new URL(uri).hostname.toLowerCase().replace(/^\[|\]$/g, ""); }
+  catch { return ""; }
+}
+
 function validateModeConfiguration() {
   if (!["production", "development"].includes(APP_MODE)) throw new Error("APP_MODE deve ser production ou development");
   if (!AUTH_DATABASE_NAME) throw new Error("ANALYTICS_AUTH_DB não definida");
+  if (!process.env.ANALYTICS_HISTORY_URL) throw new Error("ANALYTICS_HISTORY_URL deve apontar para o PostgreSQL do Analytics");
   if (APP_MODE === "development") {
     if (!OPERATIONAL_DATABASE.endsWith("_dev") || !AUTH_DATABASE_NAME.endsWith("_dev")) throw new Error("development exige bancos operacionais e administrativos com sufixo _dev");
     if (process.env.MONGODB_DATABASE_2 && !process.env.MONGODB_DATABASE_2.endsWith("_dev")) throw new Error("development exige sufixo _dev no segundo banco operacional");
-    const localHosts = new Set(["mongo", "localhost", "127.0.0.1", "::1"]);
+    const localHosts = new Set(["mongo", "history-db", "localhost", "127.0.0.1", "::1"]);
     for (const [label, uri] of [["MONGODB_URI", URI], ["MONGODB_URI_2", process.env.MONGODB_URI_2], ["ANALYTICS_AUTH_URI", process.env.ANALYTICS_AUTH_URI]]) {
       if (uri && !localHosts.has(mongoHost(uri))) throw new Error(`${label} em development deve apontar somente para MongoDB local`);
     }
-  } else if (OPERATIONAL_DATABASE.endsWith("_dev") || AUTH_DATABASE_NAME.endsWith("_dev") || (process.env.MONGODB_DATABASE_2 || "").endsWith("_dev")) {
+    if (!localHosts.has(historyHost(process.env.ANALYTICS_HISTORY_URL))) throw new Error("ANALYTICS_HISTORY_URL em development deve apontar somente para PostgreSQL local");
+  } else if (OPERATIONAL_DATABASE.endsWith("_dev") || AUTH_DATABASE_NAME.endsWith("_dev") || (process.env.MONGODB_DATABASE_2 || "").endsWith("_dev") || new URL(process.env.ANALYTICS_HISTORY_URL).pathname.replace(/^\//, "").endsWith("_dev")) {
     throw new Error("production não pode usar databases com sufixo _dev");
   }
 }
@@ -204,6 +211,7 @@ app.get("/analytics/api/system-metrics", async () => {
 app.get("/analytics/api/admin/about", { preHandler: adminOnly }, async () => ({
   application: "GenieACS Analytics", version: "0.8.0-preview", startedAt: new Date(startedAt).toISOString(),
   nodeVersion: process.version, activeDatabase: database.databaseName, runtimeMode: APP_MODE,
+  historyStore: "PostgreSQL",
   developmentDataTools: false, accessMode: "read-only queries"
 }));
 
@@ -303,17 +311,20 @@ app.delete("/analytics/api/admin/connections/:id", { preHandler: adminOnly }, as
 app.get("/analytics/api/health", async (request, reply) => {
   try {
     await database.command({ ping: 1 });
+    await pingHistoryStore();
 
     return {
       status: "ok",
       database: "connected",
+      history: "postgresql-connected",
       timestamp: new Date().toISOString()
     };
   } catch {
     reply.code(503);
     return {
       status: "error",
-      database: "unavailable"
+      database: "unavailable",
+      history: "unavailable"
     };
   }
 });
@@ -359,9 +370,14 @@ const inventoryListConfig = {
       "InternetGatewayDevice.DeviceInfo.SoftwareVersion._value": 1,
       "Device.DeviceInfo.Manufacturer._value": 1,
       "Device.DeviceInfo.ProductClass._value": 1,
-      "Device.DeviceInfo.SoftwareVersion._value": 1
+      "Device.DeviceInfo.SoftwareVersion._value": 1,
+      "InternetGatewayDevice.DeviceInfo.HardwareVersion._value": 1,
+      "Device.DeviceInfo.HardwareVersion._value": 1,
+      "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANIPConnection.1.MACAddress._value": 1,
+      "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.MACAddress._value": 1,
+      "Device.Ethernet.Interface.1.MACAddress._value": 1
     },
-    searchFields: ["_id", "_deviceId._Manufacturer", "_deviceId._ProductClass"],
+    searchFields: ["_id", "_deviceId._SerialNumber", "_deviceId._Manufacturer", "_deviceId._ProductClass"],
     sort: { _lastInform: -1, _id: 1 }
   },
   tasks: {
@@ -397,7 +413,10 @@ function inventoryListRow(kind, document) {
     const manufacturer = value("_deviceId._Manufacturer") || value("InternetGatewayDevice.DeviceInfo.Manufacturer._value") || value("Device.DeviceInfo.Manufacturer._value") || "Fabricante não informado";
     const model = value("_deviceId._ProductClass") || value("InternetGatewayDevice.DeviceInfo.ProductClass._value") || value("Device.DeviceInfo.ProductClass._value") || "Modelo não informado";
     const firmware = value("InternetGatewayDevice.DeviceInfo.SoftwareVersion._value") || value("Device.DeviceInfo.SoftwareVersion._value") || "Firmware não informado";
-    return { id, title: id, subtitle: `${manufacturer} · ${model}`, meta: `${firmware} · Último inform: ${date(document._lastInform) || "não informado"}` };
+    const serial = value("_deviceId._SerialNumber") || value("InternetGatewayDevice.DeviceInfo.SerialNumber._value") || value("Device.DeviceInfo.SerialNumber._value");
+    const hardware = value("InternetGatewayDevice.DeviceInfo.HardwareVersion._value") || value("Device.DeviceInfo.HardwareVersion._value");
+    const mac = value("InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANIPConnection.1.MACAddress._value") || value("InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.MACAddress._value") || value("Device.Ethernet.Interface.1.MACAddress._value");
+    return { id, name: serial || id, title: serial || id, subtitle: `${manufacturer} · ${model}`, meta: `${firmware} · Último inform: ${date(document._lastInform) || "não informado"}`, manufacturer, model, serial: serial || "", firmware, hardware: hardware || "", mac: mac || "", lastInform: date(document._lastInform) };
   }
   if (kind === "tasks") {
     return { id, title: document.name || "Task sem tipo", subtitle: `CPE: ${document.device || "não informada"}`, meta: `Criada: ${date(document.timestamp) || "data não informada"}${document.expiry ? ` · Expira: ${date(document.expiry)}` : ""}` };
@@ -567,6 +586,54 @@ app.post("/analytics/api/cpes/:id/location", { preHandler: adminOnly }, async (r
   }
 });
 
+const CPE_LIST_COLUMNS = ["name", "id", "manufacturer", "model", "serial", "firmware", "hardware", "mac", "lastInform"];
+const DEFAULT_CPE_LIST_COLUMNS = ["name", "manufacturer", "model", "firmware", "lastInform"];
+
+app.get("/analytics/api/profile/cpe-list", async (request, reply) => {
+  try {
+    const preferences = await getCpeListProfile(request.analyticsSession.username);
+    return { columns: preferences?.columns || DEFAULT_CPE_LIST_COLUMNS };
+  } catch (error) {
+    request.log.error(error);
+    return reply.code(503).send({ error: "Não foi possível carregar as colunas do perfil." });
+  }
+});
+
+app.put("/analytics/api/profile/cpe-list", async (request, reply) => {
+  const columns = request.body?.columns;
+  if (!Array.isArray(columns) || columns.length < 1 || columns.length > CPE_LIST_COLUMNS.length ||
+      columns.some(column => !CPE_LIST_COLUMNS.includes(column)) || new Set(columns).size !== columns.length ||
+      !columns.includes("name")) {
+    return reply.code(400).send({ error: "Selecione colunas válidas, sem repetição, mantendo o nome da CPE visível." });
+  }
+  try {
+    await saveCpeListProfile(request.analyticsSession.username, { columns });
+    return { saved: true, columns };
+  } catch (error) {
+    request.log.error(error);
+    return reply.code(503).send({ error: "Não foi possível salvar as colunas no perfil." });
+  }
+});
+
+app.get("/analytics/api/inventory/device-facets", async (request, reply) => {
+  try {
+    const facets = await database.collection("devices").aggregate([
+      { $project: {
+        manufacturer: { $ifNull: ["$_deviceId._Manufacturer", { $ifNull: ["$InternetGatewayDevice.DeviceInfo.Manufacturer._value", "$Device.DeviceInfo.Manufacturer._value"] }] },
+        model: { $ifNull: ["$_deviceId._ProductClass", { $ifNull: ["$InternetGatewayDevice.DeviceInfo.ProductClass._value", "$Device.DeviceInfo.ProductClass._value"] }] }
+      } },
+      { $group: { _id: { manufacturer: { $ifNull: ["$manufacturer", "Fabricante não informado"] }, model: { $ifNull: ["$model", "Modelo não informado"] } }, count: { $sum: 1 } } },
+      { $sort: { "_id.manufacturer": 1, count: -1, "_id.model": 1 } },
+      { $group: { _id: "$_id.manufacturer", count: { $sum: "$count" }, models: { $push: { name: "$_id.model", count: "$count" } } } },
+      { $sort: { _id: 1 } }
+    ], { maxTimeMS: 30000 }).toArray();
+    return { manufacturers: facets.map(item => ({ name: item._id, count: item.count, models: item.models })) };
+  } catch (error) {
+    request.log.error(error);
+    return reply.code(503).send({ error: "Não foi possível montar a navegação por fabricante e modelo." });
+  }
+});
+
 app.get("/analytics/api/inventory/:kind", async (request, reply) => {
   const kind = String(request.params.kind || "");
   const config = inventoryListConfig[kind];
@@ -576,9 +643,18 @@ app.get("/analytics/api/inventory/:kind", async (request, reply) => {
   const limit = Math.min(50, Math.max(1, Number.parseInt(String(request.query.limit || "25"), 10) || 25));
   if (page > 10000) return reply.code(400).send({ error: "Página fora do limite." });
   const search = String(request.query.search || "").trim().slice(0, 80);
-  const filter = search
-    ? { $or: config.searchFields.map(field => ({ [field]: { $regex: search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), $options: "i" } })) }
-    : {};
+  const filters = [];
+  if (search) filters.push({ $or: config.searchFields.map(field => ({ [field]: { $regex: search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), $options: "i" } })) });
+  const manufacturer = String(request.query.manufacturer || "").trim().slice(0, 120);
+  const model = String(request.query.model || "").trim().slice(0, 120);
+  const manufacturerFields = ["_deviceId._Manufacturer", "InternetGatewayDevice.DeviceInfo.Manufacturer._value", "Device.DeviceInfo.Manufacturer._value"];
+  const modelFields = ["_deviceId._ProductClass", "InternetGatewayDevice.DeviceInfo.ProductClass._value", "Device.DeviceInfo.ProductClass._value"];
+  for (const [selected, fields, missingLabel] of [[manufacturer, manufacturerFields, "Fabricante não informado"], [model, modelFields, "Modelo não informado"]]) {
+    if (!selected) continue;
+    if (selected === missingLabel) filters.push({ $and: fields.map(field => ({ [field]: { $in: [null, ""] } })) });
+    else filters.push({ $or: fields.map(field => ({ [field]: selected })) });
+  }
+  const filter = filters.length > 1 ? { $and: filters } : filters[0] || {};
 
   try {
     const collection = database.collection(config.collection);
@@ -841,7 +917,7 @@ try {
   await ensureEnvironmentConnections(authDatabase);
   app.addHook("onClose", async () => { await authClient.close(); });
   database = client.db(OPERATIONAL_DATABASE);
-  await initHistoryStore(authDatabase);
+  await initHistoryStore();
   if (historyAvailable()) {
     const firstCpuSample = setTimeout(() => collectCpeCpuSnapshots().catch(error => app.log.error({ err: error }, "Falha na coleta CPU CPE")), 10000);
     const cpuSampleTimer = setInterval(() => collectCpeCpuSnapshots().catch(error => app.log.error({ err: error }, "Falha na coleta CPU CPE")), cpuSampleIntervalMs());

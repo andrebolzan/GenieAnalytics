@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import ReactECharts from 'echarts-for-react'
-import { ArrowLeft, ChevronLeft, ChevronRight, Cpu, MapPinned, Search, Router } from 'lucide-react'
+import { ArrowDown, ArrowLeft, ArrowUp, ChevronDown, ChevronLeft, ChevronRight, Cpu, MapPinned, Search, Router, Settings2 } from 'lucide-react'
 
-type CpeRow = { id: string; title: string; subtitle: string; meta: string }
+type CpeColumn = 'name' | 'id' | 'manufacturer' | 'model' | 'serial' | 'firmware' | 'hardware' | 'mac' | 'lastInform'
+type CpeRow = { id: string; name: string; title: string; subtitle: string; meta: string; manufacturer: string; model: string; serial: string; firmware: string; hardware: string; mac: string; lastInform: string }
 type CpeList = { page: number; pages: number; total: number; items: CpeRow[] }
+type ManufacturerFacet = { name: string; count: number; models: { name: string; count: number }[] }
 type CpeDetails = {
   id: string; manufacturer: string | null; model: string | null; serial: string | null
   firmware: string | null; hardware: string | null; mac: string | null
@@ -18,6 +20,8 @@ type Props = { view: 'cpes' | 'map'; role: string; selectedCpeId: string; mapFoc
 
 const numberFormat = new Intl.NumberFormat('pt-BR')
 const timeFormat = (value: string | null) => value ? new Date(value).toLocaleString('pt-BR') : 'Não informado'
+const cpeColumnLabels: Record<CpeColumn, string> = { name: 'Nome da CPE', id: 'ID GenieACS', manufacturer: 'Fabricante', model: 'Modelo', serial: 'Número de série', firmware: 'Firmware', hardware: 'Hardware', mac: 'MAC reportado', lastInform: 'Último contato' }
+const defaultCpeColumns: CpeColumn[] = ['name', 'manufacturer', 'model', 'firmware', 'lastInform']
 
 export default function CpeWorkspace({ view, role, selectedCpeId, mapFocusId, onSelectCpe, onOpenMap, onOpenCpe }: Props) {
   const [search, setSearch] = useState('')
@@ -26,6 +30,14 @@ export default function CpeWorkspace({ view, role, selectedCpeId, mapFocusId, on
   const [list, setList] = useState<CpeList | null>(null)
   const [listLoading, setListLoading] = useState(false)
   const [listError, setListError] = useState('')
+  const [facets, setFacets] = useState<ManufacturerFacet[]>([])
+  const [facetError, setFacetError] = useState('')
+  const [selectedManufacturer, setSelectedManufacturer] = useState('')
+  const [selectedModel, setSelectedModel] = useState('')
+  const [cpeColumns, setCpeColumns] = useState<CpeColumn[]>(defaultCpeColumns)
+  const [columnsOpen, setColumnsOpen] = useState(false)
+  const [columnsSaving, setColumnsSaving] = useState(false)
+  const [columnsMessage, setColumnsMessage] = useState('')
   const [detail, setDetail] = useState<CpeDetails | null>(null)
   const [cpuHistory, setCpuHistory] = useState<CpuSample[]>([])
   const [detailLoading, setDetailLoading] = useState(false)
@@ -46,10 +58,12 @@ export default function CpeWorkspace({ view, role, selectedCpeId, mapFocusId, on
   const [mapLoading, setMapLoading] = useState(false)
   const [mapError, setMapError] = useState('')
 
-  const loadList = useCallback(async (nextPage: number, query: string) => {
+  const loadList = useCallback(async (nextPage: number, query: string, manufacturer: string, model: string) => {
     setListLoading(true); setListError('')
     try {
       const params = new URLSearchParams({ page: String(nextPage), limit: '25', search: query })
+      if (manufacturer) params.set('manufacturer', manufacturer)
+      if (model) params.set('model', model)
       const response = await fetch(`/analytics/api/inventory/devices?${params}`, { credentials: 'same-origin' })
       const data = await response.json()
       if (!response.ok) throw new Error(data.error || 'Falha ao carregar as CPEs.')
@@ -71,8 +85,18 @@ export default function CpeWorkspace({ view, role, selectedCpeId, mapFocusId, on
   }, [])
 
   useEffect(() => {
-    if (view === 'cpes' && !selectedCpeId) void loadList(page, submittedSearch)
-  }, [view, page, submittedSearch, selectedCpeId, loadList])
+    if (view !== 'cpes' || selectedCpeId) return
+    fetch('/analytics/api/inventory/device-facets', { credentials: 'same-origin' })
+      .then(async response => { const data = await response.json(); if (!response.ok) throw new Error(data.error || 'Falha ao carregar fabricantes.'); setFacets(data.manufacturers || []) })
+      .catch(error => setFacetError(error instanceof Error ? error.message : 'Falha ao carregar fabricantes.'))
+    fetch('/analytics/api/profile/cpe-list', { credentials: 'same-origin' })
+      .then(async response => { const data = await response.json(); if (!response.ok) throw new Error(data.error || 'Falha ao carregar o perfil.'); const valid = (data.columns || []).filter((column: string): column is CpeColumn => column in cpeColumnLabels); setCpeColumns(valid.includes('name') ? valid : defaultCpeColumns) })
+      .catch(() => setCpeColumns(defaultCpeColumns))
+  }, [view, selectedCpeId])
+
+  useEffect(() => {
+    if (view === 'cpes' && !selectedCpeId) void loadList(page, submittedSearch, selectedManufacturer, selectedModel)
+  }, [view, page, submittedSearch, selectedManufacturer, selectedModel, selectedCpeId, loadList])
 
   useEffect(() => {
     if (view !== 'cpes' || !selectedCpeId) return
@@ -132,6 +156,34 @@ export default function CpeWorkspace({ view, role, selectedCpeId, mapFocusId, on
     finally { setMapSaving(false) }
   }
 
+  function toggleCpeColumn(column: CpeColumn) {
+    if (column === 'name') return
+    setCpeColumns(current => current.includes(column) ? current.filter(item => item !== column) : [...current, column])
+    setColumnsMessage('')
+  }
+
+  function moveCpeColumn(index: number, direction: -1 | 1) {
+    setCpeColumns(current => {
+      const target = index + direction
+      if (target < 0 || target >= current.length) return current
+      const next = [...current]
+      ;[next[index], next[target]] = [next[target], next[index]]
+      return next
+    })
+    setColumnsMessage('')
+  }
+
+  async function saveCpeColumns() {
+    setColumnsSaving(true); setColumnsMessage('')
+    try {
+      const response = await fetch('/analytics/api/profile/cpe-list', { method: 'PUT', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ columns: cpeColumns }) })
+      const data = await response.json()
+      if (!response.ok) throw new Error(data.error || 'Não foi possível salvar as colunas.')
+      setColumnsMessage('Ordem e campos salvos no seu perfil.')
+    } catch (error) { setColumnsMessage(error instanceof Error ? error.message : 'Não foi possível salvar as colunas.') }
+    finally { setColumnsSaving(false) }
+  }
+
   const chartSamples = useMemo(() => cpuHistory.length ? cpuHistory : detail?.cpu?.timestamp ? [{ timestamp: detail.cpu.timestamp, value: detail.cpu.value }] : [], [cpuHistory, detail])
   const cpuOption = useMemo(() => ({
     backgroundColor: 'transparent',
@@ -170,14 +222,16 @@ export default function CpeWorkspace({ view, role, selectedCpeId, mapFocusId, on
   </section>
 
   if (view === 'cpes') return <section className="page-content cpe-workspace">
-    <div className="page-heading"><div><div className="eyebrow">INVENTÁRIO GENIEACS</div><h1>CPEs</h1><p>Consulte o inventário e abra a ficha individual de cada equipamento.</p></div><div className="cpe-total">{numberFormat.format(list?.total ?? 0)} CPEs</div></div>
-    <form className="cpe-search" onSubmit={event => { event.preventDefault(); setPage(1); setSubmittedSearch(search) }}><Search size={17} /><input value={search} onChange={event => setSearch(event.target.value)} placeholder="Buscar por ID, fabricante ou modelo" /><button type="submit" disabled={listLoading}>Buscar</button></form>
+    <div className="page-heading"><div><div className="eyebrow">INVENTÁRIO GENIEACS</div><h1>{selectedManufacturer ? <><button className="cpe-heading-link" type="button" onClick={() => { setSelectedManufacturer(''); setSelectedModel(''); setPage(1) }}>CPEs</button><span className="cpe-heading-separator"> / </span>{selectedManufacturer}{selectedModel && <> <span className="cpe-heading-separator">/</span> {selectedModel}</>}</> : 'CPEs'}</h1><p>Explore por fabricante e modelo; abra uma CPE pelo nome para ver o detalhe.</p></div><div className="cpe-total">{numberFormat.format(list?.total ?? 0)} CPEs</div></div>
+    <div className="cpe-browser-toolbar"><form className="cpe-search" onSubmit={event => { event.preventDefault(); setPage(1); setSubmittedSearch(search) }}><Search size={17} /><input value={search} onChange={event => setSearch(event.target.value)} placeholder="Buscar ID, nome, fabricante ou modelo" /><button type="submit" disabled={listLoading}>Buscar</button></form><button className={`cpe-columns-toggle ${columnsOpen ? 'selected' : ''}`} type="button" aria-expanded={columnsOpen} onClick={() => setColumnsOpen(value => !value)}><Settings2 size={16} /> Campos da lista</button></div>
+    {columnsOpen && <section className="panel cpe-columns-editor"><header><div><strong>Campos e ordem</strong><span>Essa configuração fica salva no seu perfil.</span></div><button type="button" onClick={() => { setCpeColumns(defaultCpeColumns); setColumnsMessage('') }}>Restaurar padrão</button></header><div className="cpe-columns-options">{(Object.keys(cpeColumnLabels) as CpeColumn[]).map(column => <label key={column}><input type="checkbox" checked={cpeColumns.includes(column)} disabled={column === 'name'} onChange={() => toggleCpeColumn(column)} /><span>{cpeColumnLabels[column]}{column === 'name' ? ' (obrigatório)' : ''}</span></label>)}</div><div className="cpe-column-order"><strong>Ordem da tabela</strong>{cpeColumns.map((column, index) => <div key={column}><span>{index + 1}. {cpeColumnLabels[column]}</span><button type="button" aria-label={`Mover ${cpeColumnLabels[column]} para cima`} disabled={index === 0} onClick={() => moveCpeColumn(index, -1)}><ArrowUp size={14} /></button><button type="button" aria-label={`Mover ${cpeColumnLabels[column]} para baixo`} disabled={index === cpeColumns.length - 1} onClick={() => moveCpeColumn(index, 1)}><ArrowDown size={14} /></button></div>)}</div><footer>{columnsMessage && <span>{columnsMessage}</span>}<button type="button" className="cpe-columns-save" disabled={columnsSaving} onClick={() => void saveCpeColumns()}>{columnsSaving ? 'Salvando…' : 'Salvar no meu perfil'}</button></footer></section>}
     {listError && <div className="error-banner">{listError}</div>}
-    <section className="panel cpe-table-panel"><div className="cpe-table-scroll"><table className="cpe-table"><thead><tr><th>CPE</th><th>Fabricante / modelo</th><th>Firmware e último contato</th><th></th></tr></thead><tbody>
-      {list?.items.map(item => <tr key={item.id}><td><strong>{item.title}</strong></td><td>{item.subtitle}</td><td>{item.meta}</td><td><button className="table-action" onClick={() => onSelectCpe(item.id)}>Abrir ficha <ChevronRight size={15} /></button></td></tr>)}
-      {!listLoading && list?.items.length === 0 && <tr><td colSpan={4} className="cpe-empty">Nenhuma CPE encontrada.</td></tr>}
-      {listLoading && !list && <tr><td colSpan={4} className="cpe-empty">Carregando CPEs…</td></tr>}
-    </tbody></table></div><footer className="cpe-pagination"><span>Página {list?.page ?? page} de {Math.max(1, list?.pages ?? 1)}</span><div><button disabled={listLoading || !list || page <= 1} onClick={() => setPage(value => value - 1)}><ChevronLeft size={16} /> Anterior</button><button disabled={listLoading || !list || page >= list.pages} onClick={() => setPage(value => value + 1)}>Próxima <ChevronRight size={16} /></button></div></footer></section>
+    <div className="cpe-browser-layout"><aside className="panel cpe-facet-nav"><header><strong>Navegar</strong><button type="button" onClick={() => { setSelectedManufacturer(''); setSelectedModel(''); setPage(1) }}>Limpar</button></header>{facetError && <p className="cpe-facet-error">{facetError}</p>}{facets.map(facet => <div className="cpe-facet-group" key={facet.name}><button type="button" className={`cpe-facet-manufacturer ${selectedManufacturer === facet.name && !selectedModel ? 'selected' : ''}`} onClick={() => { setSelectedManufacturer(facet.name); setSelectedModel(''); setPage(1) }}><span><ChevronDown size={14} />{facet.name}</span><small>{numberFormat.format(facet.count)}</small></button>{selectedManufacturer === facet.name && <div className="cpe-facet-models">{facet.models.map(item => <button type="button" className={selectedModel === item.name ? 'selected' : ''} key={item.name} onClick={() => { setSelectedModel(item.name); setPage(1) }}><span>{item.name}</span><small>{numberFormat.format(item.count)}</small></button>)}</div>}</div>)}{!facets.length && !facetError && <p className="cpe-facet-error">Carregando fabricantes…</p>}</aside>
+      <section className="panel cpe-table-panel"><div className="cpe-table-scroll"><table className="cpe-table"><thead><tr>{cpeColumns.map(column => <th key={column}>{cpeColumnLabels[column]}</th>)}</tr></thead><tbody>
+        {list?.items.map(item => <tr key={item.id}>{cpeColumns.map(column => <td key={column}>{column === 'name' ? <a className="cpe-name-link" href={`#cpe-${encodeURIComponent(item.id)}`} onClick={event => { event.preventDefault(); onSelectCpe(item.id) }}>{item.title || item.id}<ChevronRight size={14} /></a> : item[column] || <span className="cpe-field-empty">—</span>}</td>)}</tr>)}
+        {!listLoading && list?.items.length === 0 && <tr><td colSpan={cpeColumns.length} className="cpe-empty">Nenhuma CPE encontrada para estes filtros.</td></tr>}
+        {listLoading && !list && <tr><td colSpan={cpeColumns.length} className="cpe-empty">Carregando CPEs…</td></tr>}
+      </tbody></table></div><footer className="cpe-pagination"><span>Página {list?.page ?? page} de {Math.max(1, list?.pages ?? 1)}</span><div><button disabled={listLoading || !list || page <= 1} onClick={() => setPage(value => value - 1)}><ChevronLeft size={16} /> Anterior</button><button disabled={listLoading || !list || page >= list.pages} onClick={() => setPage(value => value + 1)}>Próxima <ChevronRight size={16} /></button></div></footer></section></div>
   </section>
 
   return <section className="page-content cpe-workspace">
