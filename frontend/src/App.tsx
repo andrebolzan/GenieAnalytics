@@ -1,3 +1,5 @@
+import { readSkin, selectSkin } from './skins'
+import { DashboardLayout, SkinPicker } from './SkinLayout'
 import { cpeHash, readCpeContext, parseAnalyticsHash, type MainPage, type InventoryKind } from './cpeRoute'
 import FleetOverview from "./FleetOverview"
 import { qaFleet, type Device } from "./fleet"
@@ -81,6 +83,7 @@ const uptimeFormat = (value: number | null | undefined) => {
 }
 const inventoryTitles: Record<InventoryKind, string> = { devices: 'Lista de CPEs', tasks: 'Lista de Tasks', faults: 'Lista de Faults', virtualParameters: 'Lista de Virtual Parameters' }
 function App() {
+  const [skin, setSkin] = useState(readSkin)
   const initialRoute = parseAnalyticsHash(window.location.hash)
   const [overview, setOverview] = useState<Overview | null>(null)
   const [fleet, setFleet] = useState<Device[] | null>(null)
@@ -476,7 +479,7 @@ function App() {
   }
 
   return (
-    <div className={`app-shell design-reset theme-${theme}`}>
+    <div data-skin={skin} className={`app-shell design-reset theme-${theme}`}>
       <aside className="sidebar">
         <div className="brand">
           <div className="brand-icon"><Activity size={23} /></div>
@@ -554,6 +557,7 @@ function App() {
         <header className="topbar">
           <div className="breadcrumb">Analytics <ChevronRight size={14} /> <strong>{activePage === 'dashboard' ? 'Painel CPE' : activePage === 'cpes' ? selectedCpeId ? 'Detalhe da CPE' : 'CPEs' : activePage === 'inventory' ? inventoryDialog?.title || 'Inventário GenieACS' : activePage === 'reports' ? 'Relatórios' : 'Mapa'}</strong></div>
           <div className="topbar-right">
+            <SkinPicker skin={skin} change={value => setSkin(selectSkin(value))} />
             <div className="theme-picker" role="group" aria-label="Tema visual">
               {([['current', 'Atual'], ['netbox', 'NetBox'], ['gacs', 'GACS']] as const).map(([id, label]) => <button key={id} type="button" aria-pressed={theme === id} className={theme === id ? 'selected' : ''} onClick={() => setTheme(id)}>{label}</button>)}
             </div>
@@ -591,7 +595,7 @@ function App() {
             </div>
           )}
 
-          {fleet ? <FleetOverview rows={fleet} open={openManufacturerCpes} /> : <>
+          <DashboardLayout skin={skin} inventory={fleet ? <FleetOverview rows={fleet} open={openManufacturerCpes} /> : <>
           <div className="section-caption gaos-section-caption"><span>INVENTÁRIO</span><i /></div>
           <div className="dashboard-kpis gaos-kpi-grid">
             <StatCard className="stat-card-devices" icon={<Wifi />} label="CPEs identificadas" value={cpeInventoryCount} accent="purple" loading={loading} detail="Abrir inventário" onClick={() => openManufacturerCpes('')} />
@@ -611,8 +615,8 @@ function App() {
             </div>
             <p className="lifecycle-summary-note">Resumo calculado do histórico PostgreSQL. A classificação depende dos Inform recebidos pela CPE e da coleta read-only do inventário.</p>
           </section>
-          </>}
-
+          </>} telemetry={<>
+          {fleet && <h2 style={{ gridColumn: "1 / -1" }}>Indicadores globais · {fleet.length} CPEs</h2>}
           <section className="panel stability-panel" aria-label="Estabilidade global do parque de CPEs">
             <PanelHeader title="Estabilidade do parque" subtitle="Uptime reportado e reinicializações detectadas nos últimos 7 dias" />
             <div className="stability-kpis">
@@ -636,6 +640,7 @@ function App() {
             <p className="wifi-park-note">Média calculada apenas com valores entre −100 e −1 dBm. Valores positivos de SignalStrength podem representar percentual e ficam fora da média; o painel não converte nem estima unidades.</p>
           </section>
 
+          </>} />
           {!fleet && <div className="charts-grid gaos-chart-grid" id="manufacturers">
             <section className="panel manufacturer-panel">
               <PanelHeader title="Fabricantes" subtitle="Distribuição por fabricante" />
