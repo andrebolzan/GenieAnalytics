@@ -9,6 +9,9 @@ const TTL = 8 * 60 * 60 * 1000;
 const sessions = new Map();
 const attempts = new Map();
 
+import { getAppUser, updateAppUserPassword } from "./control.mjs";
+import { getUserResourceAcl } from "./control.mjs";
+
 export function revokeSessions(username) {
   for (const [id, session] of sessions) {
     if (session.username === username) sessions.delete(id);
@@ -61,7 +64,7 @@ function verifyPassword(password, user) {
     timingSafeEqual(calculated, stored);
 }
 
-export function installAuth(app, getDatabase) {
+export function installAuth(app) {
   app.addHook("preHandler", async (request, reply) => {
     if (!request.url.startsWith("/analytics/api/")) return;
 
@@ -109,11 +112,7 @@ export function installAuth(app, getDatabase) {
       return reply.code(401).send({ error: "Usuário ou senha inválidos." });
     }
 
-    const db = getDatabase();
-    const user = await db.collection("users").findOne({
-      username,
-      active: true
-    });
+    const user = await getAppUser(username);
 
     if (!user || !verifyPassword(password, user)) {
       attempt.count++;
@@ -151,10 +150,13 @@ export function installAuth(app, getDatabase) {
       return reply.code(401).send({ authenticated: false });
     }
 
+    const mapAcl = session.role === "admin" ? { canRead: true, canWrite: true } : await getUserResourceAcl(session.username, "map");
     return {
       authenticated: true,
       username: session.username,
-      role: session.role
+      role: session.role,
+      mapCanRead: mapAcl.canRead,
+      mapCanWrite: mapAcl.canWrite
     };
   });
 
@@ -168,10 +170,7 @@ export function installAuth(app, getDatabase) {
 
    if (!session.mustChangePassword) {
      const currentPassword = String(request.body?.currentPassword || "");
-     const user = await getDatabase().collection("users").findOne({
-       username: session.username,
-       active: true
-     });
+     const user = await getAppUser(session.username);
      if (!user || !currentPassword || !verifyPassword(currentPassword, user)) {
        return reply.code(400).send({ error: "A senha atual está incorreta." });
      }
@@ -187,19 +186,8 @@ export function installAuth(app, getDatabase) {
     const salt = randomBytes(16).toString("hex");
     const passwordHash = scryptSync(password, salt, 64).toString("hex");
 
-    const result = await getDatabase().collection("users").updateOne(
-      { username: session.username, active: true },
-      {
-        $set: {
-          salt,
-          passwordHash,
-          mustChangePassword: false,
-          passwordChangedAt: new Date()
-        }
-      }
-    );
-
-    if (result.modifiedCount !== 1) {
+    const updated = await updateAppUserPassword(session.username, { salt, passwordHash });
+    if (!updated) {
       return reply.code(500).send({ error: "Não foi possível atualizar a senha." });
     }
 

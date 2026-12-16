@@ -1,7 +1,7 @@
 import Fastify from "fastify";
 import { readFileSync, statfsSync } from "node:fs";
 import os from "node:os";
-import { randomBytes, scryptSync, createCipheriv, createDecipheriv, createHash } from "node:crypto";
+import { randomBytes, randomUUID, scryptSync, createCipheriv, createDecipheriv, createHash } from "node:crypto";
 import { MongoClient } from "mongodb";
 import fastifyStatic from "@fastify/static";
 
@@ -15,14 +15,15 @@ const app = Fastify({ logger: true, ...httpsOptions });
 
 
 import { installAuth, revokeSessions } from "./auth.mjs";
-import { closeHistoryStore, cpuSampleIntervalMs, cpuSampleRetentionDays, getCpeListProfile, getCpeLocations, getCpuSamples, historyAvailable, initHistoryStore, pingHistoryStore, purgeOldCpuSamples, recordCpuSample, saveCpeListProfile, saveCpeLocation } from "./history.mjs";
+import { captureCpeSnapshot, closeHistoryStore, compareCpeSnapshot, cpuSampleIntervalMs, cpuSampleRetentionDays, getCpeChanges, getCpeCurrentState, getCpeLifecycle, getCpeListProfile, getCpeLocations, getCpeLoginHistory, getCpeNeighbors, getCpeSnapshots, getCpeWifiClients, getCpuSamples, historyAvailable, initHistoryStore, markCpesMissingFromInventory, pingHistoryStore, purgeOldCpuSamples, recordCpuSample, saveCpeListProfile, saveCpeLocation } from "./history.mjs";
+import { activateMongoConnection, activeMongoConnection, controlMigrationComplete, createAppUser, deleteMongoConnection, getAppSetting, getMapAclRows, getMongoConnection, getUserResourceAcl, initializeControlStore, insertMongoConnection, listAppUsers, listMongoConnections, resetAppUserPassword, saveAppSetting, saveUserResourceAcl, updateAppUser, updateMongoConnection } from "./control.mjs";
 
 const PORT = Number(process.env.PORT || 3080);
 const HOST = "0.0.0.0";
+const CPE_ONLINE_MINUTES = Math.max(10, Math.min(1440, Number(process.env.CPE_ONLINE_MINUTES || 180)));
 const FRONTEND_DIST = process.env.FRONTEND_DIST || "/opt/genieacs/analytics/frontend/dist";
 const APP_MODE = process.env.APP_MODE || "production";
 const OPERATIONAL_DATABASE = process.env.MONGODB_DATABASE || "genieacs";
-const AUTH_DATABASE_NAME = process.env.ANALYTICS_AUTH_DB;
 const URI = process.env.MONGODB_URI;
 
 function mongoHost(uri) {
@@ -37,17 +38,16 @@ function historyHost(uri) {
 
 function validateModeConfiguration() {
   if (!["production", "development"].includes(APP_MODE)) throw new Error("APP_MODE deve ser production ou development");
-  if (!AUTH_DATABASE_NAME) throw new Error("ANALYTICS_AUTH_DB não definida");
   if (!process.env.ANALYTICS_HISTORY_URL) throw new Error("ANALYTICS_HISTORY_URL deve apontar para o PostgreSQL do Analytics");
   if (APP_MODE === "development") {
-    if (!OPERATIONAL_DATABASE.endsWith("_dev") || !AUTH_DATABASE_NAME.endsWith("_dev")) throw new Error("development exige bancos operacionais e administrativos com sufixo _dev");
+    if (!OPERATIONAL_DATABASE.endsWith("_dev")) throw new Error("development exige banco operacional com sufixo _dev");
     if (process.env.MONGODB_DATABASE_2 && !process.env.MONGODB_DATABASE_2.endsWith("_dev")) throw new Error("development exige sufixo _dev no segundo banco operacional");
     const localHosts = new Set(["mongo", "history-db", "localhost", "127.0.0.1", "::1"]);
-    for (const [label, uri] of [["MONGODB_URI", URI], ["MONGODB_URI_2", process.env.MONGODB_URI_2], ["ANALYTICS_AUTH_URI", process.env.ANALYTICS_AUTH_URI]]) {
+    for (const [label, uri] of [["MONGODB_URI", URI], ["MONGODB_URI_2", process.env.MONGODB_URI_2], ["ANALYTICS_AUTH_URI", process.env.ANALYTICS_AUTH_URI], ["ANALYTICS_LEGACY_CONTROL_URI", process.env.ANALYTICS_LEGACY_CONTROL_URI]]) {
       if (uri && !localHosts.has(mongoHost(uri))) throw new Error(`${label} em development deve apontar somente para MongoDB local`);
     }
     if (!localHosts.has(historyHost(process.env.ANALYTICS_HISTORY_URL))) throw new Error("ANALYTICS_HISTORY_URL em development deve apontar somente para PostgreSQL local");
-  } else if (OPERATIONAL_DATABASE.endsWith("_dev") || AUTH_DATABASE_NAME.endsWith("_dev") || (process.env.MONGODB_DATABASE_2 || "").endsWith("_dev") || new URL(process.env.ANALYTICS_HISTORY_URL).pathname.replace(/^\//, "").endsWith("_dev")) {
+  } else if (OPERATIONAL_DATABASE.endsWith("_dev") || (process.env.MONGODB_DATABASE_2 || "").endsWith("_dev") || new URL(process.env.ANALYTICS_HISTORY_URL).pathname.replace(/^\//, "").endsWith("_dev")) {
     throw new Error("production não pode usar databases com sufixo _dev");
   }
 }
@@ -65,50 +65,11 @@ const client = new MongoClient(URI, {
 let activeOperationalClient = client;
 
 let database;
-let authDatabase;
 const startedAt = Date.now();
 
 function passwordFields(password) {
   const salt = randomBytes(16).toString("hex");
   return { salt, passwordHash: scryptSync(password, salt, 64).toString("hex") };
-}
-
-async function ensureBootstrapAdmin(db) {
-  const marker = await db.collection("settings").findOne({ _id: "bootstrap-admin-v05" });
-  if (marker) return;
-  const initialPassword = String(process.env.ANALYTICS_INITIAL_ADMIN_PASSWORD || "");
-  if (initialPassword.length < 12) throw new Error("Defina ANALYTICS_INITIAL_ADMIN_PASSWORD (mínimo 12 caracteres) antes do bootstrap do administrador");
-  const fields = passwordFields(initialPassword);
-  await db.collection("users").updateOne(
-    { username: "admin" },
-    { $set: { ...fields, username: "admin", role: "admin", active: true, mustChangePassword: true, updatedAt: new Date() }, $setOnInsert: { createdAt: new Date() } },
-    { upsert: true }
-  );
-  await db.collection("settings").insertOne({ _id: "bootstrap-admin-v05", appliedAt: new Date() });
-}
-
-async function assertRuntimeMode(db) {
-  const marker = await db.collection("settings").findOne({ _id: "runtime-mode" });
-  if (marker && marker.mode !== APP_MODE) throw new Error(`Modo do processo (${APP_MODE}) diverge do banco (${marker.mode}); inicialização bloqueada`);
-  if (!marker) await db.collection("settings").insertOne({ _id: "runtime-mode", mode: APP_MODE, initializedAt: new Date() });
-}
-
-async function ensureEnvironmentConnections(db) {
-  const sources = [
-    { key: "MONGODB_URI", name: "GenieACS principal", database: process.env.MONGODB_DATABASE || "genieacs", active: true },
-    { key: "MONGODB_URI_2", name: "GenieACS secundário", database: process.env.MONGODB_DATABASE_2 || "genieacs", active: false }
-  ];
-  for (const source of sources) {
-    const uri = process.env[source.key];
-    if (!uri || await db.collection("connections").findOne({ envKey: source.key })) continue;
-    try {
-      const hasActive = await db.collection("connections").countDocuments({ active: true });
-      await db.collection("connections").insertOne({
-        name: source.name, database: source.database, uri: encryptValue(uri), source: "environment",
-        envKey: source.key, active: source.active && hasActive === 0, createdAt: new Date()
-      });
-    } catch (error) { app.log.warn({ err: error }, "Não foi possível registrar conexão de ambiente na administração"); }
-  }
 }
 
 const configSecret = createHash("sha256").update(process.env.ANALYTICS_CONFIG_KEY || process.env.ANALYTICS_AUTH_PASSWORD || "").digest();
@@ -135,8 +96,20 @@ async function adminOnly(request, reply) {
   if (request.analyticsSession?.role !== "admin") return reply.code(403).send({ error: "Acesso restrito a administradores." });
 }
 
+async function mapReadAccess(request, reply) {
+  if (request.analyticsSession?.role === "admin") return;
+  const acl = await getUserResourceAcl(request.analyticsSession.username, "map");
+  if (!acl.canRead) return reply.code(403).send({ error: "Seu perfil não tem permissão para consultar o mapa." });
+}
+
+async function mapWriteAccess(request, reply) {
+  if (request.analyticsSession?.role === "admin") return;
+  const acl = await getUserResourceAcl(request.analyticsSession.username, "map");
+  if (!acl.canWrite) return reply.code(403).send({ error: "Seu perfil não tem permissão para editar localizações." });
+}
+
 function publicConnection(item) {
-  return { id: item._id, name: item.name, database: item.database, active: Boolean(item.active), source: item.source || "saved", updatedAt: item.updatedAt };
+  return { id: String(item.id ?? item._id), name: item.name, database: item.database ?? item.database_name, active: Boolean(item.active), source: item.source || "saved", updatedAt: item.updatedAt };
 }
 
 function cpuTimes() {
@@ -154,10 +127,10 @@ function cpuUsagePercent() {
   return total > 0 ? Math.round((1 - idle / total) * 1000) / 10 : null;
 }
 
-installAuth(app, () => authDatabase);
+installAuth(app);
 
 app.get("/analytics/api/admin/users", { preHandler: adminOnly }, async () => {
-  return await authDatabase.collection("users").find({}, { projection: { passwordHash: 0, salt: 0 } }).sort({ username: 1 }).toArray();
+  return await listAppUsers();
 });
 
 app.post("/analytics/api/admin/users", { preHandler: adminOnly }, async (request, reply) => {
@@ -165,23 +138,19 @@ app.post("/analytics/api/admin/users", { preHandler: adminOnly }, async (request
   const password = String(request.body?.password || "");
   const role = request.body?.role === "admin" ? "admin" : "viewer";
   if (!/^[a-z0-9_-]{3,40}$/.test(username) || password.length < 8 || password.length > 256) return reply.code(400).send({ error: "Informe usuário válido e senha provisória com pelo menos 8 caracteres." });
-  if (await authDatabase.collection("users").findOne({ username })) return reply.code(409).send({ error: "Este usuário já existe." });
-  await authDatabase.collection("users").insertOne({ username, ...passwordFields(password), role, active: true, mustChangePassword: true, createdAt: new Date(), createdBy: request.analyticsSession.username });
+  const created = await createAppUser({ username, ...passwordFields(password), role, createdBy: request.analyticsSession.username });
+  if (!created) return reply.code(409).send({ error: "Este usuário já existe." });
   return reply.code(201).send({ created: true, username });
 });
 
 app.patch("/analytics/api/admin/users/:username", { preHandler: adminOnly }, async (request, reply) => {
   const username = String(request.params.username).toLowerCase();
-  const current = await authDatabase.collection("users").findOne({ username });
-  if (!current) return reply.code(404).send({ error: "Usuário não encontrado." });
-  const active = request.body?.active === undefined ? current.active !== false : Boolean(request.body.active);
-  const role = request.body?.role === "admin" || request.body?.role === "viewer" ? request.body.role : current.role;
-  if (current.role === "admin" && current.active !== false && (!active || role !== "admin")) {
-    const admins = await authDatabase.collection("users").countDocuments({ role: "admin", active: true });
-    if (admins <= 1) return reply.code(400).send({ error: "Não é permitido desativar ou rebaixar o último administrador ativo." });
-  }
-  await authDatabase.collection("users").updateOne({ username }, { $set: { active, role, updatedAt: new Date(), updatedBy: request.analyticsSession.username } });
-  if (!active || role !== "admin" && current.role === "admin") revokeSessions(username);
+  const active = request.body?.active === undefined ? undefined : Boolean(request.body.active);
+  const role = request.body?.role === "admin" || request.body?.role === "viewer" ? request.body.role : undefined;
+  const updated = await updateAppUser(username, { active, role }, request.analyticsSession.username);
+  if (!updated.found) return reply.code(404).send({ error: "Usuário não encontrado." });
+  if (updated.lastAdmin) return reply.code(400).send({ error: "Não é permitido desativar ou rebaixar o último administrador ativo." });
+  if (!updated.active || updated.revoked) revokeSessions(username);
   return { updated: true };
 });
 
@@ -189,10 +158,24 @@ app.post("/analytics/api/admin/users/:username/reset-password", { preHandler: ad
   const username = String(request.params.username).toLowerCase();
   const password = String(request.body?.password || "");
   if (password.length < 8 || password.length > 256) return reply.code(400).send({ error: "A senha provisória deve ter pelo menos 8 caracteres." });
-  const result = await authDatabase.collection("users").updateOne({ username }, { $set: { ...passwordFields(password), mustChangePassword: true, updatedAt: new Date() } });
-  if (!result.matchedCount) return reply.code(404).send({ error: "Usuário não encontrado." });
+  const updated = await resetAppUserPassword(username, passwordFields(password), request.analyticsSession.username);
+  if (!updated) return reply.code(404).send({ error: "Usuário não encontrado." });
   revokeSessions(username);
   return { reset: true, mustChangePassword: true };
+});
+
+app.get("/analytics/api/admin/acl/map", { preHandler: adminOnly }, async () => ({ users: await getMapAclRows() }));
+
+app.put("/analytics/api/admin/acl/map/:username", { preHandler: adminOnly }, async (request, reply) => {
+  const username = String(request.params.username || "").trim().toLowerCase();
+  if (!/^[a-z0-9_-]{3,40}$/.test(username)) return reply.code(400).send({ error: "Usuário inválido." });
+  const canWrite = Boolean(request.body?.canWrite);
+  const canRead = canWrite || Boolean(request.body?.canRead);
+  const target = (await listAppUsers()).find(user => user.username === username);
+  if (!target) return reply.code(404).send({ error: "Usuário não encontrado." });
+  if (target.role === "admin") return reply.code(400).send({ error: "Administradores já têm acesso completo ao mapa." });
+  await saveUserResourceAcl(username, "map", { canRead, canWrite }, request.analyticsSession.username);
+  return { username, canRead, canWrite };
 });
 
 app.get("/analytics/api/system-metrics", async () => {
@@ -209,15 +192,14 @@ app.get("/analytics/api/system-metrics", async () => {
 });
 
 app.get("/analytics/api/admin/about", { preHandler: adminOnly }, async () => ({
-  application: "GenieACS Analytics", version: "0.8.0-preview", startedAt: new Date(startedAt).toISOString(),
+  application: "GenieACS Analytics", version: "0.9.0-preview", startedAt: new Date(startedAt).toISOString(),
   nodeVersion: process.version, activeDatabase: database.databaseName, runtimeMode: APP_MODE,
   historyStore: "PostgreSQL",
   developmentDataTools: false, accessMode: "read-only queries"
 }));
 
 app.get("/analytics/api/admin/settings", { preHandler: adminOnly }, async () => {
-  const item = await authDatabase.collection("settings").findOne({ _id: "application" });
-  return item?.value || { siteName: "GenieACS Analytics", refreshSeconds: 60, timezone: "America/Sao_Paulo" };
+  return await getAppSetting("application") || { siteName: "GenieACS Analytics", refreshSeconds: 60, timezone: "America/Sao_Paulo" };
 });
 
 app.put("/analytics/api/admin/settings", { preHandler: adminOnly }, async (request, reply) => {
@@ -228,12 +210,12 @@ app.put("/analytics/api/admin/settings", { preHandler: adminOnly }, async (reque
   try { new Intl.DateTimeFormat("pt-BR", { timeZone: timezone }).format(); } catch { validTimezone = false; }
   if (!siteName || !Number.isInteger(refreshSeconds) || refreshSeconds < 15 || refreshSeconds > 3600 || !validTimezone) return reply.code(400).send({ error: "Configuração inválida." });
   const value = { siteName, refreshSeconds, timezone };
-  await authDatabase.collection("settings").updateOne({ _id: "application" }, { $set: { value, updatedAt: new Date(), updatedBy: request.analyticsSession.username } }, { upsert: true });
+  await saveAppSetting("application", value, request.analyticsSession.username);
   return value;
 });
 
 app.get("/analytics/api/admin/connections", { preHandler: adminOnly }, async () => ({
-  connections: await authDatabase.collection("connections").find({}, { projection: { uri: 0 } }).map(publicConnection).toArray(),
+  connections: (await listMongoConnections()).map(publicConnection),
   environmentConfigured: Boolean(process.env.MONGODB_URI), activeDatabase: database.databaseName
 }));
 
@@ -254,57 +236,56 @@ app.post("/analytics/api/admin/connections", { preHandler: adminOnly }, async (r
   if (!name || !dbName || !/^mongodb(?:\+srv)?:\/\//i.test(uri)) return reply.code(400).send({ error: "Nome, database e URI MongoDB são obrigatórios." });
   try { validateConnectionUri(uri); } catch (error) { return reply.code(403).send({ error: error.message }); }
   try {
-    const secret = encryptValue(uri);
-    const doc = { name, database: dbName, uri: secret, active: false, updatedAt: new Date(), updatedBy: request.analyticsSession.username };
-    const result = await authDatabase.collection("connections").insertOne(doc);
-    return reply.code(201).send(publicConnection({ ...doc, _id: result.insertedId }));
+    const uriEncrypted = encryptValue(uri);
+    const item = { id: randomUUID(), name, database: dbName, uriEncrypted, updatedBy: request.analyticsSession.username };
+    await insertMongoConnection(item);
+    return reply.code(201).send(publicConnection(item));
   } catch (error) { return reply.code(500).send({ error: error.message || "Não foi possível salvar a conexão." }); }
 });
 
 app.put("/analytics/api/admin/connections/:id", { preHandler: adminOnly }, async (request, reply) => {
-  const { ObjectId } = await import("mongodb");
-  if (!ObjectId.isValid(request.params.id)) return reply.code(400).send({ error: "Identificador inválido." });
-  const updates = { updatedAt: new Date(), updatedBy: request.analyticsSession.username };
+  const id = String(request.params.id || "").trim();
+  if (!/^[a-zA-Z0-9-]{12,80}$/.test(id)) return reply.code(400).send({ error: "Identificador inválido." });
+  const updates = {};
   if (request.body?.name) updates.name = String(request.body.name).trim().slice(0, 80);
   if (request.body?.database) updates.database = String(request.body.database).trim().slice(0, 100);
   if (request.body?.uri) {
     const uri = String(request.body.uri);
     if (uri.length > 2048 || !/^mongodb(?:\+srv)?:\/\//i.test(uri)) return reply.code(400).send({ error: "URI MongoDB inválida." });
     try { validateConnectionUri(uri); } catch (error) { return reply.code(403).send({ error: error.message }); }
-    try { updates.uri = encryptValue(uri); } catch (error) { return reply.code(500).send({ error: error.message }); }
+    try { updates.uriEncrypted = encryptValue(uri); } catch (error) { return reply.code(500).send({ error: error.message }); }
   }
-  const result = await authDatabase.collection("connections").updateOne({ _id: new ObjectId(request.params.id) }, { $set: updates });
-  return result.matchedCount ? { updated: true } : reply.code(404).send({ error: "Conexão não encontrada." });
+  const updated = await updateMongoConnection(id, updates, request.analyticsSession.username);
+  return updated ? { updated: true } : reply.code(404).send({ error: "Conexão não encontrada." });
 });
 
 app.post("/analytics/api/admin/connections/:id/activate", { preHandler: adminOnly }, async (request, reply) => {
-  const { ObjectId } = await import("mongodb");
-  if (!ObjectId.isValid(request.params.id)) return reply.code(400).send({ error: "Identificador inválido." });
-  const item = await authDatabase.collection("connections").findOne({ _id: new ObjectId(request.params.id) });
+  const id = String(request.params.id || "").trim();
+  if (!/^[a-zA-Z0-9-]{12,80}$/.test(id)) return reply.code(400).send({ error: "Identificador inválido." });
+  const item = await getMongoConnection(id);
   if (!item) return reply.code(404).send({ error: "Conexão não encontrada." });
   let uri;
-  try { uri = decryptValue(item.uri); } catch { return reply.code(500).send({ error: "Não foi possível descriptografar a conexão; revise ANALYTICS_CONFIG_KEY." }); }
+  try { uri = decryptValue(item.uri_encrypted); } catch { return reply.code(500).send({ error: "Não foi possível descriptografar a conexão; revise ANALYTICS_CONFIG_KEY." }); }
   try { validateConnectionUri(uri); } catch (error) { return reply.code(403).send({ error: error.message }); }
   const nextClient = new MongoClient(uri, { serverSelectionTimeoutMS: 5000, appName: "genieacs-analytics" });
-  try { await nextClient.connect(); await nextClient.db(item.database).command({ ping: 1 }); }
+  try { await nextClient.connect(); await nextClient.db(item.database_name).command({ ping: 1 }); }
   catch { await nextClient.close().catch(() => {}); return reply.code(503).send({ error: "A conexão não passou no teste e não foi ativada." }); }
-  await authDatabase.collection("connections").updateMany({}, { $set: { active: false } });
-  await authDatabase.collection("connections").updateOne({ _id: item._id }, { $set: { active: true, updatedAt: new Date() } });
+  await activateMongoConnection(id);
   const previousClient = activeOperationalClient;
   activeOperationalClient = nextClient;
-  database = nextClient.db(item.database);
+  database = nextClient.db(item.database_name);
   if (previousClient && previousClient !== client) await previousClient.close().catch(() => {});
-  return { active: true, database: item.database };
+  return { active: true, database: item.database_name };
 });
 
 app.delete("/analytics/api/admin/connections/:id", { preHandler: adminOnly }, async (request, reply) => {
-  const { ObjectId } = await import("mongodb");
-  if (!ObjectId.isValid(request.params.id)) return reply.code(400).send({ error: "Identificador inválido." });
-  const item = await authDatabase.collection("connections").findOne({ _id: new ObjectId(request.params.id) });
+  const id = String(request.params.id || "").trim();
+  if (!/^[a-zA-Z0-9-]{12,80}$/.test(id)) return reply.code(400).send({ error: "Identificador inválido." });
+  const item = await getMongoConnection(id);
   if (!item) return reply.code(404).send({ error: "Conexão não encontrada." });
   if (item.active) return reply.code(400).send({ error: "Ative outra conexão antes de excluir esta." });
   if (item.source === "environment") return reply.code(400).send({ error: "Conexões definidas no ambiente não podem ser excluídas por aqui." });
-  await authDatabase.collection("connections").deleteOne({ _id: item._id });
+  await deleteMongoConnection(id);
   return { deleted: true };
 });
 
@@ -330,8 +311,7 @@ app.get("/analytics/api/health", async (request, reply) => {
 });
 
 app.get("/analytics/api/settings", async () => {
-  const item = await authDatabase.collection("settings").findOne({ _id: "application" });
-  return item?.value || { siteName: "GenieACS Analytics", refreshSeconds: 60, timezone: "America/Sao_Paulo" };
+  return await getAppSetting("application") || { siteName: "GenieACS Analytics", refreshSeconds: 60, timezone: "America/Sao_Paulo" };
 });
 
 app.get("/analytics/api/overview", async (request, reply) => {
@@ -364,17 +344,24 @@ const inventoryListConfig = {
   devices: {
     collection: "devices",
     projection: {
-      _id: 1, _deviceId: 1, _lastInform: 1,
+      _id: 1, _lastInform: 1,
+      "_deviceId._Manufacturer": 1, "_deviceId._ProductClass": 1, "_deviceId._SerialNumber": 1,
       "InternetGatewayDevice.DeviceInfo.Manufacturer._value": 1,
       "InternetGatewayDevice.DeviceInfo.ProductClass._value": 1,
+      "InternetGatewayDevice.DeviceInfo.SerialNumber._value": 1,
       "InternetGatewayDevice.DeviceInfo.SoftwareVersion._value": 1,
+      "InternetGatewayDevice.DeviceInfo.HardwareVersion._value": 1,
       "Device.DeviceInfo.Manufacturer._value": 1,
       "Device.DeviceInfo.ProductClass._value": 1,
       "Device.DeviceInfo.SoftwareVersion._value": 1,
-      "InternetGatewayDevice.DeviceInfo.HardwareVersion._value": 1,
       "Device.DeviceInfo.HardwareVersion._value": 1,
+      "Device.DeviceInfo.SerialNumber._value": 1,
+      "Device.DeviceInfo.MACAddress._value": 1,
       "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANIPConnection.1.MACAddress._value": 1,
       "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.MACAddress._value": 1,
+      "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.Username._value": 1,
+      "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANIPConnection.1.ExternalIPAddress._value": 1,
+      "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.ExternalIPAddress._value": 1,
       "Device.Ethernet.Interface.1.MACAddress._value": 1
     },
     searchFields: ["_id", "_deviceId._SerialNumber", "_deviceId._Manufacturer", "_deviceId._ProductClass"],
@@ -415,8 +402,10 @@ function inventoryListRow(kind, document) {
     const firmware = value("InternetGatewayDevice.DeviceInfo.SoftwareVersion._value") || value("Device.DeviceInfo.SoftwareVersion._value") || "Firmware não informado";
     const serial = value("_deviceId._SerialNumber") || value("InternetGatewayDevice.DeviceInfo.SerialNumber._value") || value("Device.DeviceInfo.SerialNumber._value");
     const hardware = value("InternetGatewayDevice.DeviceInfo.HardwareVersion._value") || value("Device.DeviceInfo.HardwareVersion._value");
-    const mac = value("InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANIPConnection.1.MACAddress._value") || value("InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.MACAddress._value") || value("Device.Ethernet.Interface.1.MACAddress._value");
-    return { id, name: serial || id, title: serial || id, subtitle: `${manufacturer} · ${model}`, meta: `${firmware} · Último inform: ${date(document._lastInform) || "não informado"}`, manufacturer, model, serial: serial || "", firmware, hardware: hardware || "", mac: mac || "", lastInform: date(document._lastInform) };
+    const mac = value("Device.DeviceInfo.MACAddress._value") || value("InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANIPConnection.1.MACAddress._value") || value("InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.MACAddress._value") || value("Device.Ethernet.Interface.1.MACAddress._value");
+    const wanIp = value("InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANIPConnection.1.ExternalIPAddress._value") || value("InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.ExternalIPAddress._value") || "";
+    const login = value("InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.Username._value") || "";
+    return { id: serial || id, genieacsId: id, name: serial || id, title: serial || id, subtitle: `${manufacturer} · ${model}`, meta: `${firmware} · Último inform: ${date(document._lastInform) || "não informado"}`, manufacturer, model, serial: serial || "", firmware, hardware: hardware || "", mac: mac || "", wanIp, login, lastInform: date(document._lastInform) };
   }
   if (kind === "tasks") {
     return { id, title: document.name || "Task sem tipo", subtitle: `CPE: ${document.device || "não informada"}`, meta: `Criada: ${date(document.timestamp) || "data não informada"}${document.expiry ? ` · Expira: ${date(document.expiry)}` : ""}` };
@@ -473,56 +462,247 @@ const CPU_PARAMETER_PATHS = [
   "InternetGatewayDevice.DeviceInfo.ProcessorUsage"
 ];
 
+const CPE_SAFE_PARAMETER_PATHS = new Set([
+  "InternetGatewayDevice.DeviceInfo.Manufacturer","InternetGatewayDevice.DeviceInfo.ProductClass","InternetGatewayDevice.DeviceInfo.SerialNumber","InternetGatewayDevice.DeviceInfo.SoftwareVersion","InternetGatewayDevice.DeviceInfo.HardwareVersion","InternetGatewayDevice.DeviceInfo.UpTime",
+  "Device.DeviceInfo.Manufacturer","Device.DeviceInfo.ProductClass","Device.DeviceInfo.SerialNumber","Device.DeviceInfo.SoftwareVersion","Device.DeviceInfo.HardwareVersion","Device.DeviceInfo.UpTime","Device.DeviceInfo.MACAddress",
+  ...CPU_PARAMETER_PATHS,
+  "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANIPConnection.1.ExternalIPAddress","InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANIPConnection.1.MACAddress","InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANIPConnection.1.DNSServers","InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANIPConnection.1.DNSServer1","InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANIPConnection.1.DNSServer2",
+  "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.ExternalIPAddress","InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.MACAddress","InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.Username","InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.ConnectionStatus","InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.DNSServers","InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.DNSServer1","InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.DNSServer2",
+  "Device.PPP.Interface.1.Username","Device.PPP.Interface.1.ConnectionStatus","Device.PPP.Interface.1.IPCP.IPCPAddress","Device.PPP.Interface.1.LowerLayers",
+  "Device.IP.Interface.1.Name","Device.IP.Interface.1.Type","Device.IP.Interface.1.Status","Device.IP.Interface.1.LowerLayers","Device.IP.Interface.1.IPv4Address.1.IPAddress","Device.IP.Interface.1.IPv6Address.1.IPAddress",
+  "Device.Ethernet.Interface.1.Name","Device.Ethernet.Interface.1.MACAddress","Device.Ethernet.Interface.1.Status","Device.Ethernet.Interface.1.LowerLayers",
+  "Device.DeviceInfo.ProcessStatus.CPUUsage","InternetGatewayDevice.DeviceInfo.ProcessStatus.CPUUsage"
+]);
+for (let index = 1; index <= 8; index++) {
+  const igdWan = `InternetGatewayDevice.WANDevice.1.WANConnectionDevice.${index}`;
+  CPE_SAFE_PARAMETER_PATHS.add(`${igdWan}.WANIPConnection.1.ExternalIPAddress`);
+  CPE_SAFE_PARAMETER_PATHS.add(`${igdWan}.WANIPConnection.1.MACAddress`);
+  CPE_SAFE_PARAMETER_PATHS.add(`${igdWan}.WANIPConnection.1.DNSServers`);
+  CPE_SAFE_PARAMETER_PATHS.add(`${igdWan}.WANIPConnection.1.DNSServer1`);
+  CPE_SAFE_PARAMETER_PATHS.add(`${igdWan}.WANIPConnection.1.DNSServer2`);
+  CPE_SAFE_PARAMETER_PATHS.add(`${igdWan}.WANPPPConnection.1.ExternalIPAddress`);
+  CPE_SAFE_PARAMETER_PATHS.add(`${igdWan}.WANPPPConnection.1.MACAddress`);
+  CPE_SAFE_PARAMETER_PATHS.add(`${igdWan}.WANPPPConnection.1.Username`);
+  CPE_SAFE_PARAMETER_PATHS.add(`${igdWan}.WANPPPConnection.1.ConnectionStatus`);
+  CPE_SAFE_PARAMETER_PATHS.add(`${igdWan}.WANPPPConnection.1.DNSServers`);
+  CPE_SAFE_PARAMETER_PATHS.add(`${igdWan}.WANPPPConnection.1.DNSServer1`);
+  CPE_SAFE_PARAMETER_PATHS.add(`${igdWan}.WANPPPConnection.1.DNSServer2`);
+  const tr181Interface = `Device.IP.Interface.${index}`;
+  for (const field of ["Name","Type","Status","LowerLayers"]) CPE_SAFE_PARAMETER_PATHS.add(`${tr181Interface}.${field}`);
+  for (let address = 1; address <= 4; address++) {
+    CPE_SAFE_PARAMETER_PATHS.add(`${tr181Interface}.IPv4Address.${address}.IPAddress`);
+    CPE_SAFE_PARAMETER_PATHS.add(`${tr181Interface}.IPv6Address.${address}.IPAddress`);
+  }
+  const ppp = `Device.PPP.Interface.${index}`;
+  for (const field of ["Username","ConnectionStatus","IPCP.IPCPAddress","LowerLayers"]) CPE_SAFE_PARAMETER_PATHS.add(`${ppp}.${field}`);
+  const eth = `Device.Ethernet.Interface.${index}`;
+  for (const field of ["Name","MACAddress","Status","LowerLayers"]) CPE_SAFE_PARAMETER_PATHS.add(`${eth}.${field}`);
+  const dns = `Device.DNS.Client.Server.${index}`;
+  for (const field of ["DNSServer","Type","Interface","Enable","Status"]) CPE_SAFE_PARAMETER_PATHS.add(`${dns}.${field}`);
+  const host = `Device.Hosts.Host.${index}`;
+  for (const field of ["IPAddress","PhysAddress","HostName","Active","InterfaceType","LeaseTime"]) CPE_SAFE_PARAMETER_PATHS.add(`${host}.${field}`);
+  const dhcpClient = `Device.DHCPv4.Server.Pool.1.Client.${index}`;
+  for (const field of ["IPAddress","Chaddr","Hostname","Active","LeaseTimeRemaining"]) CPE_SAFE_PARAMETER_PATHS.add(`${dhcpClient}.${field}`);
+  for (let radio = 1; radio <= 4; radio++) {
+    const ap = `Device.WiFi.AccessPoint.${radio}.AssociatedDevice.${index}`;
+    for (const field of ["MACAddress","IPAddress","SignalStrength","X_RSSI","LastDataDownlinkRate","LastDataUplinkRate","Active","AuthenticationState"]) CPE_SAFE_PARAMETER_PATHS.add(`${ap}.${field}`);
+    const wlan = `InternetGatewayDevice.LANDevice.1.WLANConfiguration.${radio}.AssociatedDevice.${index}`;
+    for (const field of ["MACAddress","IPAddress","SignalStrength","X_RSSI","LastDataDownlinkRate","LastDataUplinkRate","Active","AuthenticationState"]) CPE_SAFE_PARAMETER_PATHS.add(`${wlan}.${field}`);
+  }
+}
+for (let index = 1; index <= 64; index++) {
+  const tr181Host = `Device.Hosts.Host.${index}`;
+  const igdHost = `InternetGatewayDevice.LANDevice.1.Hosts.Host.${index}`;
+  for (const field of ["IPAddress","PhysAddress","HostName","Active","InterfaceType","LeaseTime"]) {
+    CPE_SAFE_PARAMETER_PATHS.add(`${tr181Host}.${field}`);
+    CPE_SAFE_PARAMETER_PATHS.add(`${igdHost}.${field}`);
+  }
+  const dhcpClient = `Device.DHCPv4.Server.Pool.1.Client.${index}`;
+  for (const field of ["IPAddress","Chaddr","Hostname","Active","LeaseTimeRemaining"]) CPE_SAFE_PARAMETER_PATHS.add(`${dhcpClient}.${field}`);
+}
+for (let ap = 1; ap <= 4; ap++) {
+  CPE_SAFE_PARAMETER_PATHS.add(`Device.WiFi.AccessPoint.${ap}.SSIDReference`);
+  CPE_SAFE_PARAMETER_PATHS.add(`Device.WiFi.AccessPoint.${ap}.Enable`);
+  CPE_SAFE_PARAMETER_PATHS.add(`Device.WiFi.AccessPoint.${ap}.Status`);
+  CPE_SAFE_PARAMETER_PATHS.add(`InternetGatewayDevice.LANDevice.1.WLANConfiguration.${ap}.SSID`);
+  CPE_SAFE_PARAMETER_PATHS.add(`InternetGatewayDevice.LANDevice.1.WLANConfiguration.${ap}.BSSID`);
+  CPE_SAFE_PARAMETER_PATHS.add(`InternetGatewayDevice.LANDevice.1.WLANConfiguration.${ap}.Enable`);
+  CPE_SAFE_PARAMETER_PATHS.add(`InternetGatewayDevice.LANDevice.1.WLANConfiguration.${ap}.Status`);
+  CPE_SAFE_PARAMETER_PATHS.add(`InternetGatewayDevice.LANDevice.1.WLANConfiguration.${ap}.Channel`);
+  for (let client = 1; client <= 16; client++) {
+    const tr181Client = `Device.WiFi.AccessPoint.${ap}.AssociatedDevice.${client}`;
+    const igdClient = `InternetGatewayDevice.LANDevice.1.WLANConfiguration.${ap}.AssociatedDevice.${client}`;
+    for (const field of ["MACAddress","IPAddress","SignalStrength","X_RSSI","LastDataDownlinkRate","LastDataUplinkRate","Active","AuthenticationState"]) {
+      CPE_SAFE_PARAMETER_PATHS.add(`${tr181Client}.${field}`);
+      CPE_SAFE_PARAMETER_PATHS.add(`${igdClient}.${field}`);
+    }
+  }
+}
+
+const CPE_DETAIL_PROJECTION = { _id: 1, _lastInform: 1, "_deviceId._Manufacturer": 1, "_deviceId._ProductClass": 1, "_deviceId._SerialNumber": 1, "_deviceId._OUI": 1 };
+for (const path of CPE_SAFE_PARAMETER_PATHS) CPE_DETAIL_PROJECTION[`${path}._value`] = 1;
+for (const path of CPU_PARAMETER_PATHS) CPE_DETAIL_PROJECTION[`${path}._timestamp`] = 1;
+
 function safeCpeDetails(document) {
-  const values = leafValues(document);
+  const values = leafValues(document).filter(item => CPE_SAFE_PARAMETER_PATHS.has(item.path));
   const find = (pattern) => values.find(item => pattern.test(item.path))?.value ?? null;
   const cpu = numericMetric(values, /(?:^|\.)(?:CPUUsage|CPUUsagePercentage|CPUUtilization|ProcessorLoad|ProcessorUsage)(?:\.|$)/i);
+  const serial = document._deviceId?._SerialNumber || find(/(?:^|\.)(?:SerialNumber|Serial)(?:\.|$)/i);
+  const manufacturer = document._deviceId?._Manufacturer || find(/(?:^|\.)(?:Manufacturer)(?:\.|$)/i);
+  const model = document._deviceId?._ProductClass || find(/(?:^|\.)(?:ProductClass|ModelName)(?:\.|$)/i);
+  const firmware = find(/(?:^|\.)(?:SoftwareVersion|FirmwareVersion)(?:\.|$)/i);
+  const hardware = find(/(?:^|\.)(?:HardwareVersion)(?:\.|$)/i);
+  const loginEntry = values.find(item => /(?:^|\.)(?:Username)(?:\.|$)/i.test(item.path) && String(item.value || "").trim());
+  const pppIpEntry = values.find(item => /(?:ExternalIPAddress|IPCPAddress)$/i.test(item.path) && String(item.value || "").trim());
+  let wanIp = values.find(item => /WAN(?:IP|PPP)Connection\.\d+\.ExternalIPAddress$/i.test(item.path) && String(item.value || "").trim())?.value || pppIpEntry?.value || null;
+  if (!wanIp) {
+    for (let index = 1; index <= 8; index++) {
+      const name = values.find(item => item.path === `Device.IP.Interface.${index}.Name`)?.value;
+      const lowerLayers = values.find(item => item.path === `Device.IP.Interface.${index}.LowerLayers`)?.value;
+      if (!/wan/i.test(String(name || "")) && !/Device\.PPP\.Interface\./i.test(String(lowerLayers || ""))) continue;
+      wanIp = values.find(item => item.path.startsWith(`Device.IP.Interface.${index}.IPv4Address.`) && item.path.endsWith(".IPAddress"))?.value || null;
+      if (wanIp) break;
+    }
+  }
+  const macEntry = values.find(item => /(?:^|\.)(?:MACAddress|PhysAddress)$/i.test(item.path) && !/AssociatedDevice|Hosts\.Host/.test(item.path));
+  const dnsValues = values.filter(item => /(?:DNSServer\d*|\.DNSServer|\.DNSServers)$/i.test(item.path) && String(item.value || "").trim());
+  const safeFields = {
+    "Identity.Manufacturer": manufacturer || "",
+    "Identity.Model": model || "",
+    "Identity.SerialNumber": serial || "",
+    "Identity.Firmware": firmware || "",
+    "Identity.Hardware": hardware || "",
+    "Identity.MAC": macEntry?.value || "",
+    "WAN.ExternalIPAddress": wanIp || ""
+  };
+  if (loginEntry) safeFields["Identity.Login"] = String(loginEntry.value).trim();
+  for (const item of values) {
+    const category = /DNSServer/i.test(item.path) ? "DNS" : /AssociatedDevice/i.test(item.path) ? "WiFi" : /Hosts\.Host|DHCPv4\.Server\.Pool/i.test(item.path) ? "Hosts" : /WANIPConnection|WANPPPConnection|PPP\.Interface|IP\.Interface/i.test(item.path) ? "WAN" : "CPE";
+    const scalar = typeof item.value === "string" || typeof item.value === "number" || typeof item.value === "boolean";
+    if (scalar) safeFields[`${category}.${item.path}`] = item.value;
+  }
+  for (const item of dnsValues) safeFields[`DNS.${item.path}`] = item.value;
+  const wifiClients = normalizeWifiClients(safeFields);
+  const neighbors = normalizeNeighbors(safeFields);
   return {
-    id: String(document._id),
-    manufacturer: document._deviceId?._Manufacturer || find(/(?:^|\.)(?:Manufacturer)(?:\.|$)/i),
-    model: document._deviceId?._ProductClass || find(/(?:^|\.)(?:ProductClass|ModelName)(?:\.|$)/i),
-    serial: document._deviceId?._SerialNumber || find(/(?:^|\.)(?:SerialNumber|Serial)(?:\.|$)/i),
-    firmware: find(/(?:^|\.)(?:SoftwareVersion|FirmwareVersion)(?:\.|$)/i),
-    hardware: find(/(?:^|\.)(?:HardwareVersion)(?:\.|$)/i),
-    mac: find(/(?:^|\.)(?:MACAddress|WANMACAddress)(?:\.|$)/i),
+    id: serial || null, genieacsId: String(document._id),
+    manufacturer, model, serial,
+    firmware, hardware,
+    mac: macEntry?.value || null,
+    login: loginEntry ? { type: /WANPPPConnection|PPP\.Interface/i.test(loginEntry.path) ? "pppoe" : "unknown", value: String(loginEntry.value).trim(), path: loginEntry.path } : null,
+    wanIp,
+    dns: dnsValues.map(item => ({ path: item.path, value: item.value })),
     uptime: find(/(?:^|\.)(?:UpTime|Uptime)(?:\.|$)/i),
     lastInform: document._lastInform ? new Date(document._lastInform).toISOString() : null,
-    cpu
+    cpu, fields: safeFields, wifiClients, neighbors
   };
+}
+
+function normalizeWifiClients(fields) {
+  const clients = new Map();
+  for (const [path, value] of Object.entries(fields)) {
+    const match = path.match(/^WiFi\.(.*AssociatedDevice\.(\d+)\.(MACAddress|IPAddress|SignalStrength|X_RSSI|LastDataDownlinkRate|LastDataUplinkRate))$/);
+    if (!match) continue;
+    const [, fullPath, , field] = match;
+    const apMatch = fullPath.match(/(?:AccessPoint|WLANConfiguration)\.(\d+)\.AssociatedDevice/);
+    const clientMatch = fullPath.match(/AssociatedDevice\.(\d+)\./);
+    if (!apMatch || !clientMatch) continue;
+    const key = `${apMatch[1]}:${clientMatch[1]}`;
+    if (!clients.has(key)) clients.set(key, { accessPoint: apMatch[1], mac: "", ip: null, rssi: null, downlinkRate: null, uplinkRate: null });
+    const client = clients.get(key);
+    if (field === "MACAddress") client.mac = String(value);
+    if (field === "IPAddress") client.ip = String(value);
+    if (field === "SignalStrength" || field === "X_RSSI") { const parsed = Number(value); client.rssi = Number.isFinite(parsed) ? parsed : null; }
+    if (field === "LastDataDownlinkRate") { const parsed = Number(value); client.downlinkRate = Number.isFinite(parsed) ? parsed : null; }
+    if (field === "LastDataUplinkRate") { const parsed = Number(value); client.uplinkRate = Number.isFinite(parsed) ? parsed : null; }
+  }
+  return [...clients.values()].filter(client => client.mac);
+}
+
+function normalizeNeighbors(fields) {
+  const neighbors = new Map();
+  for (const [path, value] of Object.entries(fields)) {
+    const match = path.match(/^Hosts\.(.*(?:Hosts\.Host|DHCPv4\.Server\.Pool\.\d+\.Client)\.(\d+)\.(PhysAddress|MACAddress|Chaddr|IPAddress|HostName|Hostname|InterfaceType))$/);
+    if (!match) continue;
+    const [, fullPath, index, field] = match;
+    const source = fullPath.startsWith("Device.") ? "tr181_hosts" : fullPath.startsWith("InternetGatewayDevice.") ? "tr098_hosts" : "dhcp_client";
+    const key = `${source}:${index}`;
+    if (!neighbors.has(key)) neighbors.set(key, { source, mac: "", ip: null, hostname: null, interfaceType: null });
+    const item = neighbors.get(key);
+    if (["PhysAddress","MACAddress","Chaddr"].includes(field)) item.mac = String(value);
+    if (field === "IPAddress") item.ip = String(value);
+    if (["HostName","Hostname"].includes(field)) item.hostname = String(value);
+    if (field === "InterfaceType") item.interfaceType = String(value);
+  }
+  return [...neighbors.values()].filter(item => item.mac);
 }
 
 async function collectCpeCpuSnapshots() {
   if (!historyAvailable()) return;
   const staleAfterMs = cpuSampleIntervalMs() * 2;
-  const projection = { _id: 1, _deviceId: 1, _lastInform: 1 };
-  const cpuQuery = CPU_PARAMETER_PATHS.map(path => {
-    projection[path] = 1;
-    return { [`${path}._value`]: { $exists: true } };
-  });
-  const cursor = database.collection("devices").find({ $or: cpuQuery }, { projection }).maxTimeMS(120000);
-  let scanned = 0, collected = 0;
+  const duplicateRows = await database.collection("devices").aggregate([
+    { $match: { "_deviceId._SerialNumber": { $type: "string", $ne: "" } } },
+    { $group: { _id: "$_deviceId._SerialNumber", count: { $sum: 1 } } },
+    { $match: { count: { $gt: 1 } } },
+    { $count: "duplicates" }
+  ], { maxTimeMS: 30000 }).toArray();
+  const duplicateCount = duplicateRows[0]?.duplicates || 0;
+  const missingSerial = await database.collection("devices").countDocuments({ $or: [
+    { "_deviceId._SerialNumber": { $exists: false } }, { "_deviceId._SerialNumber": null }, { "_deviceId._SerialNumber": "" }
+  ] }, { maxTimeMS: 30000 });
+  const duplicateSerials = new Set((await database.collection("devices").aggregate([
+    { $match: { "_deviceId._SerialNumber": { $type: "string", $ne: "" } } },
+    { $group: { _id: "$_deviceId._SerialNumber", count: { $sum: 1 } } },
+    { $match: { count: { $gt: 1 } } }, { $project: { _id: 1 } }
+  ], { maxTimeMS: 30000 }).toArray()).map(item => item._id));
+  const cursor = database.collection("devices").find({ "_deviceId._SerialNumber": { $type: "string", $ne: "" } }, { projection: CPE_DETAIL_PROJECTION })
+    .sort({ _id: 1 }).batchSize(200).maxTimeMS(120000);
+  let scanned = 0, sampled = 0, snapshots = 0, skippedSerial = 0;
+  const seenSns = new Set();
   for await (const document of cursor) {
     scanned++;
     const detail = safeCpeDetails(document);
+    if (!detail.serial || duplicateSerials.has(detail.serial)) { skippedSerial++; continue; }
+    seenSns.add(detail.serial);
+    const lastInformMs = detail.lastInform ? new Date(detail.lastInform).getTime() : NaN;
+    const online = Number.isFinite(lastInformMs) ? Date.now() - lastInformMs <= CPE_ONLINE_MINUTES * 60000 : null;
+    await captureCpeSnapshot({
+      sn: detail.serial, genieacsId: detail.genieacsId, manufacturer: detail.manufacturer, model: detail.model,
+      firmware: detail.firmware, hardware: detail.hardware, mac: detail.mac,
+      login: detail.login, wanIp: detail.wanIp, lastInform: detail.lastInform, online,
+      fields: detail.fields, wifiClients: detail.wifiClients, neighbors: detail.neighbors
+    });
+    snapshots++;
     if (!detail.cpu?.timestamp) continue;
     const parameterTime = new Date(detail.cpu.timestamp);
     if (Number.isNaN(parameterTime.getTime()) || Date.now() - parameterTime.getTime() > staleAfterMs) continue;
-    await recordCpuSample(detail.id, detail.cpu);
-    collected++;
+    await recordCpuSample(detail.serial, detail.cpu);
+    sampled++;
   }
+  const missingFromInventory = await markCpesMissingFromInventory(seenSns, duplicateSerials);
   await purgeOldCpuSamples();
-  app.log.info({ scanned, collected, intervalMinutes: Math.round(cpuSampleIntervalMs() / 60000) }, "Amostragem somente leitura de CPU das CPEs concluída");
+  app.log.info({ scanned, snapshots, sampled, missingSerial, duplicateSerials: duplicateCount, skippedSerial, missingFromInventory, intervalMinutes: Math.round(cpuSampleIntervalMs() / 60000), onlineMinutes: CPE_ONLINE_MINUTES }, "Snapshot somente leitura das CPEs concluído");
+}
+
+async function findUniqueCpeBySn(sn) {
+  const count = await database.collection("devices").countDocuments({ "_deviceId._SerialNumber": sn }, { limit: 2 });
+  if (count > 1) return { duplicate: true };
+  const document = await database.collection("devices").findOne({ "_deviceId._SerialNumber": sn }, { projection: CPE_DETAIL_PROJECTION });
+  return { document: document || null };
 }
 
 app.get("/analytics/api/cpes/:id", async (request, reply) => {
-  const id = String(request.params.id || "").slice(0, 512);
+  const sn = String(request.params.id || "").trim().slice(0, 160);
   try {
-    const document = await database.collection("devices").findOne({ _id: id });
-    if (!document) return reply.code(404).send({ error: "CPE não encontrada." });
-    const cpe = safeCpeDetails(document);
-    const samples = historyAvailable() ? await getCpuSamples(id, 720) : [];
+    if (!sn) return reply.code(400).send({ error: "SN obrigatório." });
+    const result = await findUniqueCpeBySn(sn);
+    if (result.duplicate) return reply.code(409).send({ error: "SN duplicado no GenieACS; esta CPE foi ignorada para evitar associar dados ao equipamento errado." });
+    if (!result.document) return reply.code(404).send({ error: "CPE não encontrada por SN." });
+    const cpe = safeCpeDetails(result.document);
+    const samples = historyAvailable() ? await getCpuSamples(sn, 720) : [];
+    const stored = historyAvailable() ? await getCpeCurrentState(sn) : null;
     return {
-      cpe,
+      cpe: { ...cpe, ...stored, id: sn, serial: sn },
       cpuHistory: (samples || []).map(sample => ({
         timestamp: new Date(sample.collectedAt).toISOString(), value: Number(sample.value), path: sample.parameterPath,
         parameterTimestamp: sample.parameterTimestamp ? new Date(sample.parameterTimestamp).toISOString() : null
@@ -535,16 +715,64 @@ app.get("/analytics/api/cpes/:id", async (request, reply) => {
   }
 });
 
-app.get("/analytics/api/cpes/map/points", { preHandler: adminOnly }, async (request, reply) => {
+app.get("/analytics/api/cpes/:id/diff", async (request, reply) => {
+  const sn = String(request.params.id || "").trim().slice(0, 160);
+  try {
+    const result = await findUniqueCpeBySn(sn);
+    if (result.duplicate) return reply.code(409).send({ error: "SN duplicado no inventário." });
+    if (!result.document) return reply.code(404).send({ error: "CPE não encontrada por SN." });
+    const current = safeCpeDetails(result.document);
+    return { sn, ...await compareCpeSnapshot(sn, current.fields), generatedAt: new Date().toISOString() };
+  } catch (error) {
+    request.log.error(error);
+    return reply.code(503).send({ error: "Não foi possível comparar o estado atual com o snapshot." });
+  }
+});
+
+app.get("/analytics/api/cpes/:id/history", async (request, reply) => {
+  const sn = String(request.params.id || "").trim().slice(0, 160);
+  try {
+    return { sn, events: await getCpeLifecycle(sn), changes: await getCpeChanges(sn), snapshots: await getCpeSnapshots(sn) };
+  } catch (error) {
+    request.log.error(error);
+    return reply.code(503).send({ error: "Não foi possível carregar o histórico da CPE." });
+  }
+});
+
+app.get("/analytics/api/cpes/:id/logins", async (request, reply) => {
+  const sn = String(request.params.id || "").trim().slice(0, 160);
+  try { return { sn, items: await getCpeLoginHistory(sn) }; }
+  catch (error) { request.log.error(error); return reply.code(503).send({ error: "Não foi possível carregar o histórico de logins." }); }
+});
+
+app.get("/analytics/api/cpes/:id/neighbors", async (request, reply) => {
+  const sn = String(request.params.id || "").trim().slice(0, 160);
+  try { return { sn, items: await getCpeNeighbors(sn) }; }
+  catch (error) { request.log.error(error); return reply.code(503).send({ error: "Não foi possível carregar vizinhos da CPE." }); }
+});
+
+app.get("/analytics/api/cpes/:id/wifi", async (request, reply) => {
+  const sn = String(request.params.id || "").trim().slice(0, 160);
+  try { return { sn, items: await getCpeWifiClients(sn) }; }
+  catch (error) { request.log.error(error); return reply.code(503).send({ error: "Não foi possível carregar clientes Wi-Fi da CPE." }); }
+});
+
+app.get("/analytics/api/cpes/map/points", { preHandler: mapReadAccess }, async (request, reply) => {
   try {
     if (!historyAvailable()) return reply.code(503).send({ error: "Banco de histórico não configurado." });
     const locations = await getCpeLocations();
-    const locationById = new Map((locations || []).map(location => [location.deviceId, location]));
-    const devices = await database.collection("devices").find({}, { projection: { _id: 1, _deviceId: 1 } }).sort({ _id: 1 }).limit(10000).toArray();
+    const locationBySn = new Map((locations || []).map(location => [location.sn, location]));
+    const devices = await database.collection("devices").aggregate([
+      { $match: { "_deviceId._SerialNumber": { $type: "string", $ne: "" } } },
+      { $group: { _id: "$_deviceId._SerialNumber", count: { $sum: 1 }, device: { $first: "$$ROOT" } } },
+      { $match: { count: 1 } }, { $replaceRoot: { newRoot: "$device" } },
+      { $sort: { _id: 1 } }, { $limit: 10000 },
+      { $project: { _id: 1, "_deviceId._SerialNumber": 1, "_deviceId._Manufacturer": 1, "_deviceId._ProductClass": 1 } }
+    ], { maxTimeMS: 30000 }).toArray();
     const cpes = devices.map(device => {
-      const id = String(device._id), location = locationById.get(id);
+      const sn = String(device._deviceId?._SerialNumber), location = locationBySn.get(sn);
       return {
-        id, label: device._deviceId?._SerialNumber || id,
+        id: sn, label: sn,
         manufacturer: device._deviceId?._Manufacturer || null, model: device._deviceId?._ProductClass || null,
         latitude: location ? Number(location.latitude) : null, longitude: location ? Number(location.longitude) : null,
         cep: location?.cep || "", street: location?.street || "", complement: location?.complement || "",
@@ -558,20 +786,21 @@ app.get("/analytics/api/cpes/map/points", { preHandler: adminOnly }, async (requ
   }
 });
 
-app.post("/analytics/api/cpes/:id/location", { preHandler: adminOnly }, async (request, reply) => {
-  const id = String(request.params.id || "").slice(0, 512);
+app.post("/analytics/api/cpes/:id/location", { preHandler: mapWriteAccess }, async (request, reply) => {
+  const sn = String(request.params.id || "").trim().slice(0, 160);
   const body = request.body || {};
   const cep = String(body.cep || "").replace(/\D/g, "");
   const state = String(body.state || "").trim().toUpperCase();
   const latitude = Number(body.latitude), longitude = Number(body.longitude);
-  if (!id || !/^\d{8}$/.test(cep) || !/^[A-Z]{2}$/.test(state) || !Number.isFinite(latitude) || Math.abs(latitude) > 90 || !Number.isFinite(longitude) || Math.abs(longitude) > 180) {
+  if (!sn || !/^\d{8}$/.test(cep) || !/^[A-Z]{2}$/.test(state) || !Number.isFinite(latitude) || Math.abs(latitude) > 90 || !Number.isFinite(longitude) || Math.abs(longitude) > 180) {
     return reply.code(400).send({ error: "Informe CPE, CEP válido, UF e coordenadas dentro dos limites." });
   }
   if (!historyAvailable()) return reply.code(503).send({ error: "Banco de histórico não configurado." });
   try {
-    const exists = await database.collection("devices").findOne({ _id: id }, { projection: { _id: 1 } });
-    if (!exists) return reply.code(404).send({ error: "CPE não encontrada no inventário GenieACS." });
-    await saveCpeLocation(id, {
+    const match = await findUniqueCpeBySn(sn);
+    if (match.duplicate) return reply.code(409).send({ error: "SN duplicado no inventário." });
+    if (!match.document) return reply.code(404).send({ error: "CPE não encontrada por SN." });
+    await saveCpeLocation(sn, {
       cep,
       street: String(body.street || "").slice(0, 160),
       complement: String(body.complement || "").slice(0, 120),
@@ -579,20 +808,23 @@ app.post("/analytics/api/cpes/:id/location", { preHandler: adminOnly }, async (r
       city: String(body.city || "").slice(0, 120),
       state, latitude, longitude
     }, request.analyticsSession.username);
-    return { saved: true, deviceId: id };
+    return { saved: true, sn };
   } catch (error) {
     request.log.error(error);
     return reply.code(503).send({ error: "Não foi possível salvar a localização da CPE." });
   }
 });
 
-const CPE_LIST_COLUMNS = ["name", "id", "manufacturer", "model", "serial", "firmware", "hardware", "mac", "lastInform"];
-const DEFAULT_CPE_LIST_COLUMNS = ["name", "manufacturer", "model", "firmware", "lastInform"];
+const CPE_LIST_COLUMNS = ["name", "manufacturer", "model", "firmware", "hardware", "mac", "login", "wanIp", "lastInform"];
+const DEFAULT_CPE_LIST_COLUMNS = ["name", "manufacturer", "model", "login", "wanIp", "firmware", "lastInform"];
 
 app.get("/analytics/api/profile/cpe-list", async (request, reply) => {
   try {
     const preferences = await getCpeListProfile(request.analyticsSession.username);
-    return { columns: preferences?.columns || DEFAULT_CPE_LIST_COLUMNS };
+    const columns = preferences?.columns
+      ? preferences.version === 2 ? preferences.columns : [...new Set([...preferences.columns, "login", "wanIp"])]
+      : DEFAULT_CPE_LIST_COLUMNS;
+    return { columns };
   } catch (error) {
     request.log.error(error);
     return reply.code(503).send({ error: "Não foi possível carregar as colunas do perfil." });
@@ -607,7 +839,7 @@ app.put("/analytics/api/profile/cpe-list", async (request, reply) => {
     return reply.code(400).send({ error: "Selecione colunas válidas, sem repetição, mantendo o nome da CPE visível." });
   }
   try {
-    await saveCpeListProfile(request.analyticsSession.username, { columns });
+    await saveCpeListProfile(request.analyticsSession.username, { version: 2, columns });
     return { saved: true, columns };
   } catch (error) {
     request.log.error(error);
@@ -618,6 +850,10 @@ app.put("/analytics/api/profile/cpe-list", async (request, reply) => {
 app.get("/analytics/api/inventory/device-facets", async (request, reply) => {
   try {
     const facets = await database.collection("devices").aggregate([
+      { $match: { "_deviceId._SerialNumber": { $type: "string", $ne: "" } } },
+      { $group: { _id: "$_deviceId._SerialNumber", count: { $sum: 1 }, device: { $first: "$$ROOT" } } },
+      { $match: { count: 1 } },
+      { $replaceRoot: { newRoot: "$device" } },
       { $project: {
         manufacturer: { $ifNull: ["$_deviceId._Manufacturer", { $ifNull: ["$InternetGatewayDevice.DeviceInfo.Manufacturer._value", "$Device.DeviceInfo.Manufacturer._value"] }] },
         model: { $ifNull: ["$_deviceId._ProductClass", { $ifNull: ["$InternetGatewayDevice.DeviceInfo.ProductClass._value", "$Device.DeviceInfo.ProductClass._value"] }] }
@@ -658,6 +894,24 @@ app.get("/analytics/api/inventory/:kind", async (request, reply) => {
 
   try {
     const collection = database.collection(config.collection);
+    if (kind === "devices") {
+      const serialMatch = { "_deviceId._SerialNumber": { $type: "string", $ne: "" } };
+      const match = Object.keys(filter).length ? { $and: [filter, serialMatch] } : serialMatch;
+      const grouping = [
+        { $group: { _id: "$_deviceId._SerialNumber", count: { $sum: 1 }, device: { $first: "$$ROOT" } } },
+        { $match: { count: 1 } }
+      ];
+      const [documents, countRows] = await Promise.all([
+        collection.aggregate([
+          { $match: match }, ...grouping,
+          { $sort: { "device._lastInform": -1, _id: 1 } }, { $skip: (page - 1) * limit }, { $limit: limit },
+          { $replaceRoot: { newRoot: "$device" } }, { $project: config.projection }
+        ], { maxTimeMS: 30000 }).toArray(),
+        collection.aggregate([{ $match: match }, ...grouping, { $count: "total" }], { maxTimeMS: 30000 }).toArray()
+      ]);
+      const total = countRows[0]?.total || 0;
+      return { kind, page, limit, total, pages: Math.ceil(total / limit), search, generatedAt: new Date().toISOString(), items: documents.map(document => inventoryListRow(kind, document)) };
+    }
     const [documents, total] = await Promise.all([
       collection.find(filter, { projection: config.projection }).sort(config.sort).skip((page - 1) * limit).limit(limit).toArray(),
       collection.countDocuments(filter, { maxTimeMS: 15000 })
@@ -908,16 +1162,26 @@ try {
   });
 
   await client.connect();
-  const authUri = process.env.ANALYTICS_AUTH_URI || `mongodb://${encodeURIComponent(process.env.ANALYTICS_AUTH_USER)}:${encodeURIComponent(process.env.ANALYTICS_AUTH_PASSWORD)}@127.0.0.1:27017/${AUTH_DATABASE_NAME}?authSource=${AUTH_DATABASE_NAME}`;
-  const authClient = new MongoClient(authUri, { serverSelectionTimeoutMS: 5000, appName: "genieacs-analytics-auth" });
-  await authClient.connect();
-  authDatabase = authClient.db(AUTH_DATABASE_NAME);
-  await assertRuntimeMode(authDatabase);
-  await ensureBootstrapAdmin(authDatabase);
-  await ensureEnvironmentConnections(authDatabase);
-  app.addHook("onClose", async () => { await authClient.close(); });
   database = client.db(OPERATIONAL_DATABASE);
   await initHistoryStore();
+  const legacyControlUri = await controlMigrationComplete() ? "" : process.env.ANALYTICS_LEGACY_CONTROL_URI || process.env.ANALYTICS_AUTH_URI || "";
+  let legacyControlClient = null, legacyDatabase = null;
+  if (legacyControlUri) {
+    legacyControlClient = new MongoClient(legacyControlUri, { serverSelectionTimeoutMS: 5000, appName: "genieacs-analytics-one-time-migration" });
+    await legacyControlClient.connect();
+    const legacyDatabaseName = process.env.ANALYTICS_AUTH_DB || decodeURIComponent(new URL(legacyControlUri).pathname.replace(/^\//, ""));
+    if (!legacyDatabaseName) throw new Error("ANALYTICS_AUTH_DB ou nome do banco na URI legado é obrigatório durante a migração");
+    legacyDatabase = legacyControlClient.db(legacyDatabaseName);
+  }
+  const initialPassword = String(process.env.ANALYTICS_INITIAL_ADMIN_PASSWORD || "");
+  const bootstrapUser = initialPassword.length >= 12 ? { username: "admin", ...passwordFields(initialPassword) } : null;
+  const environmentConnections = [
+    { envKey: "MONGODB_URI", name: "GenieACS principal", database: process.env.MONGODB_DATABASE || "genieacs", uri: process.env.MONGODB_URI, preferred: true },
+    { envKey: "MONGODB_URI_2", name: "GenieACS secundário", database: process.env.MONGODB_DATABASE_2 || "genieacs", uri: process.env.MONGODB_URI_2, preferred: false }
+  ].filter(item => item.uri).map(item => ({ ...item, id: randomUUID(), uriEncrypted: encryptValue(item.uri) }));
+  await initializeControlStore({ legacyDatabase, operationalDatabase: database, bootstrapUser, mode: APP_MODE, environmentConnections });
+  if (legacyControlClient) await legacyControlClient.close();
+  if (legacyControlUri) app.log.info("Migração de dados administrativos MongoDB → PostgreSQL concluída/verificada");
   if (historyAvailable()) {
     const firstCpuSample = setTimeout(() => collectCpeCpuSnapshots().catch(error => app.log.error({ err: error }, "Falha na coleta CPU CPE")), 10000);
     const cpuSampleTimer = setInterval(() => collectCpeCpuSnapshots().catch(error => app.log.error({ err: error }, "Falha na coleta CPU CPE")), cpuSampleIntervalMs());
@@ -927,14 +1191,14 @@ try {
   } else {
     app.log.warn("Histórico de CPU desabilitado: configure ANALYTICS_HISTORY_URL");
   }
-  const selected = await authDatabase.collection("connections").findOne({ active: true });
+  const selected = await activeMongoConnection();
   if (selected) {
     try {
-      const selectedClient = new MongoClient(decryptValue(selected.uri), { serverSelectionTimeoutMS: 5000, appName: "genieacs-analytics" });
+      const selectedClient = new MongoClient(decryptValue(selected.uri_encrypted), { serverSelectionTimeoutMS: 5000, appName: "genieacs-analytics" });
       await selectedClient.connect();
-      await selectedClient.db(selected.database).command({ ping: 1 });
+      await selectedClient.db(selected.database_name).command({ ping: 1 });
       activeOperationalClient = selectedClient;
-      database = selectedClient.db(selected.database);
+      database = selectedClient.db(selected.database_name);
     } catch (error) { app.log.error({ err: error }, "Conexão operacional marcada como ativa indisponível; mantendo MONGODB_URI"); }
   }
 
@@ -944,6 +1208,7 @@ try {
   app.log.info(`Analytics API disponível em ${protocol}://${HOST}:${PORT}`);
 } catch (error) {
   app.log.error(error);
+  await closeHistoryStore().catch(() => {});
   await client.close().catch(() => {});
   process.exit(1);
 }

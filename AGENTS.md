@@ -20,20 +20,31 @@ Prevalece sobre a especificação v3 e o plano v0.8 onde houver conflito.
 - Coleta a cada 50 minutos, sem forçar coleta na CPE.
 - Endereço: CEP por consulta, posição confirmada ou ajustada manualmente.
 
-## Estado atual: v0.9.0
-Base: v0.7.0. **Não inclui as alterações feitas pelo Codex depois dela** (guias, navegação, mapa por CEP, dados no MongoDB de controle). Comparar antes de sobrescrever.
+## Estado atual: prévia local v0.9.0
 
-| Arquivo | Conteúdo |
+Os arquivos de referência originalmente citados para a v0.9 (`backend/src/cpe.mjs`, `frontend/src/CpePage.tsx` e `instalar-v09.sh`) não existem neste checkout. A branch ativa é `codex/v0.8.0`; os requisitos desta instrução foram adaptados aos arquivos atuais e estão implementados como prévia local `0.9.0-preview`. Não houve instalação no ACS nem pacote de produção.
+
+| Arquivo ativo | Responsabilidade |
 |---|---|
-| `backend/src/cpe.mjs` | coletor, tabelas, diff e rotas |
-| `frontend/src/CpePage.tsx` | dashboard, lista e ficha da CPE |
-| `instalar-v09.sh` | instalação, incluindo o driver `pg` |
+| `backend/src/server.mjs` | API, leitura segura do MongoDB, coleta e rotas |
+| `backend/src/history.mjs` | PostgreSQL, snapshots, histórico, CPU, mapa e ACL |
+| `backend/src/control.mjs` | controle PostgreSQL e migração única do controle Mongo legado |
+| `frontend/src/CpeWorkspace.tsx` | lista, ficha CPE, guias, mapa e colunas por usuário |
+| `instalar-v08-preview.sh` | instalador anterior; precisa ser atualizado antes de qualquer pacote v0.9 |
 
-Variáveis: `DATABASE_URL`, `CPE_DNS_ALLOWED`, `CPE_COLLECT_MINUTES`, `CPE_ONLINE_MINUTES`.
+No Compose local, `ANALYTICS_HISTORY_URL` aponta para PostgreSQL `_dev`; MongoDB operacional local também usa database `_dev`. As conexões operacionais Mongo são read-only. Redis ainda não foi integrado. Coleta configurada em 50 minutos, CPU em 30 dias, lifecycle/login ficam persistidos no PostgreSQL.
 
-Retenção: DNS 90 dias, demais alterações 7 dias, amostras 30 dias; logins e eventos de vida permanecem.
+**Validado localmente:** build Docker com TypeScript/Vite, healthcheck, login/admin/viewer, CRUD de usuários/configuração/conexão, lista por SN, detalhe, guias de diff/histórico/logins/vizinhos/Wi-Fi, snapshots sem paths/valores de senha, ACL do mapa e ciclo de ausência/retorno usando fixtures locais.
 
-**Não testado:** build do frontend, PostgreSQL, MongoDB real e instalador. Só houve checagem de sintaxe (e teste do diff de DNS na v0.8, antes da troca de banco).
+**Não validado:** MongoDB ACS real, instalação remota, comportamento por modelos/firmwares reais, pacote v0.9 e instalador atualizado. A revisão detalhada da migração e allowlist deve ocorrer antes de instalação ACS.
+
+## Pendente (linha v0.9+)
+1. Revisar visual e clareza das guias com operadores.
+2. Validar cobertura dos paths por fabricante/modelo em fixtures e ACS de teste autorizado.
+3. Confirmar RSSI/unidades antes de indicadores visuais de sinal.
+4. Fazer revisão de segurança do fluxo de migração e snapshots antes do ACS remoto.
+5. Gerar pacote versionável e instalador v0.9 com rollback, depois da validação local completa.
+6. Redis, separação física de API/frontend, instalador via Git e documentação final permanecem no roadmap de fechamento v0.6/v1.0 conforme plano consolidado.
 
 ## Pontos a conferir
 - Em TR-181, `Device.IP.Interface.*` pode trazer IP da LAN como se fosse WAN.

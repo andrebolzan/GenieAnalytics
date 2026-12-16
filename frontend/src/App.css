@@ -698,6 +698,13 @@
 .cpe-detail-value span,.cpe-panel-heading p,.cpe-chart-note { color:#9b94aa; font-size:11px; }
 .cpe-detail-value strong { color:#eeeaf6; font-size:13px; overflow-wrap:anywhere; }
 .cpe-cpu-panel { padding:18px; }
+.cpe-safe-data { display:grid; gap:10px; margin-top:14px; }
+.cpe-safe-data article { padding:12px 14px; border:1px solid #383246; border-radius:9px; background:#171521; min-width:0; }
+.cpe-safe-data strong { display:block; color:#d8c6ff; font-size:12px; overflow-wrap:anywhere; }
+.cpe-safe-data dl { display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:8px 16px; margin:10px 0 0; }
+.cpe-safe-data dl div { min-width:0; }
+.cpe-safe-data dt { color:#9b94aa; font-size:10px; }
+.cpe-safe-data dd { margin:3px 0 0; color:#d4d0dd; font-size:11px; overflow-wrap:anywhere; }
 .cpe-panel-heading { display:flex; align-items:center; justify-content:space-between; gap:16px; }
 .cpe-panel-heading h2,.map-point-list h2 { margin:0; font-size:16px; }
 .cpe-panel-heading p { margin:6px 0 0; overflow-wrap:anywhere; }

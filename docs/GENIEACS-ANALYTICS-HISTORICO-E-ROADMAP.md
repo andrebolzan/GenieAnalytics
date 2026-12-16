@@ -1197,3 +1197,23 @@ Esta etapa serve para revisão local; não foi gerado pacote versionável. Os ar
 - Coleta a cada 50 minutos, sem forçar conexão na CPE; CEP auxilia o endereço e as coordenadas são confirmadas/ajustadas manualmente.
 
 O `AGENTS.md` cita `backend/src/cpe.mjs`, `frontend/src/CpePage.tsx` e `instalar-v09.sh` como base v0.9, mas esses arquivos não foram encontrados no workspace. O checkout permanece na branch `codex/v0.8.0`; não declarar v0.9 incorporada ou validada até localizar essa base. A revisão visual desta etapa local pelo usuário ainda está pendente.
+
+### 28. Implementação da linha v0.9.0 — retomada local
+
+Base de trabalho: branch `codex/v0.8.0`, consolidada localmente com as regras do `AGENTS.md`; a implementação foi adaptada aos arquivos existentes (`server.mjs`, `history.mjs`, `control.mjs`, `CpeWorkspace.tsx`). Não foi feita instalação ACS nem publicado pacote.
+
+- [x] Migrar usuários, configurações, conexões e autenticação para PostgreSQL; Mongo legado é usado somente na migração única e depois desconectado.
+- [x] Expor a CPE por SN único; CPE sem SN ou com SN duplicado fica fora da lista e da coleta.
+- [x] Lista mostra SN como link e permite login e IP WAN entre campos selecionáveis; preferências por usuário são mantidas em PostgreSQL.
+- [x] Incluir guias de dados, CPU, diagnóstico/diff, histórico, configuração segura, logins por SN, vizinhos e Wi-Fi.
+- [x] Capturar snapshots seguros a cada 50 minutos e métricas de CPU recentes sem disparar tasks/conexões; persistir no PostgreSQL. Registrar primeira aparição, ausência em varredura completa e retorno da CPE.
+- [x] Incluir DNS no diff e filtrar nomes de campos sensíveis; projeção Mongo é composta por allowlist sem campos de senha.
+- [x] Mapa protegido por ACL de leitura e edição por usuário, administrável pela interface.
+- [x] Build de produção (TypeScript/Vite) dentro do Docker.
+- [x] Healthcheck local 200, PostgreSQL conectado; teste manual de auth/admin/viewer, ACL (GET 200 e POST 403 sem escrita), inventário, detalhe, diff, histórico, logins, vizinhos, Wi-Fi, mapa, conexões e configurações.
+- [ ] Incluir fixture sintética de login PPPoE/IP WAN/DNS e associados Wi-Fi para validar renderização com exemplos completos (hoje os endpoints respondem e campos ausentes são corretamente vazios).
+- [ ] Fazer revisão de segurança detalhada da migração inicial e dos paths allowlist antes de instalar remotamente.
+- [ ] Gerar pacote e instalador versionável v0.9 depois de terminar a validação local.
+- [ ] Redis, retenção diferenciada de detalhes, frontend/API separados e instalador Git ainda não foram implementados; permanecem no plano posterior.
+
+A verificação foi feita apenas com o Compose local e fixtures sintéticas. Não houve acesso ao ACS remoto nem leitura de banco de produção. A conta viewer de fixture teve senha temporária alterada para os testes locais; estado fica restrito ao volume PostgreSQL `_dev`.

@@ -14,6 +14,17 @@ mainDb.devices.insertMany([
 mainDb.tasks.insertOne({ _id: "task-demo-001", name: "refreshObject", device: "cpe-demo-001", objectName: "DeviceInfo", timestamp: new Date(), expiry: new Date(Date.now() + 3600000) });
 mainDb.faults.insertOne({ _id: "cpe-demo-001:default", device: "cpe-demo-001", channel: "default", timestamp: new Date(), code: "DEMO-FAULT", message: "Falha fictícia para teste do dashboard", retries: 1 });
 mainDb.virtualParameters.insertOne({ _id: "DemoParameter", script: "return { value: 'demo' };" });
+mainDb.devices.updateOne({ _id: "cpe-demo-001" }, { $set: {
+  "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.Username._value": "demo-pppoe@example.test",
+  "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.ExternalIPAddress._value": "198.51.100.42",
+  "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.DNSServer1._value": "192.0.2.53",
+  "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.DNSServer2._value": "192.0.2.54",
+  "Device.WiFi.AccessPoint.1.AssociatedDevice.1.MACAddress._value": "02:00:00:00:10:01",
+  "Device.WiFi.AccessPoint.1.AssociatedDevice.1.IPAddress._value": "192.0.2.101",
+  "Device.WiFi.AccessPoint.1.AssociatedDevice.1.SignalStrength._value": -57,
+  "Device.WiFi.AccessPoint.1.AssociatedDevice.1.LastDataDownlinkRate._value": 300000000,
+  "Device.WiFi.AccessPoint.1.AssociatedDevice.1.LastDataUplinkRate._value": 86600000
+} });
 
 const secondaryDb = db.getSiblingDB("genieacs_secondary_dev");
 secondaryDb.createUser({
