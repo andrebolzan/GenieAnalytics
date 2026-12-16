@@ -26,6 +26,6 @@ Credenciais de desenvolvimento definidas em `docker-compose.yml` são locais e f
 
 Consulte `docs/GENIEACS-ANALYTICS-HISTORICO-E-ROADMAP.md` para o histórico consolidado com a especificação técnica v3 e `docs/ROADMAP-v0.7.md` para os critérios locais desta entrega.
 
-## Situação do pacote ACS
+## Pacote de teste ACS
 
-Esta prévia está apenas no ambiente local. O pacote de atualização do ACS será preparado depois da validação local da lista, ficha CPU e guia Mapa.
+O pacote v0.8.0-preview está preparado para transferência e teste. Ainda não foi instalado no ACS remoto. Consulte o README incluído no pacote e revise as limitações do ciclo de vida antes de aplicar.
