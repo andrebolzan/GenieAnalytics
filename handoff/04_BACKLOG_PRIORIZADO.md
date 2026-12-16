@@ -1,19 +1,27 @@
-# 04 - Backlog Priorizado
+# 04 - Backlog priorizado
 
-## 🔴 Prioridade P0 (Bloqueio / Segurança)
-- **GA-001:** Validar instalação em Proxmox/Debian 13. O script `instalar-v0.9-prod.sh` foi validado logicamente, mas precisa de teste de "fumaça" no ambiente LXC final.
-- **GA-002:** Revisar ACL de Mapa por contrato. Garantir que um usuário comum só veja CPEs vinculadas ao seu escopo de permissão.
+O [estado atual](02_ESTADO_ATUAL.md) separa três níveis. **Implementado em código** exige evidência no fonte. **Validado em ambiente/runtime** exige log do cenário na versão avaliada. **Aprovado pelo operador** exige aceite explícito. Os dois últimos níveis seguem sem evidência nesta revisão para todos os itens abaixo.
 
-## 🟠 Prioridade P1 (Essencial / Falta)
-- **GA-003:** Normalização de Uptime. O valor atual é coletado como string. Deve ser convertido para segundos (Integer) no PostgreSQL para permitir KPIs de estabilidade.
-- **GA-004:** Fleet Stability Index. Desenvolver query agregada no Postgres para mostrar % do parque com uptime > 24h.
-- **GA-005:** Funil de Churn. Criar endpoint para contagem de dispositivos em estado "abandonado" (>7 dias offline).
+## P0 — Instalação e acesso
 
-## 🟡 Prioridade P2 (Melhoria Funcional)
-- **GA-006:** Timeline Unificada. Combinar histórico de logs, mudanças de rádio e reboots em uma única visualização cronológica no frontend.
-- **GA-007:** WiFi Score. Criar algoritmo que atribua nota de 0 a 100 para a qualidade do sinal baseando-se no site survey coletado.
-- **GA-008:** Integração Redis. Implementar cache para os dashboards globais de gerência.
+- **GA-001** — Pendente de teste de instalação em Proxmox/Debian 13. Registrar versão, inicialização e resultado do teste de acesso.
+- **GA-002** — Implementado em código o controle de leitura e escrita do mapa por usuário. Verificar isolamento entre contratos com contas de escopos distintos. Se necessário, implementar filtragem por contrato.
 
-## 🔵 Prioridade P3 (Refinamento Visual)
-- **GA-009:** Skeleton Screens. Implementar carregamento suave para a lista de CPEs e gráficos.
-- **GA-010:** OUI Database. Integrar base de fabricantes para exibir ícones corretos na guia de dispositivos LAN.
+## P1 — Estabilidade e ciclo de vida
+
+- **GA-003** — Implementado em código, não validado em runtime. Verificar persistência de segundos inteiros, ausência de uptime e detecção de queda de 120 s no mesmo caminho em amostras recentes.
+- **GA-004** — Já há média de uptime e ranking de reboots. Definir o denominador para CPEs sem amostra e acrescentar o percentual com uptime superior a 24 h.
+- **GA-005** — O resumo de ciclo de vida já conta abandonados. Testar o limite de sete dias, retorno e exclusão de arquivados. Definir as etapas adicionais do funil de churn antes de ampliar o resumo.
+
+## P2 — Diagnóstico e desempenho
+
+- **GA-006** — Implementado em código, não validado em runtime. Conferir na ficha a ordem e a janela de sete dias de eventos de ciclo de vida, parâmetros, canais e reboots. Preservar a guia de histórico separada.
+- **GA-007** — Definir pesos e tratamento de dados ausentes para o Wi-Fi Score de 0 a 100. Implementar e testar a nota além da média de RSSI existente.
+- **GA-008** — Medir latência dos painéis e definir expiração e invalidação para o cache Redis ainda ausente.
+- **Topologia** — Identificar fontes LLDP e implementar correlação de portas e vizinhos. Hosts e DHCP fornecem apenas observações locais.
+- **Tráfego** — Definir contadores WAN/LAN e tratar reinício e estouro antes de armazenar séries históricas.
+
+## P3 — Interface e identificação
+
+- **GA-009** — Verificar estados de espera da lista e dos gráficos e adicionar skeletons onde faltarem.
+- **GA-010** — Confirmar disponibilidade de base OUI e integrar identificação de fabricantes dos clientes LAN.
