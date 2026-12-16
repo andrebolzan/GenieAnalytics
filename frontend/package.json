@@ -5,6 +5,9 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "qa": "vite --config vite.qa.config.mjs --mode qa",
+    "qa:restricted": "vite --config vite.qa.config.mjs --mode sem-mapa",
+    "qa:seed": "node qa/seed.mjs",
     "build": "tsc -b && vite build",
     "lint": "eslint .",
     "preview": "vite preview"

@@ -872,3 +872,11 @@
 @media(max-width:760px){.admin-overlay{padding:0}.admin-dialog{width:100vw;height:100vh;max-height:100vh;border-radius:0}.admin-head,.admin-body{padding:16px}.admin-form-row,.admin-connection-form{grid-template-columns:1fr}.admin-connection-form>div{grid-column:auto}.admin-metrics{grid-template-columns:1fr}.admin-table-wrap td:last-child{white-space:normal}}
 
 /* GenieACS Analytics v0.4 */
+
+.qa-map-grid {
+  position: absolute;
+  inset: 0;
+  padding: 12px;
+  background-image: linear-gradient(#8499b526 1px, transparent 1px), linear-gradient(90deg, #8499b526 1px, transparent 1px);
+  background-size: 32px 32px;
+}

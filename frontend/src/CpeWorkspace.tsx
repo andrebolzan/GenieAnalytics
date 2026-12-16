@@ -14,11 +14,12 @@ type CpeDetails = {
   wifiScore?: { total: number | null; signal: number | null; channel: number | null }
   id: string; manufacturer: string | null; model: string | null; serial: string | null
   firmware: string | null; hardware: string | null; mac: string | null
+  tags?: string[]; ipv6?: string | null
   uptime: string | number | null; lastInform: string | null
   cpu: { path: string; value: number; timestamp: string | null } | null
   login?: { type: string; value: string; path: string } | null; wanIp?: string | null; fields?: Record<string, unknown>
 }
-type CpuSample = { timestamp: string; value: number; path?: string; parameterTimestamp?: string | null }
+type CpuSample = { ram?: number; temperature?: number | null; timestamp: string; value: number; path?: string; parameterTimestamp?: string | null }
 type MapPoint = { id: string; label: string; manufacturer: string | null; model: string | null; latitude: number | null; longitude: number | null; cep: string; street: string; complement: string; neighborhood: string; city: string; state: string }
 type LocatedMapPoint = MapPoint & { latitude: number; longitude: number }
 type CpeTab = 'overview' | 'cpu' | 'wifi-analysis' | 'reboots' | 'timeline' | 'clients' | 'diagnostic' | 'history' | 'configuration' | 'logins' | 'neighbors' | 'wifi'
@@ -223,15 +224,23 @@ export default function CpeWorkspace({ view, role, selectedCpeId, selectedCpeTab
   }
 
   const visibleManufacturers = useMemo(() => [...facets].sort((left, right) => right.count - left.count), [facets])
-  const chartSamples = useMemo(() => cpuHistory.length ? cpuHistory : detail?.cpu?.timestamp ? [{ timestamp: detail.cpu.timestamp, value: detail.cpu.value }] : [], [cpuHistory, detail])
+  const [windowHours, setWindowHours] = useState(24)
+  const hasTelemetry = cpuHistory[0]?.ram != null
+  const chartSamples: CpuSample[] = useMemo(() => hasTelemetry ? cpuHistory.slice(-windowHours - 1) : cpuHistory.length ? cpuHistory : detail?.cpu?.timestamp ? [{ timestamp: detail.cpu.timestamp, value: detail.cpu.value }] : [], [cpuHistory, detail, hasTelemetry, windowHours])
   const cpuOption = useMemo(() => ({
+    ...(hasTelemetry ? {legend: {textStyle: {color: '#9895aa'}}} : {}),
     backgroundColor: 'transparent',
     tooltip: { trigger: 'axis', valueFormatter: (value: unknown) => `${Number(value)}%` },
-    grid: { left: 42, right: 20, top: 22, bottom: 42 },
+    grid: { left: 42, right: 20, top: hasTelemetry ? 48 : 22, bottom: 42 },
     xAxis: { type: 'time', axisLabel: { color: '#858197' }, axisLine: { lineStyle: { color: '#393446' } } },
-    yAxis: { type: 'value', min: 0, max: 100, name: '%', axisLabel: { color: '#858197' }, splitLine: { lineStyle: { color: '#292638' } } },
-    series: [{ name: 'CPU da CPE', type: 'line', smooth: false, showSymbol: true, connectNulls: false, data: chartSamples.map(sample => [sample.timestamp, sample.value]), lineStyle: { color: '#9c7bf0', width: 2 }, itemStyle: { color: '#b49aff' }, areaStyle: { color: 'rgba(156,123,240,0.12)' } }],
-  }), [chartSamples])
+    yAxis: { type: 'value', min: 0, max: 100, name: chartSamples[0]?.temperature != null ? '% / °C' : '%', axisLabel: { color: '#858197' }, splitLine: { lineStyle: { color: '#292638' } } },
+    series: [{ name: 'CPU da CPE', type: 'line', smooth: false, showSymbol: !hasTelemetry, connectNulls: false, data: chartSamples.map(sample => [sample.timestamp, sample.value]), lineStyle: { color: '#9c7bf0', width: 2 }, itemStyle: { color: '#b49aff' }, areaStyle: { color: 'rgba(156,123,240,0.12)' } },
+      ...(hasTelemetry ? [{ name: 'RAM', type: 'line', showSymbol: false, color: '#29b3ad',
+        data: chartSamples.map(s => [s.timestamp, s.ram]) }] : []),
+      ...(chartSamples[0]?.temperature != null ? [{ name: 'Temperatura (°C)', type: 'line', showSymbol: false, color: '#e99542',
+        tooltip: {valueFormatter: (value: unknown) => String(value) + ' °C'},
+        data: chartSamples.map(s => [s.timestamp, s.temperature]) }] : [])],
+  }), [chartSamples, hasTelemetry])
 
   if (view === 'cpes' && selectedCpeId) return <section className="page-content cpe-workspace">
     <div className="cpe-breadcrumbs cpe-detail-breadcrumbs"><button type="button" onClick={() => { onSelectCpe(''); onCpeTabChange('overview'); setDetail(null); setDetailTab('overview') }}>Dispositivos</button><ChevronRight size={14} /><span>Ficha da CPE</span><ChevronRight size={14} /><strong>{detail?.serial || selectedCpeId}</strong></div>
@@ -242,13 +251,14 @@ export default function CpeWorkspace({ view, role, selectedCpeId, selectedCpeTab
       <div className="cpe-detail-layout">
       <nav className="cpe-detail-tabs" role="tablist" aria-label="Guias da CPE">
         <div className="cpe-detail-tab-group"><span>VISÃO GERAL</span><button role="tab" aria-selected={detailTab === 'overview'} className={detailTab === 'overview' ? 'selected' : ''} onClick={() => { setDetailTab('overview'); onCpeTabChange('overview') }}>Resumo do dispositivo</button></div>
-        <div className="cpe-detail-tab-group"><span>TELEMETRIA</span>{([['cpu', 'CPU'], ['wifi-analysis', 'Análise Wi-Fi']] as const).map(([id, label]) => <button key={id} role="tab" aria-selected={detailTab === id} className={detailTab === id ? 'selected' : ''} onClick={() => { setDetailTab(id); onCpeTabChange(id) }}>{label}</button>)}<button role="tab" aria-selected={detailTab === 'reboots'} className={detailTab === 'reboots' ? 'selected' : ''} onClick={() => { setDetailTab('reboots'); onCpeTabChange('reboots') }}><RotateCcw size={13} /> Reinicializações</button></div>
+        <div className="cpe-detail-tab-group"><span>TELEMETRIA</span>{([['cpu', hasTelemetry ? 'CPU, RAM e temperatura' : 'CPU'], ['wifi-analysis', 'Análise Wi-Fi']] as const).map(([id, label]) => <button key={id} role="tab" aria-selected={detailTab === id} className={detailTab === id ? 'selected' : ''} onClick={() => { setDetailTab(id); onCpeTabChange(id) }}>{label}</button>)}<button role="tab" aria-selected={detailTab === 'reboots'} className={detailTab === 'reboots' ? 'selected' : ''} onClick={() => { setDetailTab('reboots'); onCpeTabChange('reboots') }}><RotateCcw size={13} /> Reinicializações</button></div>
         <div className="cpe-detail-tab-group"><span>REDE LOCAL</span>{([['clients', 'Clientes'], ['wifi', 'Wi-Fi'], ['neighbors', 'Vizinhos']] as const).map(([id, label]) => <button key={id} role="tab" aria-selected={detailTab === id} className={detailTab === id ? 'selected' : ''} onClick={() => { setDetailTab(id); onCpeTabChange(id) }}>{label}</button>)}</div>
         <div className="cpe-detail-tab-group"><span>DIAGNÓSTICO</span><button role="tab" aria-selected={detailTab === 'timeline'} className={detailTab === 'timeline' ? 'selected' : ''} onClick={() => { setDetailTab('timeline'); onCpeTabChange('timeline') }}><Activity size={13} /> Linha do tempo</button></div>
         <div className="cpe-detail-tab-group"><span>GESTÃO</span>{([['diagnostic', 'Diagnóstico'], ['history', 'Histórico'], ['configuration', 'Configuração'], ['logins', 'Logins']] as const).map(([id, label]) => <button key={id} role="tab" aria-selected={detailTab === id} className={detailTab === id ? 'selected' : ''} onClick={() => { setDetailTab(id); onCpeTabChange(id) }}>{label}</button>)}</div>
       </nav>
       <div className="cpe-detail-content" role="tabpanel">
       {detailTab === 'overview' ? <div className="cpe-detail-grid">
+        {detail.tags && <><DetailValue label="Tags" value={detail.tags.join(' · ')} /><DetailValue label="IPv6" value={detail.ipv6 ?? null} /></>}
         <DetailValue label="ID GenieACS" value={detail.id} />
         <DetailValue label="Número de série" value={detail.serial} />
         <DetailValue label="Fabricante" value={detail.manufacturer} />
@@ -262,8 +272,11 @@ export default function CpeWorkspace({ view, role, selectedCpeId, selectedCpeTab
         <DetailValue label="Sinal dos clientes (60%)" value={scoreText(detail.wifiScore?.signal)} />
         <DetailValue label="Canal · Site Survey (40%)" value={scoreText(detail.wifiScore?.channel)} />
       </div> : detailTab === 'cpu' ? <section className="panel cpe-cpu-panel">
-        <header className="cpe-panel-heading"><div><h2>Uso de CPU da CPE</h2><p>{detail.cpu ? `Parâmetro: ${detail.cpu.path}` : 'Este modelo não reportou um parâmetro de CPU reconhecido.'}</p></div>{detail.cpu && <strong className="cpu-current">{detail.cpu.value}%</strong>}</header>
-        {detail.cpu ? <>{chartSamples.length ? <ReactECharts option={cpuOption} style={{ height: 320, width: '100%' }} /> : <div className="cpe-empty">O parâmetro de CPU foi encontrado, mas ainda não há amostra com timestamp para o gráfico.</div>}<p className="cpe-chart-note">Amostragem a cada {sampleIntervalMinutes} minutos; retenção de {retentionDays} dias. Caminho observado: {detail.cpu.path}. O valor depende do que o modelo reporta.</p></> : <div className="cpe-empty">Sem dado de CPU para desenhar o gráfico. O sistema não estima nem inventa valores.</div>}
+        <header className="cpe-panel-heading"><div><h2>{hasTelemetry ? 'Telemetria da CPE' : 'Uso de CPU da CPE'}</h2><p>{detail.cpu ? `Parâmetro: ${detail.cpu.path}` : 'Este modelo não reportou um parâmetro de CPU reconhecido.'}</p></div>{detail.cpu && <strong className="cpu-current">{detail.cpu.value}%</strong>}</header>
+        {hasTelemetry && <label>Período até o último Inform <select value={windowHours} onChange={e => setWindowHours(Number(e.target.value))}>
+          <option value={24}>24 horas</option><option value={168}>7 dias</option><option value={720}>30 dias</option>
+        </select>{chartSamples[0]?.temperature == null && ' · Temperatura não reportada'}</label>}
+        {detail.cpu ? <>{chartSamples.length ? <ReactECharts notMerge option={cpuOption} style={{ height: 320, width: '100%' }} /> : <div className="cpe-empty">O parâmetro de CPU foi encontrado, mas ainda não há amostra com timestamp para o gráfico.</div>}<p className="cpe-chart-note">Amostragem a cada {sampleIntervalMinutes} minutos; retenção de {retentionDays} dias. Caminho observado: {detail.cpu.path}. O valor depende do que o modelo reporta.</p></> : <div className="cpe-empty">Sem dado de CPU para desenhar o gráfico. O sistema não estima nem inventa valores.</div>}
       </section> : detailTab === 'wifi-analysis' ? <WifiAnalysisView sn={selectedCpeId} /> : detailTab === 'reboots' ? <RebootsView data={tabData} loading={tabLoading} /> : detailTab === 'timeline' ? <TimelineView data={tabData} loading={tabLoading} /> : detailTab === 'clients' ? <ClientsView data={tabData} loading={tabLoading} /> : detailTab === 'configuration' ? <ConfigurationView data={tabData} loading={tabLoading} /> : detailTab === 'diagnostic' ? <DiagnosticView data={tabData} loading={tabLoading} /> : <section className="panel cpe-cpu-panel"><h2>{({ history: 'Histórico de Ciclo de Vida', logins: 'Logins associados ao SN', neighbors: 'Vizinhos reportados', wifi: 'Clientes Wi-Fi reportados' } as Record<string, string>)[detailTab]}</h2>{tabLoading ? <div className="cpe-empty">Carregando…</div> : <SafeData value={detailTab === 'history' && !tabData?.error ? tabData?.events : tabData?.items || tabData} />}</section>}
       </div></div>
     </>}
@@ -381,7 +394,7 @@ function WifiAnalysisView({ sn }: { sn: string }) {
   </section>
 }
 
-function ClientsView({ data, loading }: { data: { items?: { mac: string; ip?: string | null; hostname?: string | null; interfaceType?: string | null; connectionType?: string; wifi?: boolean; rssi?: number | null; firstSeen?: string; lastSeen?: string; recentlyObserved?: boolean }[]; observationWindowMinutes?: number; error?: string } | null; loading: boolean }) {
+function ClientsView({ data, loading }: { data: { items?: { mac: string; vendor?: string; ip?: string | null; hostname?: string | null; interfaceType?: string | null; connectionType?: string; wifi?: boolean; rssi?: number | null; firstSeen?: string; lastSeen?: string; recentlyObserved?: boolean }[]; observationWindowMinutes?: number; error?: string } | null; loading: boolean }) {
   const [query, setQuery] = useState('')
   const [kind, setKind] = useState<'all' | 'wifi' | 'lan'>('all')
   const items = (data?.items || []).filter(item => {
@@ -393,7 +406,7 @@ function ClientsView({ data, loading }: { data: { items?: { mac: string; ip?: st
     <header className="cpe-panel-heading"><div><h2>Clientes reportados pela CPE</h2><p>Dados observados no último ciclo de coleta; a CPE pode não reportar todos os dispositivos da rede.</p></div></header>
     <div className="cpe-browser-toolbar"><label className="cpe-search"><Search size={16} /><input value={query} onChange={event => setQuery(event.target.value)} placeholder="Buscar hostname, MAC ou IP" /></label><div className="tab-toggle"><button type="button" className={kind === 'all' ? 'selected' : ''} onClick={() => setKind('all')}>Todos</button><button type="button" className={kind === 'wifi' ? 'selected' : ''} onClick={() => setKind('wifi')}>Wi-Fi</button><button type="button" className={kind === 'lan' ? 'selected' : ''} onClick={() => setKind('lan')}>LAN</button></div></div>
     {loading ? <div className="cpe-empty">Carregando clientes observados…</div> : data?.error ? <div className="error-banner">{data.error}</div> : <div className="cpe-table-scroll"><table className="cpe-table"><thead><tr><th>Dispositivo</th><th>MAC</th><th>IP</th><th>Conexão</th><th>Sinal reportado</th><th>Primeira observação</th><th>Última observação</th><th>Estado da observação</th></tr></thead><tbody>
-      {items.map((item, index) => <tr key={`${item.mac}-${index}`}><td><span className="cpe-client-name"><span className="cpe-client-icon" aria-label="Dispositivo de rede"><Router size={15} /></span>{item.hostname || 'Nome não reportado'}</span></td><td>{item.mac}</td><td>{item.ip || '—'}</td><td>{item.connectionType || item.interfaceType || 'Desconhecida'}</td><td>{item.wifi && item.rssi != null ? `${item.rssi} (unidade reportada)` : item.wifi ? 'Não reportado' : '—'}</td><td>{item.firstSeen ? timeFormat(item.firstSeen) : '—'}</td><td>{item.lastSeen ? timeFormat(item.lastSeen) : 'Última coleta'}</td><td>{item.recentlyObserved ? `Observado nos últimos ${data?.observationWindowMinutes ?? 100} min` : 'Observação anterior'}</td></tr>)}
+      {items.map((item, index) => <tr key={`${item.mac}-${index}`}><td><span className="cpe-client-name"><span className="cpe-client-icon" aria-label="Dispositivo de rede"><Router size={15} /></span>{item.hostname || 'Nome não reportado'}</span></td><td>{item.mac}{item.vendor && <small> · {item.vendor}</small>}</td><td>{item.ip || '—'}</td><td>{item.connectionType || item.interfaceType || 'Desconhecida'}</td><td>{item.wifi && item.rssi != null ? `${item.rssi} (unidade reportada)` : item.wifi ? 'Não reportado' : '—'}</td><td>{item.firstSeen ? timeFormat(item.firstSeen) : '—'}</td><td>{item.lastSeen ? timeFormat(item.lastSeen) : 'Última coleta'}</td><td>{item.recentlyObserved ? `Observado nos últimos ${data?.observationWindowMinutes ?? 100} min` : 'Observação anterior'}</td></tr>)}
       {!items.length && <tr><td colSpan={8} className="cpe-empty">{data?.items?.length ? 'Nenhum cliente corresponde aos filtros.' : 'A CPE ainda não reportou clientes LAN ou Wi-Fi.'}</td></tr>}
     </tbody></table></div>}
   </section>
@@ -441,7 +454,7 @@ function DetailValue({ label, value }: { label: string; value: string | number |
 }
 
 type RebootRecord = { detectedAt: string; previousUptimeSeconds: number | string; uptimeSeconds: number | string; droppedSeconds: number | string; parameterPath: string }
-type RebootsData = { error?: string; count?: number; periodDays?: number; uptimeReported?: boolean; latestUptimeSeconds?: number | null; latestSampleAt?: string | null; sampleIntervalMinutes?: number; parameterPath?: string | null; items?: RebootRecord[] }
+type RebootsData = { generatedAt?: string; error?: string; count?: number; periodDays?: number; uptimeReported?: boolean; latestUptimeSeconds?: number | null; latestSampleAt?: string | null; sampleIntervalMinutes?: number; parameterPath?: string | null; items?: RebootRecord[] }
 
 function uptimeLabel(input: number | string | null | undefined) {
   const seconds = Number(input)
@@ -458,7 +471,7 @@ function RebootsView({ data, loading }: { data: RebootsData | null; loading: boo
 
   const intervalMinutes = data?.sampleIntervalMinutes ?? 50
   const sampleTime = data?.latestSampleAt ? new Date(data.latestSampleAt).getTime() : NaN
-  const freshSample = Number.isFinite(sampleTime) && Date.now() - sampleTime <= intervalMinutes * 3 * 60000
+  const freshSample = Number.isFinite(sampleTime) && (data?.generatedAt ? Date.parse(data.generatedAt) : Date.now()) - sampleTime <= intervalMinutes * 3 * 60000
   const items = data?.items || []
 
   return <section className="panel cpe-cpu-panel reboot-history-panel">
@@ -529,5 +542,7 @@ function MapView({ points, focusId, onSelect }: { points: LocatedMapPoint[]; foc
   const latPad = focused ? .02 : Math.max((maxLat - minLat) * .15, .005), lonPad = focused ? .02 : Math.max((maxLon - minLon) * .15, .005)
   const bbox = [minLon - lonPad, minLat - latPad, maxLon + lonPad, maxLat + latPad].join(',')
   const positions = points.map(point => ({ ...point, x: 100 * (point.longitude - minLon + lonPad) / (maxLon - minLon + lonPad * 2), y: 100 * (maxLat + latPad - point.latitude) / (maxLat - minLat + latPad * 2) }))
-  return <div className="map-layout"><div className="panel cpe-map-frame"><iframe title="Mapa das CPEs" src={`https://www.openstreetmap.org/export/embed.html?bbox=${encodeURIComponent(bbox)}&layer=mapnik`} loading="lazy" /><div className="map-markers">{positions.map(point => <button key={point.id} className={point.id === focusId ? 'focused' : ''} style={{ left: `${point.x}%`, top: `${point.y}%` }} title={point.label} onClick={() => onSelect(point.id)}><Router size={17} /></button>)}</div></div><aside className="panel map-point-list"><h2>CPEs localizadas</h2>{points.map(point => <button key={point.id} className={point.id === focusId ? 'focused' : ''} onClick={() => onSelect(point.id)}><strong>{point.label}</strong><span>{point.manufacturer || 'Fabricante não informado'} · {point.model || 'Modelo não informado'}</span><small>{point.latitude.toFixed(5)}, {point.longitude.toFixed(5)}</small></button>)}</aside></div>
+  const offlineMap = ['qa', 'sem-mapa'].includes(import.meta.env.MODE)
+  return <div className="map-layout"><div className="panel cpe-map-frame">
+    {offlineMap ? <div className="qa-map-grid">QA · Coordenadas simuladas</div> : <iframe title="Mapa das CPEs" src={`https://www.openstreetmap.org/export/embed.html?bbox=${encodeURIComponent(bbox)}&layer=mapnik`} loading="lazy" />}<div className="map-markers">{positions.map(point => <button key={point.id} className={point.id === focusId ? 'focused' : ''} style={{ left: `${point.x}%`, top: `${point.y}%` }} title={point.label} onClick={() => onSelect(point.id)}><Router size={17} /></button>)}</div></div><aside className="panel map-point-list"><h2>CPEs localizadas</h2>{points.map(point => <button key={point.id} className={point.id === focusId ? 'focused' : ''} onClick={() => onSelect(point.id)}><strong>{point.label}</strong><span>{point.manufacturer || 'Fabricante não informado'} · {point.model || 'Modelo não informado'}</span><small>{point.latitude.toFixed(5)}, {point.longitude.toFixed(5)}</small></button>)}</aside></div>
 }
