@@ -33,6 +33,7 @@ services:
       retries: 20
 
   analytics:
+    image: genieacs-analytics:v0.9.0-preview
     build:
       context: .
       network: host
@@ -63,6 +64,7 @@ services:
       ANALYTICS_CPE_SAMPLE_RETENTION_DAYS: "30"
     ports:
       - "127.0.0.1:8030:3080"
+      - "127.0.0.1:3080:3080"
     restart: unless-stopped
 
 volumes:

@@ -8,7 +8,9 @@ O checkout implementa o fluxo de análise e ciclo de vida da CPE. O MongoDB oper
 docker compose -p genieacs-analytics-v07 up -d --build analytics
 ```
 
-- Interface: `http://localhost:8030/analytics/`
+O projeto Compose mantém o identificador `genieacs-analytics-v07` para reutilizar os volumes locais existentes. A imagem do serviço é etiquetada explicitamente como `genieacs-analytics:v0.9.0-preview`.
+
+- Interface: `http://localhost:3080/analytics/` ou `http://localhost:8030/analytics/` (ambas apontam ao mesmo serviço local).
 - MongoDB sintético `_dev`: `127.0.0.1:27019`
 - PostgreSQL do Analytics `_dev`: `127.0.0.1:5433`
 - Acesso de desenvolvimento só a bancos locais; o modo bloqueia MongoDB externo.
@@ -33,6 +35,6 @@ Os parâmetros ausentes são exibidos como não reportados. Não há tarefas, co
 
 ## Limites e validação
 
-O ambiente local foi construído pelo Docker e validado em `localhost:8030`, usando somente MongoDB/PostgreSQL locais e dados sintéticos. Os endpoints de health, autenticação, usuários, ACL, inventário, detalhe por SN, diff, histórico, logins, vizinhos, Wi-Fi, mapa, conexões e configurações responderam corretamente. A ACL de viewer permitiu leitura e bloqueou escrita no mapa. Não foram testados com banco ACS real nem instalados no serviço de produção.
+O ambiente local foi construído pelo Docker e validado nas portas `localhost:3080` e `localhost:8030`, usando somente MongoDB/PostgreSQL locais e dados sintéticos. Os endpoints de health, autenticação, usuários, ACL, inventário, detalhe por SN, diff, histórico, logins, vizinhos, Wi-Fi, mapa, conexões e configurações responderam corretamente. A ACL de viewer permitiu leitura e bloqueou escrita no mapa. Não foram testados com banco ACS real nem instalados no serviço de produção.
 
 Não use credenciais, portas ou configurações do Compose em produção. O estado da implementação e roadmap está em [docs/GENIEACS-ANALYTICS-HISTORICO-E-ROADMAP.md](docs/GENIEACS-ANALYTICS-HISTORICO-E-ROADMAP.md).
