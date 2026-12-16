@@ -1,0 +1,4 @@
+postgres.js 3.4.7
+Upstream: https://github.com/porsager/postgres
+License identifier from upstream package.json: Unlicense
+Vendored for offline/reproducible development builds.

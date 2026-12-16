@@ -15,6 +15,7 @@ const app = Fastify({ logger: true, ...httpsOptions });
 
 
 import { installAuth, revokeSessions } from "./auth.mjs";
+import { closeHistoryStore, cpuSampleIntervalMs, cpuSampleRetentionDays, getCpeLocations, getCpuSamples, historyAvailable, initHistoryStore, pingHistoryStore, purgeOldCpuSamples, recordCpuSample, saveCpeLocation } from "./history.mjs";
 
 const PORT = Number(process.env.PORT || 3080);
 const HOST = "0.0.0.0";
@@ -29,17 +30,24 @@ function mongoHost(uri) {
   catch { return ""; }
 }
 
+function historyHost(uri) {
+  try { return new URL(uri).hostname.toLowerCase().replace(/^\[|\]$/g, ""); }
+  catch { return ""; }
+}
+
 function validateModeConfiguration() {
   if (!["production", "development"].includes(APP_MODE)) throw new Error("APP_MODE deve ser production ou development");
   if (!AUTH_DATABASE_NAME) throw new Error("ANALYTICS_AUTH_DB não definida");
+  if (!process.env.ANALYTICS_HISTORY_URL) throw new Error("ANALYTICS_HISTORY_URL deve apontar para o PostgreSQL do Analytics");
   if (APP_MODE === "development") {
     if (!OPERATIONAL_DATABASE.endsWith("_dev") || !AUTH_DATABASE_NAME.endsWith("_dev")) throw new Error("development exige bancos operacionais e administrativos com sufixo _dev");
     if (process.env.MONGODB_DATABASE_2 && !process.env.MONGODB_DATABASE_2.endsWith("_dev")) throw new Error("development exige sufixo _dev no segundo banco operacional");
-    const localHosts = new Set(["mongo", "localhost", "127.0.0.1", "::1"]);
+    const localHosts = new Set(["mongo", "history-db", "localhost", "127.0.0.1", "::1"]);
     for (const [label, uri] of [["MONGODB_URI", URI], ["MONGODB_URI_2", process.env.MONGODB_URI_2], ["ANALYTICS_AUTH_URI", process.env.ANALYTICS_AUTH_URI]]) {
       if (uri && !localHosts.has(mongoHost(uri))) throw new Error(`${label} em development deve apontar somente para MongoDB local`);
     }
-  } else if (OPERATIONAL_DATABASE.endsWith("_dev") || AUTH_DATABASE_NAME.endsWith("_dev") || (process.env.MONGODB_DATABASE_2 || "").endsWith("_dev")) {
+    if (!localHosts.has(historyHost(process.env.ANALYTICS_HISTORY_URL))) throw new Error("ANALYTICS_HISTORY_URL em development deve apontar somente para PostgreSQL local");
+  } else if (OPERATIONAL_DATABASE.endsWith("_dev") || AUTH_DATABASE_NAME.endsWith("_dev") || (process.env.MONGODB_DATABASE_2 || "").endsWith("_dev") || new URL(process.env.ANALYTICS_HISTORY_URL).pathname.replace(/^\//, "").endsWith("_dev")) {
     throw new Error("production não pode usar databases com sufixo _dev");
   }
 }
@@ -201,8 +209,9 @@ app.get("/analytics/api/system-metrics", async () => {
 });
 
 app.get("/analytics/api/admin/about", { preHandler: adminOnly }, async () => ({
-  application: "GenieACS Analytics", version: "0.7.0", startedAt: new Date(startedAt).toISOString(),
+  application: "GenieACS Analytics", version: "0.8.0-preview", startedAt: new Date(startedAt).toISOString(),
   nodeVersion: process.version, activeDatabase: database.databaseName, runtimeMode: APP_MODE,
+  historyStore: "PostgreSQL",
   developmentDataTools: false, accessMode: "read-only queries"
 }));
 
@@ -302,17 +311,20 @@ app.delete("/analytics/api/admin/connections/:id", { preHandler: adminOnly }, as
 app.get("/analytics/api/health", async (request, reply) => {
   try {
     await database.command({ ping: 1 });
+    await pingHistoryStore();
 
     return {
       status: "ok",
       database: "connected",
+      history: "postgresql-connected",
       timestamp: new Date().toISOString()
     };
   } catch {
     reply.code(503);
     return {
       status: "error",
-      database: "unavailable"
+      database: "unavailable",
+      history: "unavailable"
     };
   }
 });
@@ -407,6 +419,164 @@ function inventoryListRow(kind, document) {
   }
   return { id, title: id, subtitle: "Parâmetro virtual", meta: "Script omitido da lista" };
 }
+
+function leafValues(document) {
+  const result = [];
+  const stack = [{ value: document, path: "", depth: 0 }];
+  let visited = 0;
+  while (stack.length && visited < 50000) {
+    const current = stack.pop();
+    visited++;
+    if (!current.value || typeof current.value !== "object" || current.depth > 24) continue;
+    for (const [key, value] of Object.entries(current.value)) {
+      const path = current.path ? `${current.path}.${key}` : key;
+      if (key === "_value") result.push({ path: current.path, value, timestamp: current.value._timestamp || null });
+      else if (value && typeof value === "object") stack.push({ value, path, depth: current.depth + 1 });
+    }
+  }
+  return result;
+}
+
+function numericMetric(entries, pattern) {
+  for (const entry of entries) {
+    if (!pattern.test(entry.path)) continue;
+    if (entry.value == null || String(entry.value).trim() === "") continue;
+    const value = Number(entry.value);
+    if (Number.isFinite(value) && value >= 0 && value <= 100) {
+      const parsedTimestamp = entry.timestamp ? new Date(entry.timestamp) : null;
+      return { path: entry.path, value, timestamp: parsedTimestamp && !Number.isNaN(parsedTimestamp.getTime()) ? parsedTimestamp.toISOString() : null };
+    }
+  }
+  return null;
+}
+
+const CPU_PARAMETER_PATHS = [
+  "Device.DeviceInfo.ProcessStatus.CPUUsage",
+  "InternetGatewayDevice.DeviceInfo.ProcessStatus.CPUUsage",
+  "Device.DeviceInfo.ProcessStatus.CPUUsagePercentage",
+  "InternetGatewayDevice.DeviceInfo.ProcessStatus.CPUUsagePercentage",
+  "Device.DeviceInfo.ProcessStatus.CPUUtilization",
+  "InternetGatewayDevice.DeviceInfo.ProcessStatus.CPUUtilization",
+  "Device.DeviceInfo.CPUUsage",
+  "InternetGatewayDevice.DeviceInfo.CPUUsage",
+  "Device.DeviceInfo.ProcessorLoad",
+  "InternetGatewayDevice.DeviceInfo.ProcessorLoad",
+  "Device.DeviceInfo.ProcessorUsage",
+  "InternetGatewayDevice.DeviceInfo.ProcessorUsage"
+];
+
+function safeCpeDetails(document) {
+  const values = leafValues(document);
+  const find = (pattern) => values.find(item => pattern.test(item.path))?.value ?? null;
+  const cpu = numericMetric(values, /(?:^|\.)(?:CPUUsage|CPUUsagePercentage|CPUUtilization|ProcessorLoad|ProcessorUsage)(?:\.|$)/i);
+  return {
+    id: String(document._id),
+    manufacturer: document._deviceId?._Manufacturer || find(/(?:^|\.)(?:Manufacturer)(?:\.|$)/i),
+    model: document._deviceId?._ProductClass || find(/(?:^|\.)(?:ProductClass|ModelName)(?:\.|$)/i),
+    serial: document._deviceId?._SerialNumber || find(/(?:^|\.)(?:SerialNumber|Serial)(?:\.|$)/i),
+    firmware: find(/(?:^|\.)(?:SoftwareVersion|FirmwareVersion)(?:\.|$)/i),
+    hardware: find(/(?:^|\.)(?:HardwareVersion)(?:\.|$)/i),
+    mac: find(/(?:^|\.)(?:MACAddress|WANMACAddress)(?:\.|$)/i),
+    uptime: find(/(?:^|\.)(?:UpTime|Uptime)(?:\.|$)/i),
+    lastInform: document._lastInform ? new Date(document._lastInform).toISOString() : null,
+    cpu
+  };
+}
+
+async function collectCpeCpuSnapshots() {
+  if (!historyAvailable()) return;
+  const staleAfterMs = cpuSampleIntervalMs() * 2;
+  const projection = { _id: 1, _deviceId: 1, _lastInform: 1 };
+  const cpuQuery = CPU_PARAMETER_PATHS.map(path => {
+    projection[path] = 1;
+    return { [`${path}._value`]: { $exists: true } };
+  });
+  const cursor = database.collection("devices").find({ $or: cpuQuery }, { projection }).maxTimeMS(120000);
+  let scanned = 0, collected = 0;
+  for await (const document of cursor) {
+    scanned++;
+    const detail = safeCpeDetails(document);
+    if (!detail.cpu?.timestamp) continue;
+    const parameterTime = new Date(detail.cpu.timestamp);
+    if (Number.isNaN(parameterTime.getTime()) || Date.now() - parameterTime.getTime() > staleAfterMs) continue;
+    await recordCpuSample(detail.id, detail.cpu);
+    collected++;
+  }
+  await purgeOldCpuSamples();
+  app.log.info({ scanned, collected, intervalMinutes: Math.round(cpuSampleIntervalMs() / 60000) }, "Amostragem somente leitura de CPU das CPEs concluída");
+}
+
+app.get("/analytics/api/cpes/:id", async (request, reply) => {
+  const id = String(request.params.id || "").slice(0, 512);
+  try {
+    const document = await database.collection("devices").findOne({ _id: id });
+    if (!document) return reply.code(404).send({ error: "CPE não encontrada." });
+    const cpe = safeCpeDetails(document);
+    const samples = historyAvailable() ? await getCpuSamples(id, 720) : [];
+    return {
+      cpe,
+      cpuHistory: (samples || []).map(sample => ({
+        timestamp: new Date(sample.collectedAt).toISOString(), value: Number(sample.value), path: sample.parameterPath,
+        parameterTimestamp: sample.parameterTimestamp ? new Date(sample.parameterTimestamp).toISOString() : null
+      })),
+      historyAvailable: historyAvailable(), sampleIntervalMinutes: Math.round(cpuSampleIntervalMs() / 60000), retentionDays: cpuSampleRetentionDays()
+    };
+  } catch (error) {
+    request.log.error(error);
+    return reply.code(503).send({ error: "Não foi possível carregar os dados desta CPE." });
+  }
+});
+
+app.get("/analytics/api/cpes/map/points", { preHandler: adminOnly }, async (request, reply) => {
+  try {
+    if (!historyAvailable()) return reply.code(503).send({ error: "Banco de histórico não configurado." });
+    const locations = await getCpeLocations();
+    const locationById = new Map((locations || []).map(location => [location.deviceId, location]));
+    const devices = await database.collection("devices").find({}, { projection: { _id: 1, _deviceId: 1 } }).sort({ _id: 1 }).limit(10000).toArray();
+    const cpes = devices.map(device => {
+      const id = String(device._id), location = locationById.get(id);
+      return {
+        id, label: device._deviceId?._SerialNumber || id,
+        manufacturer: device._deviceId?._Manufacturer || null, model: device._deviceId?._ProductClass || null,
+        latitude: location ? Number(location.latitude) : null, longitude: location ? Number(location.longitude) : null,
+        cep: location?.cep || "", street: location?.street || "", complement: location?.complement || "",
+        neighborhood: location?.neighborhood || "", city: location?.city || "", state: location?.state || ""
+      };
+    });
+    return { points: cpes.filter(cpe => cpe.latitude !== null && cpe.longitude !== null), cpes, generatedAt: new Date().toISOString() };
+  } catch (error) {
+    request.log.error(error);
+    return reply.code(503).send({ error: "Não foi possível carregar os pontos do mapa." });
+  }
+});
+
+app.post("/analytics/api/cpes/:id/location", { preHandler: adminOnly }, async (request, reply) => {
+  const id = String(request.params.id || "").slice(0, 512);
+  const body = request.body || {};
+  const cep = String(body.cep || "").replace(/\D/g, "");
+  const state = String(body.state || "").trim().toUpperCase();
+  const latitude = Number(body.latitude), longitude = Number(body.longitude);
+  if (!id || !/^\d{8}$/.test(cep) || !/^[A-Z]{2}$/.test(state) || !Number.isFinite(latitude) || Math.abs(latitude) > 90 || !Number.isFinite(longitude) || Math.abs(longitude) > 180) {
+    return reply.code(400).send({ error: "Informe CPE, CEP válido, UF e coordenadas dentro dos limites." });
+  }
+  if (!historyAvailable()) return reply.code(503).send({ error: "Banco de histórico não configurado." });
+  try {
+    const exists = await database.collection("devices").findOne({ _id: id }, { projection: { _id: 1 } });
+    if (!exists) return reply.code(404).send({ error: "CPE não encontrada no inventário GenieACS." });
+    await saveCpeLocation(id, {
+      cep,
+      street: String(body.street || "").slice(0, 160),
+      complement: String(body.complement || "").slice(0, 120),
+      neighborhood: String(body.neighborhood || "").slice(0, 120),
+      city: String(body.city || "").slice(0, 120),
+      state, latitude, longitude
+    }, request.analyticsSession.username);
+    return { saved: true, deviceId: id };
+  } catch (error) {
+    request.log.error(error);
+    return reply.code(503).send({ error: "Não foi possível salvar a localização da CPE." });
+  }
+});
 
 app.get("/analytics/api/inventory/:kind", async (request, reply) => {
   const kind = String(request.params.kind || "");
@@ -682,6 +852,16 @@ try {
   await ensureEnvironmentConnections(authDatabase);
   app.addHook("onClose", async () => { await authClient.close(); });
   database = client.db(OPERATIONAL_DATABASE);
+  await initHistoryStore();
+  if (historyAvailable()) {
+    const firstCpuSample = setTimeout(() => collectCpeCpuSnapshots().catch(error => app.log.error({ err: error }, "Falha na coleta CPU CPE")), 10000);
+    const cpuSampleTimer = setInterval(() => collectCpeCpuSnapshots().catch(error => app.log.error({ err: error }, "Falha na coleta CPU CPE")), cpuSampleIntervalMs());
+    firstCpuSample.unref(); cpuSampleTimer.unref();
+    app.addHook("onClose", async () => { clearTimeout(firstCpuSample); clearInterval(cpuSampleTimer); await closeHistoryStore(); });
+    app.log.info({ intervalMinutes: Math.round(cpuSampleIntervalMs() / 60000), retentionDays: cpuSampleRetentionDays() }, "Histórico de CPU das CPEs habilitado");
+  } else {
+    app.log.warn("Histórico de CPU desabilitado: configure ANALYTICS_HISTORY_URL");
+  }
   const selected = await authDatabase.collection("connections").findOne({ active: true });
   if (selected) {
     try {
