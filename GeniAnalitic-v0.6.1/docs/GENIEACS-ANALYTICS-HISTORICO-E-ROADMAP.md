@@ -336,7 +336,7 @@ Requisitos transversais para as próximas versões:
 - [ ] Manter o fixture local estático: sem sincronização, atualização automática ou consulta ao servidor de produção.
 - [ ] Exigir reimportação manual e explícita para substituir a carga local; usar dados sintéticos se a anonimização quebrar os cenários.
 - [ ] Definir `APP_MODE=production|development` no ambiente do serviço, fora da interface de administração; `production` é o padrão.
-- [ ] Separar databases (`genieacs_dev` e `genieAnalytics_dev`) e limitar o Compose de dev à rede local.
+- [ ] Separar databases (`genieacs_dev` e `genieAnalytics_dev`), publicar portas somente em loopback e bloquear URIs MongoDB externas no modo development.
 - [ ] Usar um marcador no banco apenas para conferir se o banco corresponde ao modo configurado; nunca permitir que o banco/UI altere o modo. Divergência deve falhar fechada.
 - [ ] Em `APP_MODE=production`, não registrar nem servir qualquer rota ou ferramenta de exportação/importação de desenvolvimento.
 
@@ -376,12 +376,13 @@ Estes critérios são propostas para orientar os testes; ainda não foram regist
 | `genieacs-analytics-v0.5-preview.zip` | Tema atual + tema NetBox e seletor | Prévia substituída; ZIP removido do workspace |
 | `genieacs-analytics-v0.5.zip` | Tema, administração, Docker Compose e instalador | Build/simulação local validados; ativação e assets confirmados por `curl` |
 | `genieacs-analytics-v0.6.zip` | Base de desenvolvimento v0.5 + Docker Compose + roadmap v0.6 | Pacote-base, não é release v0.6 funcional |
+| `genieacs-analytics-v0.6.1.zip` | Atualização de produção sobre v0.5 com validação de `APP_MODE` e instalador com backup/rollback | Gerado e validado localmente; ainda não enviado nem ativado no ACS remoto |
 | `GENIEACS-ANALYTICS-HISTORICO-E-ROADMAP.md` | Este histórico e roadmap | Documento atual |
 
 ---
 
 ## 11. Resumo executivo
 
-O projeto já possui uma aplicação Analytics com dashboard, consultas ao GenieACS e autenticação/perfil na linha v0.3. A v0.4 evoluiu a apresentação visual. O pacote v0.5 com administração passou no build, na simulação local e foi ativado em `45.228.246.105`; assets e login foram confirmados por `curl`. O pacote v0.6 é uma base de desenvolvimento com roadmap, incluindo uma proposta segura de exportação/importação de fixtures; ainda não implementa as novas funcionalidades.
+O projeto já possui uma aplicação Analytics com dashboard, consultas ao GenieACS e autenticação/perfil na linha v0.3. A v0.4 evoluiu a apresentação visual. O pacote v0.5 com administração passou no build, na simulação local e foi ativado em `45.228.246.105`; assets e login foram confirmados por `curl`. O pacote v0.6 é uma base de desenvolvimento com roadmap, ainda sem as funcionalidades planejadas. A v0.6.1 foi gerada como atualização de produção sobre a linha v0.5: `APP_MODE=production` é o padrão, bancos `_dev` são recusados em produção, o marcador do banco administrativo verifica consistência e não há rota de exportação/importação. Em modo development, os bancos precisam usar sufixo `_dev` e URIs Mongo remotas são bloqueadas. A simulação local confirmou health e interface HTTP 200, rota de exportação 404 e conexão Mongo remota 403. A v0.6.1 não implementa Query Builder, Redis ou separação de frontend/API; esses itens continuam no roadmap. O pacote foi preparado para envio e ainda não foi ativado no ACS remoto.
 
 A V2 amplia o objetivo: além de administrar e visualizar o ambiente, o Analytics deverá manter histórico temporal dos dados, comparar snapshots do MongoDB por diff e oferecer histórico de login/MAC, clientes Wi-Fi e neighbors. Para avançar corretamente, as fontes de eventos, o significado de “login”, o tipo de neighbor e o escopo do clone precisam ser definidos antes da implementação.
