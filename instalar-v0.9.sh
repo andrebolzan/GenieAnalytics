@@ -1,18 +1,13 @@
 #!/bin/bash
-# Instalador GenieACS Analytics v0.10.0-preview (Docker Compose)
+# Instalador GenieACS Analytics v0.9.0-preview (Docker Compose)
 
 set -e
 
-echo "--- Iniciando Instalação: GenieACS Analytics v0.10.0 ---"
+echo "--- Iniciando Instalação: GenieACS Analytics v0.9.0 ---"
 
 # 1. Verificar dependências
 if ! command -v docker &> /dev/null; then
     echo "Erro: Docker não encontrado. Instale o Docker antes de continuar."
-    exit 1
-fi
-
-if ! docker compose version &> /dev/null; then
-    echo "Erro: Docker Compose não encontrado."
     exit 1
 fi
 

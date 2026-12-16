@@ -468,35 +468,53 @@ function App() {
           </div>
         </div>
 
-        <div className="side-label">MONITORAMENTO</div>
-        <nav className="side-nav">
-          <button className={`nav-item ${activePage === 'dashboard' ? 'active' : ''}`} onClick={() => setActivePage('dashboard')}>
-            <LayoutDashboard size={17} /> Painel CPE
-          </button>
-          <button className={`nav-item ${activePage === 'cpes' ? 'active' : ''}`} onClick={() => { setSelectedCpeId(''); setManufacturerFilterRequest({ manufacturer: '', nonce: Date.now() }); setActivePage('cpes') }}>
-            <Router size={17} /> CPEs
-          </button>
-          <button className={`nav-item ${activePage === 'inventory' && inventoryDialog?.kind === 'tasks' ? 'active' : ''}`} onClick={() => openInventoryList('tasks', 'Lista de Tasks')}>
-            <Server size={17} /> Tasks
-          </button>
-          <button className={`nav-item ${activePage === 'map' ? 'active' : ''}`} onClick={() => setActivePage('map')}>
-            <MapPinned size={17} /> Mapa
-          </button>
-          <button className={`nav-item ${activePage === 'reports' ? 'active' : ''}`} onClick={() => setActivePage('reports')}>
-            <FileBarChart2 size={17} /> Relatórios
-          </button>
-        </nav>
-
-        <div className="side-label secondary-label">SISTEMA</div>
-        {role === 'admin' && <button className="nav-item profile-link" onClick={() => setAdminOpen(true)}><Database size={17} /> MongoDB</button>}
-        <button className="nav-item profile-link" onClick={() => {
-          setProfileOpen(true)
-          setProfileError('')
-          setProfileMessage('')
-        }}>
-          <UserRound size={17} /> Perfil
-        </button>
-        {role === 'admin' && <button className="nav-item profile-link" onClick={() => setAdminOpen(true)}><Settings2 size={17} /> Administração</button>}
+        {theme === 'netbox' ? <>
+          <div className="side-label">WORKSPACE</div>
+          <nav className="side-nav netbox-navigation" aria-label="Navegação do inventário">
+            <button className={`nav-item ${activePage === 'dashboard' ? 'active' : ''}`} onClick={() => setActivePage('dashboard')}><LayoutDashboard size={16} /> Visão geral</button>
+            <details className="nav-group" open><summary><Router size={15} /> Inventário <ChevronRight size={14} /></summary><div>
+              <button className={`nav-item ${activePage === 'cpes' ? 'active' : ''}`} onClick={() => { setSelectedCpeId(''); setManufacturerFilterRequest({ manufacturer: '', nonce: Date.now() }); setActivePage('cpes') }}>CPEs</button>
+              <button className={`nav-item ${activePage === 'inventory' && inventoryDialog?.kind === 'devices' ? 'active' : ''}`} onClick={() => openInventoryList('devices', 'Lista de CPEs')}>Dados GenieACS</button>
+            </div></details>
+            <details className="nav-group" open><summary><Server size={15} /> Operação <ChevronRight size={14} /></summary><div>
+              <button className={`nav-item ${activePage === 'inventory' && inventoryDialog?.kind === 'tasks' ? 'active' : ''}`} onClick={() => openInventoryList('tasks', 'Lista de Tasks')}>Tasks</button>
+              <button className={`nav-item ${activePage === 'inventory' && inventoryDialog?.kind === 'faults' ? 'active' : ''}`} onClick={() => openInventoryList('faults', 'Lista de Faults')}>Faults</button>
+              <button className={`nav-item ${activePage === 'inventory' && inventoryDialog?.kind === 'virtualParameters' ? 'active' : ''}`} onClick={() => openInventoryList('virtualParameters', 'Virtual Parameters')}>Virtual Parameters</button>
+            </div></details>
+            <details className="nav-group" open><summary><MapPinned size={15} /> Análise <ChevronRight size={14} /></summary><div>
+              <button className={`nav-item ${activePage === 'map' ? 'active' : ''}`} onClick={() => setActivePage('map')}>Mapa</button>
+              <button className={`nav-item ${activePage === 'reports' ? 'active' : ''}`} onClick={() => setActivePage('reports')}>Relatórios</button>
+            </div></details>
+          </nav>
+          <div className="side-label secondary-label">ADMINISTRAÇÃO</div>
+          {role === 'admin' && <button className="nav-item profile-link" onClick={() => setAdminOpen(true)}><Database size={16} /> Conexões e usuários</button>}
+          <button className="nav-item profile-link" onClick={() => { setProfileOpen(true); setProfileError(''); setProfileMessage('') }}><UserRound size={16} /> Meu perfil</button>
+        </> : theme === 'gacs' ? <>
+          <nav className="side-nav gacs-navigation" aria-label="Navegação principal">
+            <button className={`nav-item ${activePage === 'dashboard' ? 'active' : ''}`} onClick={() => setActivePage('dashboard')}><LayoutDashboard size={16} /> Painel</button>
+            <button className={`nav-item ${activePage === 'cpes' ? 'active' : ''}`} onClick={() => { setSelectedCpeId(''); setManufacturerFilterRequest({ manufacturer: '', nonce: Date.now() }); setActivePage('cpes') }}><Router size={16} /> Dispositivos</button>
+            <button className={`nav-item ${activePage === 'inventory' && inventoryDialog?.kind === 'tasks' ? 'active' : ''}`} onClick={() => openInventoryList('tasks', 'Lista de Tasks')}><Server size={16} /> Tasks</button>
+            <button className={`nav-item ${activePage === 'map' ? 'active' : ''}`} onClick={() => setActivePage('map')}><MapPinned size={16} /> Mapa</button>
+            <button className={`nav-item ${activePage === 'reports' ? 'active' : ''}`} onClick={() => setActivePage('reports')}><FileBarChart2 size={16} /> Relatórios</button>
+          </nav>
+          <div className="gacs-account-nav">
+            <button className="nav-item profile-link" onClick={() => { setProfileOpen(true); setProfileError(''); setProfileMessage('') }}><UserRound size={16} /> {username}</button>
+            {role === 'admin' && <button className="nav-item profile-link" onClick={() => setAdminOpen(true)}><Settings2 size={16} /> Administração</button>}
+          </div>
+        </> : <>
+          <div className="side-label">MONITORAMENTO</div>
+          <nav className="side-nav">
+            <button className={`nav-item ${activePage === 'dashboard' ? 'active' : ''}`} onClick={() => setActivePage('dashboard')}><LayoutDashboard size={17} /> Painel CPE</button>
+            <button className={`nav-item ${activePage === 'cpes' ? 'active' : ''}`} onClick={() => { setSelectedCpeId(''); setManufacturerFilterRequest({ manufacturer: '', nonce: Date.now() }); setActivePage('cpes') }}><Router size={17} /> CPEs</button>
+            <button className={`nav-item ${activePage === 'inventory' && inventoryDialog?.kind === 'tasks' ? 'active' : ''}`} onClick={() => openInventoryList('tasks', 'Lista de Tasks')}><Server size={17} /> Tasks</button>
+            <button className={`nav-item ${activePage === 'map' ? 'active' : ''}`} onClick={() => setActivePage('map')}><MapPinned size={17} /> Mapa</button>
+            <button className={`nav-item ${activePage === 'reports' ? 'active' : ''}`} onClick={() => setActivePage('reports')}><FileBarChart2 size={17} /> Relatórios</button>
+          </nav>
+          <div className="side-label secondary-label">SISTEMA</div>
+          {role === 'admin' && <button className="nav-item profile-link" onClick={() => setAdminOpen(true)}><Database size={17} /> MongoDB</button>}
+          <button className="nav-item profile-link" onClick={() => { setProfileOpen(true); setProfileError(''); setProfileMessage('') }}><UserRound size={17} /> Perfil</button>
+          {role === 'admin' && <button className="nav-item profile-link" onClick={() => setAdminOpen(true)}><Settings2 size={17} /> Administração</button>}
+        </>}
 
         <div className="sidebar-bottom">
           <div className="connection-card">
