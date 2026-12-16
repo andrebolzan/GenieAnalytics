@@ -1,3 +1,4 @@
+import { calculateWifiScore, normalizeWifiClients } from "./wifi-score.mjs";
 import Fastify from "fastify";
 import { readFileSync, statfsSync } from "node:fs";
 import os from "node:os";
@@ -881,28 +882,6 @@ function normalizeSiteSurvey(fields) {
   return [...samples.values()].filter(item => item.bssid && item.channel);
 }
 
-function normalizeWifiClients(fields) {
-  const clients = new Map();
-  for (const [path, value] of Object.entries(fields)) {
-    const match = path.match(/^WiFi\.(.*AssociatedDevice\.(\d+)\.(MACAddress|IPAddress|SignalStrength|X_RSSI|LastDataDownlinkRate|LastDataUplinkRate))$/);
-    if (!match) continue;
-    const [, fullPath, , field] = match;
-    const apMatch = fullPath.match(/(?:AccessPoint|WLANConfiguration)\.(\d+)\.AssociatedDevice/);
-    const clientMatch = fullPath.match(/AssociatedDevice\.(\d+)\./);
-    if (!apMatch || !clientMatch) continue;
-    const key = `${apMatch[1]}:${clientMatch[1]}`;
-    if (!clients.has(key)) clients.set(key, { accessPoint: apMatch[1], mac: "", ip: null, rssi: null, reportedSignal: null, xRssi: null, downlinkRate: null, uplinkRate: null });
-    const client = clients.get(key);
-    if (field === "MACAddress") client.mac = String(value);
-    if (field === "IPAddress") client.ip = String(value);
-    if (field === "SignalStrength") { const parsed = Number(value); client.reportedSignal = Number.isFinite(parsed) ? parsed : null; }
-    if (field === "X_RSSI") { const parsed = Number(value); client.xRssi = Number.isFinite(parsed) && parsed >= -120 && parsed <= 0 ? parsed : null; }
-    if (field === "LastDataDownlinkRate") { const parsed = Number(value); client.downlinkRate = Number.isFinite(parsed) ? parsed : null; }
-    if (field === "LastDataUplinkRate") { const parsed = Number(value); client.uplinkRate = Number.isFinite(parsed) ? parsed : null; }
-  }
-  return [...clients.values()].filter(client => client.mac).map(({ reportedSignal, xRssi, ...client }) => ({ ...client, rssi: xRssi ?? reportedSignal ?? null }));
-}
-
 function normalizeNeighbors(fields) {
   const neighbors = new Map();
   for (const [path, value] of Object.entries(fields)) {
@@ -988,7 +967,7 @@ app.get("/analytics/api/cpes/:id", async (request, reply) => {
     const samples = historyAvailable() ? await getCpuSamples(sn, 720) : [];
     const stored = historyAvailable() ? await getCpeCurrentState(sn) : null;
     return {
-      cpe: { ...cpe, ...stored, id: sn, serial: sn },
+      cpe: { ...cpe, ...stored, wifiScore: calculateWifiScore(cpe), id: sn, serial: sn },
       cpuHistory: (samples || []).map(sample => ({
         timestamp: new Date(sample.collectedAt).toISOString(), value: Number(sample.value), path: sample.parameterPath,
         parameterTimestamp: sample.parameterTimestamp ? new Date(sample.parameterTimestamp).toISOString() : null

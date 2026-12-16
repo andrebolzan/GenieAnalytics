@@ -6,7 +6,12 @@ type CpeColumn = 'name' | 'manufacturer' | 'model' | 'firmware' | 'hardware' | '
 type CpeRow = { id: string; name: string; title: string; subtitle: string; meta: string; manufacturer: string; model: string; serial: string; firmware: string; hardware: string; mac: string; login: string; wanIp: string; lastInform: string }
 type CpeList = { page: number; pages: number; total: number; items: CpeRow[] }
 type ManufacturerFacet = { name: string; count: number; models: { name: string; count: number }[] }
+function scoreText(value?: number | null) {
+  return Number.isFinite(value) ? `${value}/100` : 'Indisponível'
+}
+
 type CpeDetails = {
+  wifiScore?: { total: number | null; signal: number | null; channel: number | null }
   id: string; manufacturer: string | null; model: string | null; serial: string | null
   firmware: string | null; hardware: string | null; mac: string | null
   uptime: string | number | null; lastInform: string | null
@@ -253,6 +258,9 @@ export default function CpeWorkspace({ view, role, selectedCpeId, selectedCpeTab
         <DetailValue label="MAC reportado" value={detail.mac} />
         <DetailValue label="Uptime reportado" value={detail.uptime} />
         <DetailValue label="Último Inform" value={timeFormat(detail.lastInform)} />
+        <DetailValue label="Wi-Fi Score" value={scoreText(detail.wifiScore?.total)} />
+        <DetailValue label="Sinal dos clientes (60%)" value={scoreText(detail.wifiScore?.signal)} />
+        <DetailValue label="Canal · Site Survey (40%)" value={scoreText(detail.wifiScore?.channel)} />
       </div> : detailTab === 'cpu' ? <section className="panel cpe-cpu-panel">
         <header className="cpe-panel-heading"><div><h2>Uso de CPU da CPE</h2><p>{detail.cpu ? `Parâmetro: ${detail.cpu.path}` : 'Este modelo não reportou um parâmetro de CPU reconhecido.'}</p></div>{detail.cpu && <strong className="cpu-current">{detail.cpu.value}%</strong>}</header>
         {detail.cpu ? <>{chartSamples.length ? <ReactECharts option={cpuOption} style={{ height: 320, width: '100%' }} /> : <div className="cpe-empty">O parâmetro de CPU foi encontrado, mas ainda não há amostra com timestamp para o gráfico.</div>}<p className="cpe-chart-note">Amostragem a cada {sampleIntervalMinutes} minutos; retenção de {retentionDays} dias. Caminho observado: {detail.cpu.path}. O valor depende do que o modelo reporta.</p></> : <div className="cpe-empty">Sem dado de CPU para desenhar o gráfico. O sistema não estima nem inventa valores.</div>}

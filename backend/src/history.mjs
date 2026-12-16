@@ -1,3 +1,4 @@
+import { validRssi } from "./wifi-score.mjs";
 import postgres from "postgres";
 
 const INTERVAL_MS = Number(process.env.ANALYTICS_CPE_SAMPLE_INTERVAL_MS || 50 * 60 * 1000);
@@ -248,7 +249,7 @@ export async function captureCpeSnapshot({ sn, genieacsId, manufacturer, model, 
     for (const item of wifiClients) {
       if (!item.mac) continue;
       await tx`INSERT INTO cpe_wifi_clients (sn,access_point,client_mac,ip_address,rssi,downlink_rate,uplink_rate,first_seen,last_seen)
-        VALUES (${sn},${item.accessPoint || "desconhecido"},${item.mac},${item.ip || null},${Number.isFinite(item.rssi) ? item.rssi : null},${Number.isFinite(item.downlinkRate) ? item.downlinkRate : null},${Number.isFinite(item.uplinkRate) ? item.uplinkRate : null},${observedAt},${observedAt})
+        VALUES (${sn},${item.accessPoint || "desconhecido"},${item.mac},${item.ip || null},${validRssi(item.rssi) ? item.rssi : null},${Number.isFinite(item.downlinkRate) ? item.downlinkRate : null},${Number.isFinite(item.uplinkRate) ? item.uplinkRate : null},${observedAt},${observedAt})
         ON CONFLICT (sn,access_point,client_mac) DO UPDATE SET ip_address=EXCLUDED.ip_address,rssi=EXCLUDED.rssi,downlink_rate=EXCLUDED.downlink_rate,uplink_rate=EXCLUDED.uplink_rate,last_seen=EXCLUDED.last_seen`;
     }
     for (const item of neighbors) {
