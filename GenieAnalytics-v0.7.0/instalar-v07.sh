@@ -6,7 +6,7 @@ SERVICE="${SERVICE:-genieacs-analytics}"
 BACKUP_ROOT="${BACKUP_ROOT:-/root/dashACS/backups}"
 PKG_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 STAMP="$(date +%Y%m%d-%H%M%S)"
-BACKUP="$BACKUP_ROOT/v0.6.1-$STAMP"
+BACKUP="$BACKUP_ROOT/v0.7.0-$STAMP"
 
 [[ $EUID -eq 0 ]] || { echo 'ERRO: execute como root.' >&2; exit 1; }
 [[ -d "$APP_DIR/frontend" && -d "$APP_DIR/backend" ]] || { echo "ERRO: aplicação não encontrada em $APP_DIR" >&2; exit 1; }
@@ -46,7 +46,8 @@ curl --fail --silent --show-error --insecure --connect-timeout 5 "https://127.0.
 curl --fail --silent --show-error --insecure --connect-timeout 5 "https://127.0.0.1:${PORT:-3080}/analytics/api/health" | grep -q '"status":"ok"'
 trap - ERR
 
-echo 'GenieACS Analytics v0.6.1 instalado e disponível localmente.'
+echo 'GenieACS Analytics v0.7.0 instalado e disponível localmente.'
 echo "Backup: $BACKUP"
 echo "Verificação HTTP: https://127.0.0.1:${PORT:-3080}/analytics/"
-echo 'Conta inicial: admin (senha temporária definida para exigir troca no primeiro acesso).'
+echo 'Conta admin existente preservada.'
+echo 'Em instalação limpa, defina ANALYTICS_INITIAL_ADMIN_PASSWORD (mínimo 12 caracteres) no ambiente do serviço antes do bootstrap.'

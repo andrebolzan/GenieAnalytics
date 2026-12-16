@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
-import { X, Users, Database, Gauge, Settings, Info } from 'lucide-react'
+import { X, Users, Database, Settings, Info } from 'lucide-react'
 
-type Tab = 'users' | 'connections' | 'system' | 'settings' | 'about'
+type Tab = 'users' | 'connections' | 'settings' | 'about'
 type UserRow = { username: string; role: string; active: boolean; mustChangePassword?: boolean; createdAt?: string }
 type Connection = { id: string; name: string; database: string; active: boolean; source: string }
 
@@ -18,7 +18,6 @@ export default function AdminPanel({ onClose }: { onClose: () => void }) {
   const [tab, setTab] = useState<Tab>('users')
   const [users, setUsers] = useState<UserRow[]>([])
   const [connections, setConnections] = useState<Connection[]>([])
-  const [system, setSystem] = useState<Record<string, any> | null>(null)
   const [about, setAbout] = useState<Record<string, any> | null>(null)
   const [settings, setSettings] = useState({ siteName: 'GenieACS Analytics', refreshSeconds: 60, timezone: 'America/Sao_Paulo' })
   const [username, setUsername] = useState('')
@@ -37,7 +36,6 @@ export default function AdminPanel({ onClose }: { onClose: () => void }) {
     try {
       if (tab === 'users') setUsers(await api('users'))
       if (tab === 'connections') setConnections((await api('connections')).connections || [])
-      if (tab === 'system') setSystem(await api('system'))
       if (tab === 'about') setAbout(await api('about'))
       if (tab === 'settings') setSettings(await api('settings'))
     } catch (e) { setError(e instanceof Error ? e.message : 'Falha ao carregar dados.') }
@@ -75,9 +73,9 @@ export default function AdminPanel({ onClose }: { onClose: () => void }) {
 
   return <div className="admin-overlay" onMouseDown={e => { if (e.target === e.currentTarget) onClose() }}>
     <section className="admin-dialog" role="dialog" aria-modal="true" aria-label="Administração">
-      <header className="admin-head"><div><span className="profile-eyebrow">GENIEACS ANALYTICS · V0.6.1</span><h2>Administração</h2></div><button className="profile-close" onClick={onClose} aria-label="Fechar"><X /></button></header>
+      <header className="admin-head"><div><span className="profile-eyebrow">GENIEACS ANALYTICS · V0.7</span><h2>Administração</h2></div><button className="profile-close" onClick={onClose} aria-label="Fechar"><X /></button></header>
       <nav className="admin-tabs">
-        {([['users', Users, 'Usuários'], ['connections', Database, 'MongoDB'], ['system', Gauge, 'Servidor'], ['settings', Settings, 'Configurações'], ['about', Info, 'Sobre']] as const).map(([id, Icon, label]) => <button key={id} className={tab === id ? 'selected' : ''} onClick={() => setTab(id)}><Icon size={16}/>{label}</button>)}
+        {([['users', Users, 'Usuários'], ['connections', Database, 'MongoDB'], ['settings', Settings, 'Configurações'], ['about', Info, 'Sobre']] as const).map(([id, Icon, label]) => <button key={id} className={tab === id ? 'selected' : ''} onClick={() => setTab(id)}><Icon size={16}/>{label}</button>)}
       </nav>
       <div className="admin-body">
         {error && <div className="profile-feedback error">{error}</div>}{message && <div className="profile-feedback success">{message}</div>}
@@ -90,13 +88,9 @@ export default function AdminPanel({ onClose }: { onClose: () => void }) {
           <form className="admin-connection-form" onSubmit={saveConnection}><label>Nome<input required value={name} onChange={e => setName(e.target.value)} /></label><label>Database<input required value={database} onChange={e => setDatabase(e.target.value)} /></label><label>URI MongoDB<input required={!editing} type="password" autoComplete="new-password" placeholder={editing ? 'Deixe vazio para manter a atual' : 'mongodb://…'} value={uri} onChange={e => setUri(e.target.value)} /></label><div><button type="button" disabled={!uri || busy} onClick={() => void testConnection()}>Testar conexão</button><button disabled={busy}>{editing ? 'Salvar edição' : 'Adicionar conexão'}</button>{editing && <button type="button" onClick={() => { setEditing(''); setName(''); setUri('') }}>Cancelar</button>}</div></form>
           <div className="admin-connection-list">{connections.map(c => <article key={c.id}><div><strong>{c.name}</strong><small>{c.database} · {c.source}{c.active ? ' · ativa' : ''}</small></div><div><button onClick={() => { setEditing(c.id); setName(c.name); setDatabase(c.database); setUri('') }}>Editar</button><button disabled={c.active} onClick={() => void run(() => api(`connections/${c.id}/activate`, { method: 'POST' }), 'Conexão ativada.')}>Ativar</button>{c.source !== 'environment' && <button disabled={c.active} onClick={() => { if (window.confirm(`Excluir a conexão ${c.name}?`)) void run(() => api(`connections/${c.id}`, { method: 'DELETE' }), 'Conexão excluída.') }}>Excluir</button>}</div></article>)}</div>
         </>}
-        {tab === 'system' && <dl className="admin-metrics">{system && <>{Object.entries({ Host: system.host, Plataforma: system.platform, 'Node.js': system.nodeVersion, CPUs: system.cpuCount, 'CPU usada': system.cpuUsagePercent == null ? 'Coletando' : `${system.cpuUsagePercent}%`, 'Load (1/5/15 min)': system.loadAverage?.map((n: number) => n.toFixed(2)).join(' / '), 'RAM total': bytes(system.memory?.totalBytes), 'RAM usada': bytes(system.memory?.usedBytes), 'Disco total': bytes(system.disk?.totalBytes), 'Disco livre': bytes(system.disk?.freeBytes), 'Uptime Analytics': duration(system.appUptimeSeconds) }).map(([k,v]) => <div key={k}><dt>{k}</dt><dd>{String(v ?? 'Indisponível')}</dd></div>)}</>}</dl>}
         {tab === 'settings' && <form className="admin-settings-form" onSubmit={saveSettings}><label>Nome da aplicação<input value={settings.siteName} onChange={e => setSettings({ ...settings, siteName: e.target.value })} /></label><label>Atualização do dashboard (segundos)<input type="number" min={15} max={3600} value={settings.refreshSeconds} onChange={e => setSettings({ ...settings, refreshSeconds: Number(e.target.value) })} /></label><label>Fuso horário<input value={settings.timezone} onChange={e => setSettings({ ...settings, timezone: e.target.value })} /></label><button disabled={busy}>Salvar configurações</button></form>}
         {tab === 'about' && <dl className="admin-metrics">{about && Object.entries(about).map(([k,v]) => <div key={k}><dt>{k}</dt><dd>{String(v)}</dd></div>)}</dl>}
       </div>
     </section>
   </div>
 }
-
-function bytes(value?: number) { return value == null ? 'Indisponível' : `${(value / 1024 / 1024 / 1024).toFixed(1)} GB` }
-function duration(value?: number) { if (value == null) return 'Indisponível'; return `${Math.floor(value / 86400)}d ${Math.floor(value % 86400 / 3600)}h ${Math.floor(value % 3600 / 60)}m` }

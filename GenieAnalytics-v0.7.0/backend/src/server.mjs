@@ -68,7 +68,9 @@ function passwordFields(password) {
 async function ensureBootstrapAdmin(db) {
   const marker = await db.collection("settings").findOne({ _id: "bootstrap-admin-v05" });
   if (marker) return;
-  const fields = passwordFields("mudar@123");
+  const initialPassword = String(process.env.ANALYTICS_INITIAL_ADMIN_PASSWORD || "");
+  if (initialPassword.length < 12) throw new Error("Defina ANALYTICS_INITIAL_ADMIN_PASSWORD (mínimo 12 caracteres) antes do bootstrap do administrador");
+  const fields = passwordFields(initialPassword);
   await db.collection("users").updateOne(
     { username: "admin" },
     { $set: { ...fields, username: "admin", role: "admin", active: true, mustChangePassword: true, updatedAt: new Date() }, $setOnInsert: { createdAt: new Date() } },
@@ -185,22 +187,21 @@ app.post("/analytics/api/admin/users/:username/reset-password", { preHandler: ad
   return { reset: true, mustChangePassword: true };
 });
 
-app.get("/analytics/api/admin/system", { preHandler: adminOnly }, async () => {
+app.get("/analytics/api/system-metrics", async () => {
   const totalMem = os.totalmem();
   const freeMem = os.freemem();
   let disk = null;
   try { const stat = statfsSync("/"); disk = { totalBytes: stat.blocks * stat.bsize, freeBytes: stat.bfree * stat.bsize }; } catch {}
   return {
-    host: os.hostname(), platform: `${os.type()} ${os.release()}`, architecture: os.arch(),
+    collectedAt: new Date().toISOString(),
     cpuCount: os.cpus().length, cpuUsagePercent: cpuUsagePercent(), loadAverage: os.loadavg(),
     memory: { totalBytes: totalMem, freeBytes: freeMem, usedBytes: totalMem - freeMem }, disk,
-    appUptimeSeconds: Math.floor((Date.now() - startedAt) / 1000), processUptimeSeconds: Math.floor(process.uptime()),
-    nodeVersion: process.version, pid: process.pid
+    appUptimeSeconds: Math.floor((Date.now() - startedAt) / 1000)
   };
 });
 
 app.get("/analytics/api/admin/about", { preHandler: adminOnly }, async () => ({
-  application: "GenieACS Analytics", version: "0.6.1", startedAt: new Date(startedAt).toISOString(),
+  application: "GenieACS Analytics", version: "0.7.0", startedAt: new Date(startedAt).toISOString(),
   nodeVersion: process.version, activeDatabase: database.databaseName, runtimeMode: APP_MODE,
   developmentDataTools: false, accessMode: "read-only queries"
 }));
@@ -347,6 +348,101 @@ app.get("/analytics/api/overview", async (request, reply) => {
   }
 });
 
+const inventoryListConfig = {
+  devices: {
+    collection: "devices",
+    projection: {
+      _id: 1, _deviceId: 1, _lastInform: 1,
+      "InternetGatewayDevice.DeviceInfo.Manufacturer._value": 1,
+      "InternetGatewayDevice.DeviceInfo.ProductClass._value": 1,
+      "InternetGatewayDevice.DeviceInfo.SoftwareVersion._value": 1,
+      "Device.DeviceInfo.Manufacturer._value": 1,
+      "Device.DeviceInfo.ProductClass._value": 1,
+      "Device.DeviceInfo.SoftwareVersion._value": 1
+    },
+    searchFields: ["_id", "_deviceId._Manufacturer", "_deviceId._ProductClass"],
+    sort: { _lastInform: -1, _id: 1 }
+  },
+  tasks: {
+    collection: "tasks",
+    projection: { _id: 1, name: 1, device: 1, timestamp: 1, expiry: 1 },
+    searchFields: ["_id", "name", "device"],
+    sort: { timestamp: -1, _id: -1 }
+  },
+  faults: {
+    collection: "faults",
+    projection: { _id: 1, device: 1, channel: 1, timestamp: 1, code: 1, message: 1, retries: 1 },
+    searchFields: ["_id", "device", "channel", "code", "message"],
+    sort: { timestamp: -1, _id: -1 }
+  },
+  virtualParameters: {
+    collection: "virtualParameters",
+    projection: { _id: 1 },
+    searchFields: ["_id"],
+    sort: { _id: 1 }
+  }
+};
+
+function inventoryListRow(kind, document) {
+  const value = (path) => path.split(".").reduce((item, key) => item?.[key], document);
+  const id = String(document._id ?? "");
+  const date = (input) => {
+    if (!input) return "";
+    const parsed = new Date(input);
+    return Number.isNaN(parsed.getTime()) ? String(input) : parsed.toISOString();
+  };
+
+  if (kind === "devices") {
+    const manufacturer = value("_deviceId._Manufacturer") || value("InternetGatewayDevice.DeviceInfo.Manufacturer._value") || value("Device.DeviceInfo.Manufacturer._value") || "Fabricante não informado";
+    const model = value("_deviceId._ProductClass") || value("InternetGatewayDevice.DeviceInfo.ProductClass._value") || value("Device.DeviceInfo.ProductClass._value") || "Modelo não informado";
+    const firmware = value("InternetGatewayDevice.DeviceInfo.SoftwareVersion._value") || value("Device.DeviceInfo.SoftwareVersion._value") || "Firmware não informado";
+    return { id, title: id, subtitle: `${manufacturer} · ${model}`, meta: `${firmware} · Último inform: ${date(document._lastInform) || "não informado"}` };
+  }
+  if (kind === "tasks") {
+    return { id, title: document.name || "Task sem tipo", subtitle: `CPE: ${document.device || "não informada"}`, meta: `Criada: ${date(document.timestamp) || "data não informada"}${document.expiry ? ` · Expira: ${date(document.expiry)}` : ""}` };
+  }
+  if (kind === "faults") {
+    const summary = document.message || document.code || "Fault sem descrição";
+    return { id, title: String(summary).slice(0, 180), subtitle: `CPE: ${document.device || "não informada"} · Canal: ${document.channel || "não informado"}`, meta: `Código: ${document.code || "não informado"} · ${date(document.timestamp) || "data não informada"}${document.retries == null ? "" : ` · Tentativas: ${document.retries}`}` };
+  }
+  return { id, title: id, subtitle: "Parâmetro virtual", meta: "Script omitido da lista" };
+}
+
+app.get("/analytics/api/inventory/:kind", async (request, reply) => {
+  const kind = String(request.params.kind || "");
+  const config = inventoryListConfig[kind];
+  if (!config) return reply.code(404).send({ error: "Lista de inventário não encontrada." });
+
+  const page = Math.max(1, Number.parseInt(String(request.query.page || "1"), 10) || 1);
+  const limit = Math.min(50, Math.max(1, Number.parseInt(String(request.query.limit || "25"), 10) || 25));
+  if (page > 10000) return reply.code(400).send({ error: "Página fora do limite." });
+  const search = String(request.query.search || "").trim().slice(0, 80);
+  const filter = search
+    ? { $or: config.searchFields.map(field => ({ [field]: { $regex: search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), $options: "i" } })) }
+    : {};
+
+  try {
+    const collection = database.collection(config.collection);
+    const [documents, total] = await Promise.all([
+      collection.find(filter, { projection: config.projection }).sort(config.sort).skip((page - 1) * limit).limit(limit).toArray(),
+      collection.countDocuments(filter, { maxTimeMS: 15000 })
+    ]);
+    return {
+      kind,
+      page,
+      limit,
+      total,
+      pages: Math.ceil(total / limit),
+      search,
+      generatedAt: new Date().toISOString(),
+      items: documents.map(document => inventoryListRow(kind, document))
+    };
+  } catch (error) {
+    request.log.error(error);
+    return reply.code(503).send({ error: "Não foi possível carregar esta lista do inventário." });
+  }
+});
+
 
 app.get("/analytics/api/distribution", async (request, reply) => {
   try {
@@ -382,7 +478,7 @@ app.get("/analytics/api/distribution", async (request, reply) => {
                 devices: { $sum: 1 }
               }
             },
-            { $sort: { devices: -1 } },
+            { $sort: { devices: -1, _id: 1 } },
             { $limit: 20 }
           ],
           models: [
@@ -427,6 +523,61 @@ app.get("/analytics/api/distribution", async (request, reply) => {
     request.log.error(error);
     reply.code(503);
     return { error: "Não foi possível calcular as distribuições" };
+  }
+});
+
+app.get("/analytics/api/manufacturers/:manufacturer/models", async (request, reply) => {
+  const manufacturer = String(request.params.manufacturer || "").trim();
+  if (!manufacturer || manufacturer.length > 120) {
+    return reply.code(400).send({ error: "Fabricante inválido." });
+  }
+
+  try {
+    const [result] = await database.collection("devices").aggregate([
+      {
+        $project: {
+          manufacturer: { $ifNull: ["$_deviceId._Manufacturer", "$InternetGatewayDevice.DeviceInfo.Manufacturer._value"] },
+          model: { $ifNull: ["$_deviceId._ProductClass", "$InternetGatewayDevice.DeviceInfo.ProductClass._value"] },
+          firmware: { $ifNull: ["$InternetGatewayDevice.DeviceInfo.SoftwareVersion._value", "$Device.DeviceInfo.SoftwareVersion._value"] }
+        }
+      },
+      { $match: { manufacturer } },
+      {
+        $facet: {
+          total: [{ $count: "devices" }],
+          models: [
+            { $group: { _id: { $ifNull: ["$model", "Não informado"] }, devices: { $sum: 1 } } },
+            { $sort: { devices: -1, _id: 1 } },
+            { $limit: 200 }
+          ],
+          firmware: [
+            { $group: { _id: { model: { $ifNull: ["$model", "Não informado"] }, version: { $ifNull: ["$firmware", "Não informado"] } }, devices: { $sum: 1 } } },
+            { $sort: { devices: -1, "_id.model": 1 } },
+            { $limit: 500 }
+          ]
+        }
+      }
+    ], { maxTimeMS: 30000 }).toArray();
+
+    const firmwareByModel = new Map();
+    for (const item of result?.firmware || []) {
+      const model = item._id.model;
+      if (!firmwareByModel.has(model)) firmwareByModel.set(model, []);
+      firmwareByModel.get(model).push({ version: item._id.version, devices: item.devices });
+    }
+    return {
+      manufacturer,
+      totalDevices: result?.total?.[0]?.devices || 0,
+      models: (result?.models || []).map(item => ({
+        model: item._id,
+        devices: item.devices,
+        firmware: firmwareByModel.get(item._id) || []
+      })),
+      generatedAt: new Date().toISOString()
+    };
+  } catch (error) {
+    request.log.error(error);
+    return reply.code(503).send({ error: "Não foi possível carregar os modelos deste fabricante." });
   }
 });
 
