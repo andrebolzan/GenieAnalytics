@@ -19,10 +19,10 @@
     "visual": "Apache ECharts"
   },
   "automation": {
-    "install": "./instalar-v0.9-prod.sh",
-    "build": "docker compose build",
-    "test": "npm test",
-    "healthcheck": "http://localhost:3080/analytics/api/health"
+    "install": "npm --prefix backend ci && npm --prefix frontend ci",
+    "build": "npm --prefix frontend run build",
+    "test": "node --check backend/src/server.mjs && npm --prefix frontend run lint",
+    "healthcheck": "bash scripts/automation/healthcheck.sh"
   },
   "resources": {
     "min_cpu": 2,

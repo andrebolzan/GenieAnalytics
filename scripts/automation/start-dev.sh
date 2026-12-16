@@ -6,4 +6,4 @@ ROOT_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
 cd "$ROOT_DIR"
 
 echo ">>> [Start] Subindo infraestrutura..."
-docker compose -f docker-compose.prod.yml up -d
+docker compose -f docker-compose.yml up -d

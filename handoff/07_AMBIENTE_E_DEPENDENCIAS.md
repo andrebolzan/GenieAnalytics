@@ -30,3 +30,16 @@
 - **3080:** Comunicação interna Backend (não deve ser exposta publicamente).
 - **5432:** PostgreSQL (pode ser exposta apenas para a rede de gerência para backups).
 - **27017:** MongoDB (conectar via rede isolada).
+
+## Automação DEV
+
+Execute da raiz. Cada pacote tem seu próprio manifesto e lockfile.
+
+- Dependências locais — `npm --prefix backend ci && npm --prefix frontend ci`
+- Compilação do frontend — `npm --prefix frontend run build`
+- Sintaxe do servidor e lint do frontend — `node --check backend/src/server.mjs && npm --prefix frontend run lint`
+- Com a aplicação ativa — `bash scripts/automation/healthcheck.sh` consulta `http://localhost:3080/analytics/api/health` pelo proxy local.
+
+Em `scripts/automation/`, os scripts `build-dev.sh`, `start-dev.sh` e `stop-dev.sh` usam apenas `docker-compose.yml`. O script `package-release.sh` usa Node.js, GNU tar, gzip, awk e sha256sum. Exclui arquivos .env*, chaves .key e .pem, dependências e saídas dist/build. Valida o pacote antes de gravar o tar.gz e seu SHA-256 no diretório pai.
+
+Para testar a automação com dados fictícios e sem Docker, execute `bash scripts/automation/test-ops.sh`.

@@ -6,4 +6,4 @@ ROOT_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
 cd "$ROOT_DIR"
 
 echo ">>> [Stop] Derrubando containers..."
-docker compose -f docker-compose.prod.yml down
+docker compose -f docker-compose.yml down
