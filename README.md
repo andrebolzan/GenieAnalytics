@@ -1,4 +1,4 @@
-# GenieACS Analytics — desenvolvimento local v0.9.1-preview
+# GenieACS Analytics — desenvolvimento local v0.9.2-preview
 
 O checkout implementa o fluxo de análise e ciclo de vida da CPE. O MongoDB operacional do GenieACS é consultado somente para leitura; usuários, configurações, conexões, snapshots, histórico, CPU, localização e permissões da aplicação ficam no PostgreSQL do Analytics.
 
@@ -8,7 +8,7 @@ O checkout implementa o fluxo de análise e ciclo de vida da CPE. O MongoDB oper
 docker compose -p genieacs-analytics-v07 up -d --build analytics
 ```
 
-O projeto Compose mantém o identificador `genieacs-analytics-v07` para reutilizar os volumes locais existentes. A imagem do serviço é etiquetada como `genieacs-analytics:v0.9.1-preview`.
+O projeto Compose mantém o identificador `genieacs-analytics-v07` para reutilizar os volumes locais existentes. A imagem do serviço é etiquetada como `genieacs-analytics:v0.9.2-preview`.
 
 - Interface: `http://localhost:3080/analytics/` ou `http://localhost:8030/analytics/` (ambas apontam ao mesmo serviço local).
 - MongoDB sintético `_dev`: `127.0.0.1:27019`
@@ -28,6 +28,7 @@ O projeto Compose mantém o identificador `genieacs-analytics-v07` para reutiliz
 - Snapshots a cada 50 minutos, CPU quando a CPE reporta um valor recente, histórico e dados associados persistidos no PostgreSQL. O ciclo de vida registra primeira aparição, mudanças, ausência confirmada no inventário e retorno.
 - Diff inclui DNS, filtra paths sensíveis/voláteis e retém snapshots/detalhes por 7 dias por padrão; projeção MongoDB usa allowlist que não seleciona parâmetros de senha.
 - WiFi Analyzer mostra a curva das redes vizinhas no último levantamento por BSSID, histórico de canal próprio e texto explícito quando não há leitura; não inventa sinal da própria CPE.
+- Construtor de relatórios read-only para CPE, Tasks, Faults e Virtual Parameters, com campos, busca/filtros, ordenação, preview limitado, CSV e consultas salvas no PostgreSQL por usuário.
 - Mapa com endereço por CEP e coordenadas manuais, com ACL de leitura e escrita por usuário.
 - Usuários, sessões, configurações e conexões MongoDB administrados no PostgreSQL. Segredos de conexão ficam criptografados.
 - Healthcheck verifica MongoDB operacional e PostgreSQL.
@@ -36,7 +37,7 @@ Os parâmetros ausentes são exibidos como não reportados. Não há tarefas, co
 
 ## Pacote de prévia ACS
 
-O tar `genieacs-analytics-v0.9.0-preview.tar.gz` é um snapshot anterior e não inclui a revisão local atual. A revisão `v0.9.1-preview` é registrada nesta versão Git local; não foi instalada no serviço real nem enviada ao remoto.
+O tar `genieacs-analytics-v0.9.0-preview.tar.gz` é um snapshot anterior e não inclui a revisão local atual. A revisão `v0.9.1-preview` está registrada na tag Git local. A linha `v0.9.2-preview` inclui o construtor de relatórios e passou build/smoke locais; será registrada em tag Git local, sem instalação ou envio ao serviço real.
 
 ## Limites e validação
 
@@ -47,4 +48,4 @@ As verificações funcionais mais recentes também exercitaram as guias Clientes
 Não use credenciais, portas ou configurações do Compose em produção. O estado da implementação e roadmap está em [docs/GENIEACS-ANALYTICS-HISTORICO-E-ROADMAP.md](docs/GENIEACS-ANALYTICS-HISTORICO-E-ROADMAP.md).
 
 
-Build integrada v0.9.1-preview, healthcheck, smoke de APIs/auth, navegação Chromium por deep links, guia Clientes, filtro de fabricante por donut/atalho, Tasks como página e screenshots desktop/mobile foram atualizados em 16/12/2026.
+Checkpoints v0.9.1-preview e v0.9.2-preview foram validados localmente. O segundo inclui catálogo allowlist, filtro, agrupamento, preview, CSV e relatórios por usuário. Nenhum pacote tar foi gerado.

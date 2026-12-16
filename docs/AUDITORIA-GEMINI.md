@@ -49,4 +49,7 @@
 **Correção de direção:** a sugestão de modal/side-panel para ficha GACS conflita com a orientação explícita do dono, que considera a janela incômoda e quer páginas/guias com SN clicável. A ficha dedicada sem modal prevalece. As guias devem ser refletidas na URL para deep link e voltar/avançar.
 
 
-**Decisões desta sessão:** `admin/admin` é somente para Compose local com `APP_MODE=development`; produção não recebe essa credencial. Build/smoke local e migração descartável passaram. A mudança será registrada em commit/tag local; não houve push nem teste ACS real.
+**Decisões desta sessão:** `admin/admin` é somente para Compose local com `APP_MODE=development`; produção não recebe essa credencial. Build/smoke local, migração descartável e relatórios API/UI passaram. Haverá commit/tag local; sem push nem teste ACS real.
+
+
+**Revisão v0.9.2:** relatório visual usa os quatro catálogos allowlisted com limite/timeout, preview, grouping, CSV e definição por usuário em PostgreSQL. Validação local incluiu agrupamento real da fixture e fluxo UI salvar/abrir/remover. Redis fica condicionado à medição de desempenho com volume representativo.

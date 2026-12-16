@@ -1,6 +1,6 @@
 # Roadmap Final — GenieACS Analytics
 **Versão Consolidada:** 16/12/2026  
-**Status Atual:** v0.9.1-preview local (build, smoke e migração descartável aprovados; ACS real pendente)
+**Status Atual:** v0.9.2-preview local aprovada (build, smoke API/UI e CSV); ACS real pendente
 
 ## 1. Visão Geral
 Este roadmap consolida as metas das versões v0.6 a v0.9, integrando a experiência visual do GACS-Dashboard com a robustez do GenieACS Analytics. O foco mudou de simples inventário para análise de ambiente e ciclo de vida da CPE.
@@ -57,3 +57,11 @@ O sistema atual foca em inventário e diagnóstico básico. Para atender às nec
 ## 7. Verificação local da prévia v0.9.1
 
 Build integrada TypeScript/Vite e dependências de produção passaram sem vulnerabilidades conhecidas; health HTTP 200 com Mongo/PostgreSQL conectados. Smoke autenticado confirmou `admin/admin` apenas em development, APIs de detalhe/configuração/diagnóstico/histórico/clientes/WiFi, deep links de guia, clique do donut de fabricante, Tasks como página e voltar do browser. Screenshots sintéticos desktop/mobile estão em `artifacts/workflow-reset/`. Commit/tag ficam no Git local, sem push ou pacote tar novo conforme a orientação desta etapa. Redis, OUI atualizado, ACS real e carga real continuam pendentes.
+
+
+## 8. Próxima entrega agrupada: relatórios v0.9.2-preview
+
+Foi implementado no código local um construtor read-only sobre as coleções permitidas de CPEs, Tasks, Faults e Virtual Parameters. Inclui seleção de campos, filtros limitados, ordenação, agrupamento, preview com teto de 1.000 entradas, CSV protegido contra fórmulas e relatórios salvos por usuário no PostgreSQL. Build integrada e smoke API/UI passaram. Próximo commit/tag local registra esta revisão, sem pacote tar/push.
+
+
+**Resultado:** a imagem local `genieacs-analytics:v0.9.2-preview` e o navegador usam o construtor de relatórios; health Mongo/Postgres e login development continuam funcionando. Redis e separação física frontend/API não fazem parte deste checkpoint.

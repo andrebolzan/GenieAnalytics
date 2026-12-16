@@ -76,6 +76,7 @@ export async function initHistoryStore() {
   await sql`CREATE TABLE IF NOT EXISTS cpe_wifi_site_survey_samples (id BIGSERIAL PRIMARY KEY,sn TEXT NOT NULL,ssid TEXT,bssid TEXT NOT NULL,channel INTEGER NOT NULL,bandwidth INTEGER,rssi INTEGER NOT NULL,collected_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`;
   await sql`CREATE INDEX IF NOT EXISTS cpe_wifi_site_survey_sn_time_idx ON cpe_wifi_site_survey_samples (sn,collected_at DESC)`;
   await sql`CREATE TABLE IF NOT EXISTS app_acl (username TEXT NOT NULL,resource TEXT NOT NULL,can_read BOOLEAN NOT NULL DEFAULT FALSE,can_write BOOLEAN NOT NULL DEFAULT FALSE,updated_by TEXT,updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),PRIMARY KEY(username,resource))`;
+  await sql`CREATE TABLE IF NOT EXISTS saved_reports (id TEXT PRIMARY KEY,username TEXT NOT NULL REFERENCES app_users(username) ON DELETE CASCADE,name TEXT NOT NULL,definition JSONB NOT NULL,created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),UNIQUE(username,name))`;
   await sanitizeLegacyConfigurationHistory();
   return sql;
 }
@@ -134,6 +135,21 @@ export async function saveCpeListProfile(username, preferences) {
     INSERT INTO cpe_list_profiles (username,preferences,updated_at)
     VALUES (${username},${sql.json(preferences)},NOW())
     ON CONFLICT (username) DO UPDATE SET preferences=EXCLUDED.preferences,updated_at=NOW()`;
+}
+
+export async function listSavedReports(username) {
+  return sql`SELECT id,name,definition,created_at AS "createdAt",updated_at AS "updatedAt" FROM saved_reports WHERE username=${username} ORDER BY name`;
+}
+
+export async function saveReport({ id, username, name, definition }) {
+  const rows = await sql`INSERT INTO saved_reports (id,username,name,definition) VALUES (${id},${username},${name},${sql.json(definition)})
+    ON CONFLICT (username,name) DO UPDATE SET definition=EXCLUDED.definition,updated_at=NOW() RETURNING id,name,definition,updated_at AS "updatedAt"`;
+  return rows[0];
+}
+
+export async function deleteSavedReport(id, username) {
+  const rows = await sql`DELETE FROM saved_reports WHERE id=${id} AND username=${username} RETURNING id`;
+  return rows.length > 0;
 }
 
 const forbiddenSnapshotPath = /password|passwd|secret|private.?key|(?:pre.?shared|wpa|wep|psk).?key|(?:^|[._])key(?:[._]|$)|passphrase|credential|token|authkey|community/i;

@@ -15,7 +15,7 @@ const app = Fastify({ logger: true, ...httpsOptions });
 
 
 import { installAuth, revokeSessions } from "./auth.mjs";
-import { captureCpeSnapshot, checkCpeAbandonmentAndArchiving, closeHistoryStore, compareCpeSnapshot, cpuSampleIntervalMs, cpuSampleRetentionDays, cpeDiffRetentionDays, getCpeChanges, getCpeCurrentState, getCpeLifecycle, getCpeListProfile, getCpeLocations, getCpeLoginHistory, getCpeNeighbors, getCpeSnapshots, getCpeWifiChannelHistory, getCpeWifiClients, getCpeWifiSiteSurvey, getCpuSamples, historyAvailable, initHistoryStore, markCpesMissingFromInventory, pingHistoryStore, purgeOldHistoryData, recordCpuSample, sanitizeSnapshotFields, saveCpeListProfile, saveCpeLocation } from "./history.mjs";
+import { captureCpeSnapshot, checkCpeAbandonmentAndArchiving, closeHistoryStore, compareCpeSnapshot, cpuSampleIntervalMs, cpuSampleRetentionDays, cpeDiffRetentionDays, deleteSavedReport, getCpeChanges, getCpeCurrentState, getCpeLifecycle, getCpeListProfile, getCpeLocations, getCpeLoginHistory, getCpeNeighbors, getCpeSnapshots, getCpeWifiChannelHistory, getCpeWifiClients, getCpeWifiSiteSurvey, getCpuSamples, historyAvailable, initHistoryStore, listSavedReports, markCpesMissingFromInventory, pingHistoryStore, purgeOldHistoryData, recordCpuSample, sanitizeSnapshotFields, saveCpeListProfile, saveCpeLocation, saveReport } from "./history.mjs";
 import { activateMongoConnection, activeMongoConnection, controlMigrationComplete, createAppUser, deleteMongoConnection, getAppSetting, getMapAclRows, getMongoConnection, getUserResourceAcl, initializeControlStore, insertMongoConnection, listAppUsers, listMongoConnections, resetAppUserPassword, saveAppSetting, saveUserResourceAcl, updateAppUser, updateAppUserPassword, updateMongoConnection } from "./control.mjs";
 
 const PORT = Number(process.env.PORT || 3080);
@@ -192,7 +192,7 @@ app.get("/analytics/api/system-metrics", async () => {
 });
 
 app.get("/analytics/api/admin/about", { preHandler: adminOnly }, async () => ({
-  application: "GenieACS Analytics", version: "0.9.1-preview", startedAt: new Date(startedAt).toISOString(),
+  application: "GenieACS Analytics", version: "0.9.2-preview", startedAt: new Date(startedAt).toISOString(),
   nodeVersion: process.version, activeDatabase: database.databaseName, runtimeMode: APP_MODE,
   historyStore: "PostgreSQL",
   developmentDataTools: false, accessMode: "read-only queries"
@@ -386,6 +386,153 @@ const inventoryListConfig = {
     sort: { _id: 1 }
   }
 };
+
+const REPORT_CATALOG = {
+  devices: {
+    label: "CPEs",
+    fields: ["id", "title", "manufacturer", "model", "firmware", "hardware", "mac", "login", "wanIp", "lastInform"],
+    searchFields: ["_id", "_deviceId._SerialNumber", "_deviceId._Manufacturer", "_deviceId._ProductClass"],
+    projection: inventoryListConfig.devices.projection,
+    sort: { _lastInform: -1, _id: 1 },
+    uniqueSerial: true
+  },
+  tasks: { label: "Tasks", fields: ["id", "title", "subtitle", "meta"], searchFields: inventoryListConfig.tasks.searchFields, projection: inventoryListConfig.tasks.projection, sort: inventoryListConfig.tasks.sort },
+  faults: { label: "Faults", fields: ["id", "title", "subtitle", "meta"], searchFields: inventoryListConfig.faults.searchFields, projection: inventoryListConfig.faults.projection, sort: inventoryListConfig.faults.sort },
+  virtualParameters: { label: "Virtual Parameters", fields: ["id", "title"], searchFields: inventoryListConfig.virtualParameters.searchFields, projection: inventoryListConfig.virtualParameters.projection, sort: inventoryListConfig.virtualParameters.sort }
+};
+
+const REPORT_FIELD_LABELS = {
+  id: "Identificador", title: "Nome / resumo", manufacturer: "Fabricante", model: "Modelo", firmware: "Firmware",
+  hardware: "Hardware", mac: "MAC reportado", login: "Login PPPoE", wanIp: "IP WAN", lastInform: "Último Inform",
+  subtitle: "Dispositivo / canal", meta: "Detalhes", count: "Quantidade"
+};
+
+function normalizeReportDefinition(input) {
+  const dataset = String(input?.dataset || "");
+  const catalog = REPORT_CATALOG[dataset];
+  if (!catalog) throw new Error("Selecione um conjunto permitido do inventário.");
+  const fields = [...new Set(Array.isArray(input?.fields) ? input.fields.map(String) : [])].filter(field => catalog.fields.includes(field));
+  if (!fields.length || fields.length > 10) throw new Error("Selecione de 1 a 10 campos disponíveis para este conjunto.");
+  const sortBy = catalog.fields.includes(String(input?.sortBy || "")) ? String(input.sortBy) : fields[0];
+  const groupBy = catalog.fields.includes(String(input?.groupBy || "")) ? String(input.groupBy) : "";
+  const limit = Math.min(1000, Math.max(1, Number.parseInt(String(input?.limit || 200), 10) || 200));
+  const filters = {
+    search: String(input?.filters?.search || "").trim().slice(0, 80),
+    manufacturer: dataset === "devices" ? String(input?.filters?.manufacturer || "").trim().slice(0, 120) : "",
+    model: dataset === "devices" ? String(input?.filters?.model || "").trim().slice(0, 120) : "",
+    lastInformDays: dataset === "devices" && input?.filters?.lastInformDays ? Math.min(3650, Math.max(1, Number.parseInt(String(input.filters.lastInformDays), 10) || 1)) : null
+  };
+  return { dataset, fields, filters, sortBy, direction: input?.direction === "asc" ? "asc" : "desc", groupBy, limit };
+}
+
+function reportMongoFilter(definition, catalog) {
+  const parts = [];
+  if (definition.filters.search) {
+    const escaped = definition.filters.search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    parts.push({ $or: catalog.searchFields.map(field => ({ [field]: { $regex: escaped, $options: "i" } })) });
+  }
+  if (definition.dataset === "devices") {
+    if (definition.filters.manufacturer) parts.push({ $or: ["_deviceId._Manufacturer", "InternetGatewayDevice.DeviceInfo.Manufacturer._value", "Device.DeviceInfo.Manufacturer._value"].map(field => ({ [field]: definition.filters.manufacturer })) });
+    if (definition.filters.model) parts.push({ $or: ["_deviceId._ProductClass", "InternetGatewayDevice.DeviceInfo.ProductClass._value", "Device.DeviceInfo.ProductClass._value"].map(field => ({ [field]: definition.filters.model })) });
+    if (definition.filters.lastInformDays) parts.push({ _lastInform: { $gte: new Date(Date.now() - definition.filters.lastInformDays * 86400000) } });
+  }
+  const base = parts.length > 1 ? { $and: parts } : parts[0] || {};
+  if (!catalog.uniqueSerial) return base;
+  const serial = { "_deviceId._SerialNumber": { $type: "string", $ne: "" } };
+  return Object.keys(base).length ? { $and: [base, serial] } : serial;
+}
+
+async function queryReportRows(definition, maxRows = definition.limit) {
+  const catalog = REPORT_CATALOG[definition.dataset];
+  const config = inventoryListConfig[definition.dataset];
+  const filter = reportMongoFilter(definition, catalog);
+  let documents;
+  if (catalog.uniqueSerial) {
+    documents = await database.collection(config.collection).aggregate([
+      { $match: filter }, { $group: { _id: "$_deviceId._SerialNumber", count: { $sum: 1 }, device: { $first: "$$ROOT" } } },
+      { $match: { count: 1 } }, { $sort: { "device._lastInform": -1, _id: 1 } }, { $limit: maxRows },
+      { $replaceRoot: { newRoot: "$device" } }, { $project: catalog.projection }
+    ], { maxTimeMS: 15000 }).toArray();
+  } else {
+    documents = await database.collection(config.collection).find(filter, { projection: catalog.projection, maxTimeMS: 15000 }).sort(catalog.sort).limit(maxRows).toArray();
+  }
+  const rows = documents.map(document => inventoryListRow(definition.dataset, document));
+  const direction = definition.direction === "asc" ? 1 : -1;
+  rows.sort((a, b) => String(a[definition.sortBy] ?? "").localeCompare(String(b[definition.sortBy] ?? ""), "pt-BR", { numeric: true }) * direction);
+  let output = rows.map(row => Object.fromEntries(definition.fields.map(field => [field, row[field] ?? ""])));
+  let columns = definition.fields;
+  if (definition.groupBy) {
+    const grouped = new Map();
+    for (const row of output) {
+      const value = row[definition.groupBy] ?? "";
+      const key = String(value);
+      grouped.set(key, { [definition.groupBy]: value, count: (grouped.get(key)?.count || 0) + 1 });
+    }
+    output = [...grouped.values()].sort((a, b) => String(a[definition.groupBy]).localeCompare(String(b[definition.groupBy]), "pt-BR", { numeric: true }) * direction);
+    columns = [definition.groupBy, "count"];
+  }
+  return { rows: output, columns, truncated: documents.length >= maxRows };
+}
+
+function reportCsvValue(value) {
+  let text = value == null ? "" : String(value);
+  if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`;
+  return `"${text.replaceAll('"', '""')}"`;
+}
+
+app.get("/analytics/api/reports/catalog", async () => ({
+  source: "MongoDB GenieACS · read-only",
+  generatedAt: new Date().toISOString(),
+  datasets: Object.entries(REPORT_CATALOG).map(([id, value]) => ({ id, label: value.label, fields: value.fields.map(field => ({ id: field, label: REPORT_FIELD_LABELS[field] || field })) }))
+}));
+
+app.get("/analytics/api/reports", async request => ({ items: await listSavedReports(request.analyticsSession.username) }));
+
+app.post("/analytics/api/reports/preview", async (request, reply) => {
+  let definition;
+  try { definition = normalizeReportDefinition(request.body); }
+  catch (error) { return reply.code(400).send({ error: error.message }); }
+  try {
+    const result = await queryReportRows(definition);
+    return { ...result, definition, source: "MongoDB GenieACS · read-only", generatedAt: new Date().toISOString(), fieldLabels: REPORT_FIELD_LABELS };
+  } catch (error) {
+    request.log.error(error);
+    return reply.code(503).send({ error: "A consulta excedeu o limite ou não pôde ser executada no inventário." });
+  }
+});
+
+app.post("/analytics/api/reports", async (request, reply) => {
+  const name = String(request.body?.name || "").trim().slice(0, 80);
+  if (!name) return reply.code(400).send({ error: "Informe um nome para salvar o relatório." });
+  try {
+    const definition = normalizeReportDefinition(request.body?.definition);
+    const report = await saveReport({ id: randomUUID(), username: request.analyticsSession.username, name, definition });
+    return reply.code(201).send({ item: report });
+  } catch (error) {
+    return reply.code(400).send({ error: error.message || "Não foi possível salvar o relatório." });
+  }
+});
+
+app.delete("/analytics/api/reports/:id", async (request, reply) => {
+  if (!await deleteSavedReport(String(request.params.id).slice(0, 64), request.analyticsSession.username)) return reply.code(404).send({ error: "Relatório salvo não encontrado." });
+  return { deleted: true };
+});
+
+app.post("/analytics/api/reports/export.csv", async (request, reply) => {
+  let definition;
+  try { definition = normalizeReportDefinition(request.body); }
+  catch (error) { return reply.code(400).send({ error: error.message }); }
+  try {
+    const result = await queryReportRows(definition, Math.min(5000, definition.limit));
+    const header = result.columns.map(field => REPORT_FIELD_LABELS[field] || field);
+    const lines = [header, ...result.rows.map(row => result.columns.map(field => row[field]))].map(row => row.map(reportCsvValue).join(","));
+    reply.header("Content-Type", "text/csv; charset=utf-8").header("Content-Disposition", `attachment; filename=genieacs-${definition.dataset}-${new Date().toISOString().slice(0, 10)}.csv`);
+    return `\uFEFF${lines.join("\r\n")}`;
+  } catch (error) {
+    request.log.error(error);
+    return reply.code(503).send({ error: "Não foi possível gerar o CSV dentro do limite da consulta." });
+  }
+});
 
 function inventoryListRow(kind, document) {
   const value = (path) => path.split(".").reduce((item, key) => item?.[key], document);

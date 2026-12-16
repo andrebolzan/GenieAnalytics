@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import ReactECharts from 'echarts-for-react'
 import {
   Activity, AlertTriangle, CheckCircle2, ChevronRight,
-  CircleHelp, Database, LayoutDashboard, RefreshCw,
+  CircleHelp, Database, FileBarChart2, LayoutDashboard, RefreshCw,
   Search, Server, Settings2, ShieldCheck, UserRound, X, Wifi, Zap, MapPinned, Router
 } from 'lucide-react'
 import type { EChartsOption } from 'echarts'
@@ -11,6 +11,7 @@ import './DesignReset.css'
 import AuthPage from './AuthPage'
 import AdminPanel from './AdminPanel'
 import CpeWorkspace from './CpeWorkspace'
+import ReportsWorkspace from './ReportsWorkspace'
 
 type Overview = {
   inventory: {
@@ -54,7 +55,7 @@ type SystemMetrics = {
 }
 
 type InventoryKind = 'devices' | 'tasks' | 'faults' | 'virtualParameters'
-type MainPage = 'dashboard' | 'cpes' | 'map' | 'inventory'
+type MainPage = 'dashboard' | 'cpes' | 'map' | 'inventory' | 'reports'
 type InventoryList = {
   kind: InventoryKind
   page: number
@@ -79,6 +80,7 @@ function parseAnalyticsHash(hash: string) {
   }
   if (parts[0] === 'cpes') return { page: 'cpes' as MainPage, cpeId: '', cpeTab: 'overview', inventoryKind: null }
   if (parts[0] === 'map') return { page: 'map' as MainPage, cpeId: '', cpeTab: 'overview', inventoryKind: null }
+  if (parts[0] === 'reports') return { page: 'reports' as MainPage, cpeId: '', cpeTab: 'overview', inventoryKind: null }
   return { page: 'dashboard' as MainPage, cpeId: '', cpeTab: 'overview', inventoryKind: null }
 }
 
@@ -146,6 +148,7 @@ function App() {
     let hash = '#dashboard'
     if (activePage === 'cpes') hash = selectedCpeId ? `#/cpe/${encodeURIComponent(selectedCpeId)}/${selectedCpeTab}` : '#/cpes'
     else if (activePage === 'map') hash = '#/map'
+    else if (activePage === 'reports') hash = '#/reports'
     else if (activePage === 'inventory' && inventoryDialog) hash = `#/inventory/${inventoryDialog.kind}`
     else if (activePage === 'dashboard') hash = '#/dashboard'
     if (window.location.hash !== hash) window.history.pushState({ analytics: true }, '', `${window.location.pathname}${window.location.search}${hash}`)
@@ -474,6 +477,9 @@ function App() {
           <button className={`nav-item ${activePage === 'map' ? 'active' : ''}`} onClick={() => setActivePage('map')}>
             <MapPinned size={17} /> Mapa
           </button>
+          <button className={`nav-item ${activePage === 'reports' ? 'active' : ''}`} onClick={() => setActivePage('reports')}>
+            <FileBarChart2 size={17} /> Relatórios
+          </button>
         </nav>
 
         <div className="side-label secondary-label">SISTEMA</div>
@@ -495,7 +501,7 @@ function App() {
               <small>MongoDB · read-only</small>
             </div>
           </div>
-          <div className="version">{appName} · v0.9.1-preview</div>
+          <div className="version">{appName} · v0.9.2-preview</div>
           <button className="logout-button" onClick={() => void logout()}>
             Sair
           </button>
@@ -504,7 +510,7 @@ function App() {
 
       <main className="main-content">
         <header className="topbar">
-          <div className="breadcrumb">Analytics <ChevronRight size={14} /> <strong>{activePage === 'dashboard' ? 'Painel CPE' : activePage === 'cpes' ? selectedCpeId ? 'Detalhe da CPE' : 'CPEs' : activePage === 'inventory' ? inventoryDialog?.title || 'Inventário GenieACS' : 'Mapa'}</strong></div>
+          <div className="breadcrumb">Analytics <ChevronRight size={14} /> <strong>{activePage === 'dashboard' ? 'Painel CPE' : activePage === 'cpes' ? selectedCpeId ? 'Detalhe da CPE' : 'CPEs' : activePage === 'inventory' ? inventoryDialog?.title || 'Inventário GenieACS' : activePage === 'reports' ? 'Relatórios' : 'Mapa'}</strong></div>
           <div className="topbar-right">
             <div className="theme-picker" role="group" aria-label="Tema visual">
               {([['current', 'Atual'], ['netbox', 'NetBox'], ['gacs', 'GACS']] as const).map(([id, label]) => <button key={id} type="button" aria-pressed={theme === id} className={theme === id ? 'selected' : ''} onClick={() => setTheme(id)}>{label}</button>)}
@@ -662,6 +668,8 @@ function App() {
             </div></footer>
           </section>
         </section>}
+
+        {activePage === 'reports' && <ReportsWorkspace />}
 
         {profileOpen && (
           <div className="profile-overlay" onMouseDown={e => {
