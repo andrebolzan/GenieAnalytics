@@ -7,6 +7,7 @@ import {
 } from 'lucide-react'
 import type { EChartsOption } from 'echarts'
 import './App.css'
+import './DesignReset.css'
 import AuthPage from './AuthPage'
 import AdminPanel from './AdminPanel'
 import CpeWorkspace from './CpeWorkspace'
@@ -301,7 +302,7 @@ function App() {
       orient: 'vertical',
       right: 4,
       top: 'middle',
-      textStyle: { color: '#a9a5b8', fontSize: 11 },
+      textStyle: { color: theme === 'netbox' ? '#52697b' : '#a9a5b8', fontSize: 11 },
       itemWidth: 9,
       itemHeight: 9,
     },
@@ -310,7 +311,7 @@ function App() {
       radius: ['48%', '72%'],
       center: ['34%', '50%'],
       avoidLabelOverlap: true,
-      itemStyle: { borderColor: '#171522', borderWidth: 3, borderRadius: 5 },
+      itemStyle: { borderColor: theme === 'netbox' ? '#fff' : theme === 'gacs' ? '#0d2530' : '#171522', borderWidth: 3, borderRadius: 5 },
       label: { show: false },
       emphasis: { label: { show: true, color: '#fff', fontSize: 13, fontWeight: 'bold' } },
       data: (distribution?.manufacturers ?? []).map((item) => ({
@@ -319,21 +320,21 @@ function App() {
       })),
     }],
     color: ['#a78bfa', '#7c3aed', '#c084fc', '#6366f1', '#8b5cf6', '#d946ef', '#4f46e5', '#9333ea'],
-  }), [distribution])
+  }), [distribution, theme])
 
   const systemOption = useMemo<EChartsOption>(() => ({
     backgroundColor: 'transparent',
     color: ['#a78bfa', '#38bdf8'],
     grid: { left: 42, right: 18, top: 18, bottom: 30 },
     tooltip: { trigger: 'axis', valueFormatter: (value: unknown) => `${Number(value).toFixed(1)}%` },
-    legend: { top: 0, right: 8, textStyle: { color: '#a9a5b8', fontSize: 10 } },
-    xAxis: { type: 'category', boundaryGap: false, data: systemHistory.map(item => item.time), axisLabel: { color: '#858197', fontSize: 9 }, axisLine: { lineStyle: { color: '#393446' } } },
-    yAxis: { type: 'value', min: 0, max: 100, axisLabel: { color: '#858197', fontSize: 9, formatter: '{value}%' }, splitLine: { lineStyle: { color: '#292638' } } },
+    legend: { top: 0, right: 8, textStyle: { color: theme === 'netbox' ? '#52697b' : '#a9a5b8', fontSize: 10 } },
+    xAxis: { type: 'category', boundaryGap: false, data: systemHistory.map(item => item.time), axisLabel: { color: theme === 'netbox' ? '#65798a' : '#858197', fontSize: 9 }, axisLine: { lineStyle: { color: theme === 'netbox' ? '#cbd6de' : '#393446' } } },
+    yAxis: { type: 'value', min: 0, max: 100, axisLabel: { color: theme === 'netbox' ? '#65798a' : '#858197', fontSize: 9, formatter: '{value}%' }, splitLine: { lineStyle: { color: theme === 'netbox' ? '#e1e7ec' : '#292638' } } },
     series: [
       { name: 'CPU do servidor', type: 'line', smooth: false, showSymbol: false, connectNulls: false, data: systemHistory.map(item => item.cpu), areaStyle: { opacity: .08 } },
       { name: 'RAM do servidor', type: 'line', smooth: false, showSymbol: false, data: systemHistory.map(item => item.ram), areaStyle: { opacity: .06 } },
     ],
-  }), [systemHistory])
+  }), [systemHistory, theme])
 
   const topManufacturers = (distribution?.manufacturers ?? []).slice(0, 5)
 
@@ -345,13 +346,13 @@ function App() {
       tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
       xAxis: {
         type: 'value',
-        axisLabel: { color: '#858197', fontSize: 10 },
-        splitLine: { lineStyle: { color: '#292638' } },
+        axisLabel: { color: theme === 'netbox' ? '#65798a' : '#858197', fontSize: 10 },
+        splitLine: { lineStyle: { color: theme === 'netbox' ? '#e1e7ec' : '#292638' } },
       },
       yAxis: {
         type: 'category',
         data: items.map((item) => item._id.model),
-        axisLabel: { color: '#c5c0d2', fontSize: 10, width: 145, overflow: 'truncate' },
+        axisLabel: { color: theme === 'netbox' ? '#52697b' : '#c5c0d2', fontSize: 10, width: 145, overflow: 'truncate' },
         axisLine: { show: false },
         axisTick: { show: false },
       },
@@ -360,15 +361,15 @@ function App() {
         data: items.map((item) => item.devices),
         barWidth: 13,
         showBackground: true,
-        backgroundStyle: { color: '#242132', borderRadius: 5 },
+        backgroundStyle: { color: theme === 'netbox' ? '#edf1f4' : '#242132', borderRadius: 5 },
         itemStyle: {
           color: '#9870ed',
           borderRadius: [0, 5, 5, 0],
         },
-        label: { show: true, position: 'right', color: '#c9c3d8', fontSize: 10 },
+        label: { show: true, position: 'right', color: theme === 'netbox' ? '#52697b' : '#c9c3d8', fontSize: 10 },
       }],
     }
-  }, [distribution])
+  }, [distribution, theme])
 
   const firmwareOption = useMemo<EChartsOption>(() => {
     const items = (distribution?.firmware ?? []).slice(0, 8).reverse()
@@ -378,13 +379,13 @@ function App() {
       tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
       xAxis: {
         type: 'value',
-        axisLabel: { color: '#858197', fontSize: 10 },
-        splitLine: { lineStyle: { color: '#292638' } },
+        axisLabel: { color: theme === 'netbox' ? '#65798a' : '#858197', fontSize: 10 },
+        splitLine: { lineStyle: { color: theme === 'netbox' ? '#e1e7ec' : '#292638' } },
       },
       yAxis: {
         type: 'category',
         data: items.map((item) => item._id),
-        axisLabel: { color: '#c5c0d2', fontSize: 10 },
+        axisLabel: { color: theme === 'netbox' ? '#52697b' : '#c5c0d2', fontSize: 10 },
         axisLine: { show: false },
         axisTick: { show: false },
       },
@@ -393,10 +394,10 @@ function App() {
         data: items.map((item) => item.devices),
         barWidth: 12,
         itemStyle: { color: '#6475d9', borderRadius: [0, 5, 5, 0] },
-        label: { show: true, position: 'right', color: '#c9c3d8', fontSize: 10 },
+        label: { show: true, position: 'right', color: theme === 'netbox' ? '#52697b' : '#c9c3d8', fontSize: 10 },
       }],
     }
-  }, [distribution])
+  }, [distribution, theme])
 
   const total = quality?.quality.total ?? 0
   const identified = quality?.quality.firmwareIdentified ?? 0
@@ -422,7 +423,7 @@ function App() {
   }
 
   return (
-    <div className={`app-shell theme-${theme}`}>
+    <div className={`app-shell design-reset theme-${theme}`}>
       <aside className="sidebar">
         <div className="brand">
           <div className="brand-icon"><Activity size={23} /></div>
@@ -464,7 +465,7 @@ function App() {
               <small>MongoDB · read-only</small>
             </div>
           </div>
-          <div className="version">{appName} · v0.8.0-preview</div>
+          <div className="version">{appName} · v0.9.0-preview</div>
           <button className="logout-button" onClick={() => void logout()}>
             Sair
           </button>
@@ -475,7 +476,9 @@ function App() {
         <header className="topbar">
           <div className="breadcrumb">Analytics <ChevronRight size={14} /> <strong>{activePage === 'dashboard' ? 'Painel CPE' : activePage === 'cpes' ? selectedCpeId ? 'Detalhe da CPE' : 'CPEs' : 'Mapa'}</strong></div>
           <div className="topbar-right">
-            <button className="theme-switch" type="button" onClick={() => setTheme(value => value === 'current' ? 'netbox' : value === 'netbox' ? 'gacs' : 'current')} title="Alternar tema visual">Tema: {theme === 'current' ? 'Atual' : theme === 'netbox' ? 'NetBox' : 'GACS'}</button>
+            <div className="theme-picker" role="group" aria-label="Tema visual">
+              {([['current', 'Atual'], ['netbox', 'NetBox'], ['gacs', 'GACS']] as const).map(([id, label]) => <button key={id} type="button" aria-pressed={theme === id} className={theme === id ? 'selected' : ''} onClick={() => setTheme(id)}>{label}</button>)}
+            </div>
             <span className="live-status"><span /> SISTEMA ONLINE</span>
             <button className="refresh-button" onClick={() => void loadDashboard()} disabled={loading}>
               <RefreshCw size={15} className={loading ? 'spin' : ''} />
@@ -484,7 +487,7 @@ function App() {
           </div>
         </header>
 
-        {activePage === 'dashboard' && <section className="page-content" id="overview">
+        {activePage === 'dashboard' && <section className="page-content dashboard-page" id="overview">
           <div className="page-heading">
             <div>
               <div className="eyebrow">CENTRAL DE INTELIGÊNCIA</div>
