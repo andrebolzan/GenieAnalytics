@@ -34,3 +34,11 @@ PostgreSQL/migrations, coletor persistente, histórico de telemetria CPE, lifecy
 ## Correção de direção para a próxima etapa
 
 A v0.7 entregou componentes visuais e listas pontuais, mas ainda não entrega o objetivo completo: analisar o ambiente reportado pelas CPEs e seu ciclo de vida. Ainda faltam dashboard centrado em CPE, lista própria com atividade recente, detalhe individual e histórico de primeiro registro/mudanças/ausência/retorno/arquivamento. A próxima etapa deve priorizar esse fluxo, usando somente dados que as CPEs reportam ao GenieACS. BRAS, MikroTik, OLT, ODC/ODP, PON e sinal óptico estão fora do escopo. Tasks e Faults continuam acessíveis como recursos secundários; indicadores do host não representam a saúde da CPE.
+
+## Escopo solicitado para v0.8 local
+
+- [x] Navegação em páginas Painel, CPEs e Mapa; sem saltos de foco/âncora na dashboard.
+- [x] Lista paginada de CPEs e ficha individual com guias Resumo e CPU.
+- [x] Gráfico CPU com coleta a cada 50 minutos e histórico no banco de controle do Analytics; retenção inicial de 30 dias.
+- [x] Guia Mapa com cadastro manual por CPE; ViaCEP preenche endereço e operador informa coordenadas exatas.
+- [x] MongoDB operacional do GenieACS permanece somente leitura; localizações e amostras são gravadas apenas no banco de controle.

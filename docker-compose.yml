@@ -40,6 +40,8 @@ services:
       ANALYTICS_AUTH_DB: genieAnalytics_dev
       ANALYTICS_INITIAL_ADMIN_PASSWORD: Local-Admin@2026
       ANALYTICS_CONFIG_KEY: local_only_change_for_real_deployments
+      ANALYTICS_CPE_SAMPLE_INTERVAL_MS: "3000000"
+      ANALYTICS_CPE_SAMPLE_RETENTION_DAYS: "30"
     ports:
       - "127.0.0.1:3080:3080"
     restart: unless-stopped

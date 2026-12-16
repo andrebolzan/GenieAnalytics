@@ -1179,3 +1179,11 @@ O GACS-Dashboard é referência para a experiência e organização das telas, n
 ### 26. Objetivo do dashboard: ambiente e ciclo de vida da CPE
 
 O dashboard deve analisar o ambiente que a CPE reporta ao GenieACS e acompanhar sua trajetória ao longo do tempo. “Ambiente” abrange interfaces e rede local, DHCP, Wi-Fi e clientes conectados somente quando esses parâmetros existirem nos dados reais da CPE. “Ciclo de vida” abrange primeiro registro, identidade e mudanças relevantes (MAC, fabricante/modelo, firmware, login ou endereço quando disponíveis), períodos sem comunicação, retorno e arquivamento sem apagar histórico. Valores não reportados não podem ser inventados. Indicadores do host Analytics são auxiliares e não contam como métricas da CPE. O escopo segue exclusivo para CPE; BRAS/OLT e infraestrutura óptica permanecem fora.
+
+### 27. Navegação, CPU e guia Mapa — direção solicitada em 16/12/2026
+
+- A navegação principal troca páginas/abas Painel, CPEs e Mapa; não deve apenas alterar o foco/scroll dentro da dashboard.
+- A lista de CPE abre uma ficha individual. A ficha possui guias, incluindo resumo e CPU. O gráfico usa somente o parâmetro de CPU e timestamps encontrados no documento da CPE.
+- A amostragem de CPU acompanha a cadência informada de 50 minutos, sem connection request ou task de coleta. As amostras ficam no banco de controle do Analytics, separado dos bancos operacionais somente leitura; retenção inicial de 30 dias, configurável.
+- A localização é cadastrada manualmente por CPE. ViaCEP preenche campos de endereço usando CEP; o operador confere o endereço e informa latitude/longitude exatas. A consulta do CEP não determina a coordenada do imóvel. A guia Mapa fica restrita a administrador até a implementação de ACL.
+- ViaCEP: https://viacep.com.br/ — consulta CEP e retorna endereço em JSON/XML; não fornece latitude/longitude.
