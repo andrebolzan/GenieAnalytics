@@ -28,4 +28,4 @@ O handoff do Gemini descreve alguns itens como pendentes que já aparecem no có
 
 Existe um `.env` local. Seu conteúdo não foi lido nem copiado. Não o adicione a commits, pacotes ou relatórios. O código contém credenciais demonstrativas de desenvolvimento em Compose; não reutilize nem replique seus valores.
 
-O checkpoint `27759eb` já preserva o código e o handoff do Gemini. Este complemento deve ser commitado apenas em `handoff/codex/`, se o acesso de escrita ao `.git` permitir. Não faça push, force push, tag ou reconstrução de histórico como parte desta transferência.
+O checkpoint `27759eb` já preservava o código e o handoff do Gemini no início desta missão. Os nove arquivos deste complemento foram commitados localmente em `handoff/codex/` (commit `4ef323d` e uma atualização documental linear posterior). Não houve push. Não faça force push, tag ou reconstrução de histórico como parte desta transferência.

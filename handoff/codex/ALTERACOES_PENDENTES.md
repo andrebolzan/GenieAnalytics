@@ -23,7 +23,7 @@ Os arquivos abaixo têm implementação cumulativa que o próximo agente deve re
 
 ## Alterações desta missão
 
-Somente documentos novos em `handoff/codex/`, criados para complementar o handoff do Gemini sem editar os arquivos irmãos. O conteúdo ainda precisa ser incluído no checkpoint local, se o `.git` aceitar escrita.
+Somente documentos novos em `handoff/codex/`, criados para complementar o handoff do Gemini sem editar os arquivos irmãos. Os nove documentos foram preservados no commit local `4ef323d`; uma atualização documental linear corrigiu as referências finais. Não houve alteração de código, push ou reescrita de histórico. O checkpoint foi criado porque o pedido explícito do operador autorizou commit local restrito a este diretório.
 
 ## Arquivos locais que não devem ser incluídos
 
