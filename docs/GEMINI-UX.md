@@ -119,6 +119,10 @@ Para garantir uma navegação intuitiva, o Codex deve seguir estas separações 
 
 - Tag local v0.9.1-preview: reset de navegação e UX CPE, sem modal.
 - Tag local v0.9.2-preview: relatório read-only allowlisted, preview/CSV e saved reports por usuário em PostgreSQL.
-- v0.9.3-preview em fechamento: abandono usa o último Inform da CPE, KPIs lifecycle no dashboard e eventos idempotentes; validação apenas com PostgreSQL local e fixture sintética.
+- v0.9.3-preview tagueada localmente (`f0ffdd1`): abandono usa o último Inform da CPE, KPIs lifecycle no dashboard e eventos idempotentes; validação apenas com PostgreSQL local e fixture sintética.
 - A coleta real pelo ACS não ficou disponível: SSH ao endereço fornecido expirou. Não houve dump/import de dados reais.
 - Redis, APIs/processos separados e instalador Git continuam pendentes; Redis deve depender de medição em volume representativo.
+
+### Continuidade v0.10.0-preview
+- Frontend Vite/Nginx e API Fastify usam imagens/serviços separados no Compose local; sessão permanece same-origin pelo proxy.
+- A alteração passou build, health, login e renderização Chromium local. TLS e deploy separado em produção ainda não foram homologados.

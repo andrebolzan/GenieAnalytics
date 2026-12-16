@@ -20,9 +20,9 @@ Prevalece sobre a especificação v3 e o plano v0.8 onde houver conflito.
 - Coleta a cada 50 minutos, sem forçar coleta na CPE.
 - Endereço: CEP por consulta, posição confirmada ou ajustada manualmente.
 
-## Estado atual: prévia local v0.9.3
+## Estado atual: prévia local v0.10.0 validada
 
-Os arquivos de referência originalmente citados para a v0.9 (`backend/src/cpe.mjs`, `frontend/src/CpePage.tsx` e `instalar-v09.sh`) não existem neste checkout. A branch ativa é `codex/v0.8.0`; os requisitos foram adaptados aos arquivos atuais e estão sendo fechados como prévia local `0.9.3-preview`. Não houve instalação no ACS nem pacote de produção.
+Os arquivos de referência originalmente citados para a v0.9 (`backend/src/cpe.mjs`, `frontend/src/CpePage.tsx` e `instalar-v09.sh`) não existem neste checkout. A branch ativa é `codex/v0.8.0`; as entregas foram adaptadas aos arquivos atuais. Não houve instalação no ACS nem pacote de produção.
 
 No Compose `APP_MODE=development`, o login local é `admin` / `admin`. A sobrescrita de senha fica condicionada ao modo development e não se aplica ao instalador ACS; o build integrado confirmou o login local.
 
@@ -32,6 +32,7 @@ No Compose `APP_MODE=development`, o login local é `admin` / `admin`. A sobresc
 | `backend/src/history.mjs` | PostgreSQL, snapshots, histórico, CPU, mapa e ACL |
 | `backend/src/control.mjs` | controle PostgreSQL e migração única do controle Mongo legado |
 | `frontend/src/CpeWorkspace.tsx` | lista, ficha CPE, guias, mapa e colunas por usuário |
+| `Dockerfile.api`, `Dockerfile.frontend`, `nginx/default.conf` | builds/processos separados com proxy same-origin no Compose local |
 | `instalar-v09-preview.sh` | instalador de prévia com backup e rollback; não executado contra o ACS |
 
 No Compose local, `ANALYTICS_HISTORY_URL` aponta para PostgreSQL `_dev`; MongoDB operacional local também usa database `_dev`. As conexões operacionais Mongo são read-only. Redis ainda não foi integrado. Coleta configurada em 50 minutos, CPU em 30 dias, lifecycle/login ficam persistidos no PostgreSQL.
@@ -42,17 +43,20 @@ No Compose local, `ANALYTICS_HISTORY_URL` aponta para PostgreSQL `_dev`; MongoDB
 
 **v0.9.3-preview validada localmente:** abandono usa `last_inform`, sem eventos repetidos; retorno encerra estado abandonado; arquivamento ocorre após 30 dias fora do inventário. Dashboard exibe acompanhadas/online/novas/abandonadas/retornadas/arquivadas. Build, API e casos PostgreSQL sintéticos passaram.
 
+**Tag local `v0.9.3-preview` criada em `f0ffdd1`.** Não houve push, pacote ou instalação remota.
+
+**v0.10.0-preview validada localmente:** API Fastify e frontend Nginx/Vite estão em serviços/imagens separados. Build, health, páginas nas duas portas, login/cookie/rota administrativa e renderização Chromium passaram. Não houve push ou teste ACS real.
+
 **Não validado:** MongoDB ACS real, instalação remota, comportamento por modelos/firmwares reais, OUI atualizado, carga >1000 CPEs e coleta real após 50 minutos. Tentativas SSH ao ACS expiraram; nenhum dump real foi carregado. Migração/saneamento/lifecycle foram exercitados somente com dados sintéticos locais.
 
 ## Pendente (linha v0.9+)
 1. Revisar visual e clareza das guias com operadores e validar paths por fabricante/modelo em ACS de teste autorizado.
 2. Confirmar RSSI/OUI por fabricante antes de classificar sinal ou fabricante de cliente.
 3. Validar coleta com amostras reais após 50 minutos em ambiente autorizado.
-4. Validar o resumo lifecycle e abandono por último Inform com estados sintéticos; depois taguear a revisão.
-5. Implementar Redis/cache somente após medir ganho em base representativa.
-6. Separar API/frontend e validar contrato antes de implantação.
-7. Registrar versões por commit/tag Git local; gerar pacote apenas quando solicitado.
-5. Redis, separação física de API/frontend e instalador Git permanecem no roadmap futuro.
+4. Fazer homologação com dados ACS reais e rever RSSI/OUI, ACL por contrato e suporte TR-181 por modelo.
+5. Medir ganho de cache numa base representativa antes de integrar Redis; fixture local não justifica cache ainda.
+6. Homologar a separação API/frontend no instalador de produção, com proxy/TLS e atualização/rollback independentes.
+7. Criar instalador Git com versão/checksum e publicar release somente quando explicitamente solicitado.
 
 ## Pontos a conferir
 - Em TR-181, `Device.IP.Interface.*` pode trazer IP da LAN como se fosse WAN.
@@ -70,7 +74,7 @@ No Compose local, `ANALYTICS_HISTORY_URL` aponta para PostgreSQL `_dev`; MongoDB
 Quedas em massa, problemas por firmware, Wi-Fi, instabilidade PPPoE, troca de equipamento (mesmo login em SN novo) e ranking de piores CPEs.
 
 ## Como trabalhar
-- Uma entrega por vez, terminando com build e teste executados.
+- Agrupar alterações pequenas e documentais; não reconstruir o Compose por cada ajuste. Fazer build/teste integrado ao fechar uma entrega funcional.
 - Informar o que não foi testado.
 - Se o ambiente bloquear o npm, avisar e pedir liberação; não trocar o PostgreSQL por outro banco.
 - Não usar a API/NBI do GenieACS. Sem MikroTik, OLT ou PON.

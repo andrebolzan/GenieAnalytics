@@ -23,6 +23,7 @@ const HOST = "0.0.0.0";
 const CPE_ONLINE_MINUTES = Math.max(10, Math.min(1440, Number(process.env.CPE_ONLINE_MINUTES || 180)));
 const FRONTEND_DIST = process.env.FRONTEND_DIST || "/opt/genieacs/analytics/frontend/dist";
 const APP_MODE = process.env.APP_MODE || "production";
+const SERVE_FRONTEND = process.env.SERVE_FRONTEND !== "false";
 const OPERATIONAL_DATABASE = process.env.MONGODB_DATABASE || "genieacs";
 const URI = process.env.MONGODB_URI;
 
@@ -1441,18 +1442,20 @@ app.addHook("onClose", async () => {
 });
 
 try {
-  await app.register(fastifyStatic, {
-    root: FRONTEND_DIST,
-    prefix: "/analytics/",
-    wildcard: false
-  });
+  if (SERVE_FRONTEND) {
+    await app.register(fastifyStatic, {
+      root: FRONTEND_DIST,
+      prefix: "/analytics/",
+      wildcard: false
+    });
 
-  app.setNotFoundHandler((request, reply) => {
-    if (request.url.startsWith("/analytics/api/")) {
-      return reply.code(404).send({ error: "Rota não encontrada" });
-    }
-    return reply.sendFile("index.html");
-  });
+    app.setNotFoundHandler((request, reply) => {
+      if (request.url.startsWith("/analytics/api/")) {
+        return reply.code(404).send({ error: "Rota não encontrada" });
+      }
+      return reply.sendFile("index.html");
+    });
+  }
 
   await client.connect();
   database = client.db(OPERATIONAL_DATABASE);

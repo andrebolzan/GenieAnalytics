@@ -1,4 +1,4 @@
-# GenieACS Analytics — desenvolvimento local v0.9.3-preview
+# GenieACS Analytics — desenvolvimento local v0.10.0-preview
 
 O checkout implementa o fluxo de análise e ciclo de vida da CPE. O MongoDB operacional do GenieACS é consultado somente para leitura; usuários, configurações, conexões, snapshots, histórico, CPU, localização e permissões da aplicação ficam no PostgreSQL do Analytics.
 
@@ -8,12 +8,12 @@ O checkout implementa o fluxo de análise e ciclo de vida da CPE. O MongoDB oper
 docker compose -p genieacs-analytics-v07 up -d --build analytics
 ```
 
-O projeto Compose mantém o identificador `genieacs-analytics-v07` para reutilizar os volumes locais existentes. A imagem do serviço é etiquetada como `genieacs-analytics:v0.9.3-preview`.
+O projeto Compose mantém o identificador `genieacs-analytics-v07` para reutilizar os volumes locais existentes. Frontend e API agora são serviços/imagens independentes; Nginx serve a interface e encaminha `/analytics/api/` para a API no mesmo host, preservando cookies sem CORS.
 
 - Interface: `http://localhost:3080/analytics/` ou `http://localhost:8030/analytics/` (ambas apontam ao mesmo serviço local).
 - MongoDB sintético `_dev`: `127.0.0.1:27019`
 - PostgreSQL do Analytics `_dev`: `127.0.0.1:5433`
-- Acesso de desenvolvimento só a bancos locais; o modo bloqueia MongoDB externo.
+- Acesso de desenvolvimento só a bancos locais; o modo bloqueia MongoDB externo. A API não publica porta no host; somente o frontend publica `3080` e `8030` em loopback.
 - Login de desenvolvimento: `admin` / `admin`. A sobrescrita da senha só roda com `APP_MODE=development`; o instalador ACS não a aplica.
 - As CPEs do Compose são fixtures fictícias e não sincronizam nem contatam ACS real.
 
@@ -35,9 +35,9 @@ O projeto Compose mantém o identificador `genieacs-analytics-v07` para reutiliz
 
 Os parâmetros ausentes são exibidos como não reportados. Não há tarefas, connection requests ou escrita no banco operacional do GenieACS. Redis ainda não foi implementado.
 
-## Pacote de prévia ACS
+## Versionamento e pacote
 
-O tar `genieacs-analytics-v0.9.0-preview.tar.gz` é um snapshot anterior e não inclui a revisão local atual. As tags `v0.9.1-preview` e `v0.9.2-preview` estão no Git local. A linha `v0.9.3-preview` adiciona os indicadores lifecycle, passou build/smoke e aguarda seu commit/tag local; nada foi instalado no ACS ou enviado ao remoto.
+O código base está registrado no Git local pela tag `v0.9.3-preview` (`f0ffdd1`). A revisão `v0.10.0-preview` separando frontend/API está registrada na tag local do mesmo nome. Não foi criado pacote para ACS, não houve push ao GitHub e nada foi instalado remotamente. O tar `genieacs-analytics-v0.9.0-preview.tar.gz`, se presente fora deste checkout, é anterior e não representa esta revisão.
 
 ## Limites e validação
 
@@ -48,4 +48,4 @@ As verificações funcionais mais recentes também exercitaram as guias Clientes
 Não use credenciais, portas ou configurações do Compose em produção. O estado da implementação e roadmap está em [docs/GENIEACS-ANALYTICS-HISTORICO-E-ROADMAP.md](docs/GENIEACS-ANALYTICS-HISTORICO-E-ROADMAP.md).
 
 
-Checkpoints v0.9.1-preview e v0.9.2-preview foram validados localmente; `v0.9.3-preview` adiciona ciclo de vida por último Inform. O construtor de relatórios da v0.9.2 tem catálogo allowlist, filtros, agrupamento, preview, CSV e relatórios por usuário. Não foi gerado tar.
+Checkpoints v0.9.1-preview, v0.9.2-preview e v0.9.3-preview estão versionados localmente; v0.10.0-preview está em validação neste checkout. As imagens separadas estão ativas no Compose; saúde HTTP 200 foi confirmada nas duas portas locais. O construtor de relatórios da v0.9.2 tem catálogo allowlist, filtros, agrupamento, preview, CSV e relatórios por usuário. Não foi gerado tar.

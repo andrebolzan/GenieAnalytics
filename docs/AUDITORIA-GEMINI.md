@@ -3,10 +3,10 @@
 **Auditor:** Gemini (Arquiteto Revisor & QA)
 
 ## 1. Status do Ambiente e Execução
-- **Aplicação:** Ambiente local Docker, porta `8030`; v0.9.3-preview passou pela build integrada e smoke local; sem acesso ACS real.
+- **Aplicação:** Ambiente local Docker; v0.10.0-preview usa Nginx/frontend e API Fastify em containers separados; sem acesso ACS real.
 - **Backend:** Node.js (Fastify) com PostgreSQL (Histórico) e MongoDB (Operacional).
 - **Frontend:** React + Vite + ECharts.
-- **Portas:** 8030 (Proxy/Web), 127.0.0.1:5433 (PostgreSQL), 127.0.0.1:27019 (MongoDB).
+- **Portas:** 127.0.0.1:8030 e 127.0.0.1:3080 (frontend/proxy); 127.0.0.1:5433 (PostgreSQL); 127.0.0.1:27019 (MongoDB). API não publica porta no host.
 - **Redis:** **NÃO IMPLEMENTADO**. Documentação e inspeção de processos confirmam que o Redis permanece no roadmap futuro, sem containers ativos ou código de integração nesta versão.
 
 ## 2. Aderência às Especificações (MD)
@@ -49,7 +49,9 @@
 **Correção de direção:** a sugestão de modal/side-panel para ficha GACS conflita com a orientação explícita do dono, que considera a janela incômoda e quer páginas/guias com SN clicável. A ficha dedicada sem modal prevalece. As guias devem ser refletidas na URL para deep link e voltar/avançar.
 
 
-**Decisões desta sessão:** `admin/admin` é somente para Compose local com `APP_MODE=development`; produção não recebe essa credencial. Build/smoke local, migração descartável, relatórios API/UI e lifecycle passaram. O commit/tag v0.9.3 local está pendente; sem push nem teste ACS real. A tentativa SSH expirou e nenhuma base real foi copiada.
+**Decisões desta sessão:** `admin/admin` é somente para Compose local com `APP_MODE=development`; produção não recebe essa credencial. Build/smoke local, migração descartável, relatórios API/UI e lifecycle passaram. A tag v0.9.3 está registrada localmente; sem push nem teste ACS real. A tentativa SSH expirou e nenhuma base real foi copiada.
 
 
 **Revisão v0.9.3:** abandono usa último Inform e não duplica eventos; retorno permite novo ciclo; arquivamento aguarda 30 dias de ausência. KPIs PostgreSQL aparecem no dashboard. Build/API/Chromium e thresholds sintéticos passaram.
+
+**Revisão v0.10.0-preview** (`e290cd2`, tag local): imagens frontend/API separadas; Compose validado; health 200, login/cookie e endpoint administrativo passaram através do proxy nas portas 3080/8030; Chromium renderizou a tela de login. PostgreSQL e MongoDB locais mantêm as mesmas fixtures. Falta validar TLS/proxy e rollback no instalador de produção.

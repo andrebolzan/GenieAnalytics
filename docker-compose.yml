@@ -33,9 +33,10 @@ services:
       retries: 20
 
   analytics:
-    image: genieacs-analytics:v0.9.3-preview
+    image: genieacs-analytics-api:v0.10.0-preview
     build:
       context: .
+      dockerfile: Dockerfile.api
       network: host
     depends_on:
       mongo:
@@ -48,7 +49,7 @@ services:
       HOST: 0.0.0.0
       TLS_ENABLED: "false"
       COOKIE_SECURE: "false"
-      FRONTEND_DIST: /opt/app/frontend/dist
+      SERVE_FRONTEND: "false"
       MONGODB_URI: mongodb://analytics_ro:local_read_only@mongo:27017/genieacs_dev?authSource=genieacs_dev
       MONGODB_URI_2: mongodb://analytics_ro:local_read_only@mongo:27017/genieacs_secondary_dev?authSource=genieacs_secondary_dev
       MONGODB_DATABASE: genieacs_dev
@@ -63,9 +64,32 @@ services:
       ANALYTICS_CONFIG_KEY: local_only_change_for_real_deployments
       ANALYTICS_CPE_SAMPLE_INTERVAL_MS: "3000000"
       ANALYTICS_CPE_SAMPLE_RETENTION_DAYS: "30"
+    expose:
+      - "3080"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3080/analytics/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 4s
+      retries: 12
+    restart: unless-stopped
+
+  frontend:
+    image: genieacs-analytics-frontend:v0.10.0-preview
+    build:
+      context: .
+      dockerfile: Dockerfile.frontend
+      network: host
+    depends_on:
+      analytics:
+        condition: service_healthy
     ports:
-      - "127.0.0.1:8030:3080"
-      - "127.0.0.1:3080:3080"
+      - "127.0.0.1:8030:80"
+      - "127.0.0.1:3080:80"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1/analytics/ && wget -q -O /dev/null http://127.0.0.1/analytics/api/health"]
+      interval: 10s
+      timeout: 4s
+      retries: 12
     restart: unless-stopped
 
 volumes:

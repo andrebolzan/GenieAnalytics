@@ -6,6 +6,8 @@
 
 > Este documento consolida os pedidos, decisões e entregas que aparecem no histórico disponível. Não é uma transcrição literal de cada mensagem. Onde não há evidência de implementação ou validação, o item está marcado como planejado, pendente ou não confirmado.
 
+> **Estado vigente em 16/12/2026:** consulte a seção 34 no fim do documento. Checklists das seções anteriores são registros históricos da data em que foram escritos; a seção 34 prevalece quando houver divergência.
+
 ---
 
 ## 1. Objetivo do projeto
@@ -1295,7 +1297,33 @@ Na validação v0.9.2: catálogo e preview responderam nos quatro conjuntos; agr
 - [x] Exibir o resumo no dashboard sem confundir métricas do host Analytics com métricas CPE.
 - [x] Executar build, smoke API/UI e testar thresholds com estado sintético descartável no PostgreSQL local; todos os registros do teste foram removidos.
 
-A coleta continua read-only no MongoDB e o arquivamento depende de inventário completo. O banco operacional de produção não foi acessado nesta revisão. Tag Git local `v0.9.3-preview` será criada após commit.
+A coleta continua read-only no MongoDB e o arquivamento depende de inventário completo. O banco operacional de produção não foi acessado nesta revisão. Tag Git local `v0.9.3-preview` foi criada após os testes.
 
 
 A única tentativa de verificar a carga real via SSH ao endereço autorizado expirou em portas configurada e padrão. Não há dump no workspace; nenhum dado ACS foi copiado. O ambiente 8030 continua com fixtures sintéticas, sem sincronização.
+
+### 34. Estado vigente e sequência de trabalho — retomada 16/12/2026
+
+- [x] As tags `v0.9.1-preview`, `v0.9.2-preview` e `v0.9.3-preview` existem no Git local; `v0.9.3-preview` aponta para `f0ffdd1`.
+- [x] Compose local ativo em `localhost:8030`, imagens `genieacs-analytics-api:v0.10.0-preview` e `genieacs-analytics-frontend:v0.10.0-preview`; health confirmou os serviços e bancos.
+- [x] Login local `admin/admin` limitado a `APP_MODE=development`; os bancos e dispositivos do Compose são de teste.
+- [x] Revisados os MD do checkout, `../GEMINI.md` e `../roadmap/AUDITORIA_GEMINI.md`; não existe subdiretório `gemini/` neste workspace.
+- [x] Separar frontend/API no Compose em serviços/imagens independentes, preservar sessão same-origin via proxy e validar health/login/navegação local.
+- [ ] Homologar essa separação no instalador de produção com TLS, atualização e rollback independentes.
+- [ ] Medir consultas/carga com dados representativos e só então decidir se Redis traz ganho real.
+- [ ] Homologar mapa/ACL por contrato, RSSI/OUI e parâmetros TR-181 com dados reais autorizados.
+- [ ] Obter uma cópia anonimizada e manual de dados ACS para validar modelos e escala. SSH ao ACS expirou; não há dump local.
+- [ ] Preparar instalador versionado por Git, checksum, backup e rollback; publicar no GitHub só após autorização de publicação.
+
+Os itens acima são trabalho aberto, não bloqueiam o Compose sintético. Para a próxima entrega, agrupar código em uma etapa funcional, validar de forma integrada uma vez e então criar commit/tag local; não reconstruir o container por ajuste pequeno nem gerar tar sem pedido.
+
+### 35. Separação frontend/API v0.10.0-preview — validada localmente
+
+- [x] Construir imagens distintas para API Fastify e frontend React/Nginx.
+- [x] Manter as portas 3080 e 8030 em loopback no frontend; API fica privada na rede Compose.
+- [x] Encaminhar `/analytics/api/` pelo proxy same-origin e preservar cookie de sessão sem configurar CORS.
+- [x] Reutilizar PostgreSQL e MongoDB sintéticos já existentes; nenhuma coleta real foi ativada.
+- [x] Build integrada, healthcheck dos dois serviços, health HTTP 200 nas duas portas, login `admin/admin`, consulta da sessão, rota admin e renderização Chromium passaram.
+- [ ] Homologar TLS, backup/rollback e atualização separada no ambiente ACS; não criar pacote até essa homologação.
+
+As portas 3080/8030 agora abrem a interface Nginx. O serviço local permanece em development com dados sintéticos. Revisão registrada na tag Git local `v0.10.0-preview` (`e290cd2`), sem push/tar.
