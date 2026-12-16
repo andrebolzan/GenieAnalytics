@@ -11,6 +11,10 @@ frontend/dist/
 
 # Logs e Dados locais
 *.log
+*.zip
+*.tar.gz
+*.tar
+*.gz
 mongo_data/
 history_data/
 .DS_Store

@@ -1,13 +1,64 @@
-/* GenieACS Analytics v0.5 — tema inspirado na organização visual do NetBox */
-.app-shell.theme-netbox{--nb-bg:#f4f6f8;--nb-panel:#fff;--nb-text:#263445;--nb-muted:#66788a;--nb-border:#d9e0e7;--nb-accent:#1683c4;--nb-sidebar:#202b38;--nb-sidebar-text:#d8e0e8;background:var(--nb-bg);color:var(--nb-text)}
-.theme-netbox .sidebar{background:var(--nb-sidebar);color:var(--nb-sidebar-text);border-right:1px solid #17212b}
-.theme-netbox .brand{border-bottom:1px solid #3a4653}.theme-netbox .brand-icon{background:#147db5;color:#fff;border-radius:5px}.theme-netbox .brand strong{color:#fff}.theme-netbox .brand span,.theme-netbox .side-label,.theme-netbox .version{color:#aebdca}
-.theme-netbox .nav-item{color:#d3dde6;border-radius:4px}.theme-netbox .nav-item:hover,.theme-netbox .nav-item.active{background:#34485b;color:#fff}.theme-netbox .nav-item.active{box-shadow:inset 3px 0 #36a4df}.theme-netbox .connection-card{background:#2b3948;border:1px solid #435263;border-radius:5px}.theme-netbox .connection-card strong{color:#eaf2f8}
-.theme-netbox .main-content{background:var(--nb-bg)}.theme-netbox .topbar{background:#fff;border-bottom:1px solid var(--nb-border);color:var(--nb-muted)}.theme-netbox .breadcrumb strong{color:var(--nb-text)}
-.theme-netbox .page-content{color:var(--nb-text)}.theme-netbox .eyebrow,.theme-netbox .section-caption span,.theme-netbox .update-info span{color:#647789}.theme-netbox .page-heading h1{color:#263445;font-size:27px;letter-spacing:-.4px}.theme-netbox .page-heading p{color:#687b8d}
-.theme-netbox .stat-card,.theme-netbox .panel{background:var(--nb-panel);border:1px solid var(--nb-border);border-radius:5px;box-shadow:0 1px 2px #182b3b0b}.theme-netbox .stat-card{border-top:3px solid #1683c4}.theme-netbox .stat-label,.theme-netbox .stat-detail,.theme-netbox .panel-header p,.theme-netbox .panel-foot{color:#687b8d}.theme-netbox .stat-value,.theme-netbox .panel-header h2{color:#263445}.theme-netbox .panel-menu{color:#7b8b99}.theme-netbox .quality-description p,.theme-netbox .quality-row-head{color:#536779}.theme-netbox .dashboard-footer{color:#687b8d;border-top:1px solid var(--nb-border)}
-.theme-netbox .refresh-button,.theme-netbox .profile-save{background:#147fb8;border-color:#147fb8;color:white;border-radius:4px}.theme-netbox .live-status{color:#287b4d}.theme-netbox .live-status span,.theme-netbox .connection-dot{background:#2eaa69}.theme-netbox .section-caption i{background:#d9e0e7}
-.theme-netbox .profile-modal{background:#fff;color:#263445;border:1px solid #d9e0e7;border-radius:6px}.theme-netbox .profile-modal h2,.theme-netbox .profile-modal h3{color:#263445}.theme-netbox .profile-modal p,.theme-netbox .profile-hint{color:#687b8d}.theme-netbox .profile-form input{background:#fff;color:#263445;border:1px solid #cbd5df;border-radius:4px}
-.theme-netbox .theme-switch{background:#fff;color:#34495e;border:1px solid #cbd5df;border-radius:4px;padding:8px 11px;font:inherit;font-size:12px;cursor:pointer}.theme-netbox .theme-switch:hover{background:#edf5fa}
-.theme-current .theme-switch{background:#282438;color:#e8e3f2;border:1px solid #403953;border-radius:7px;padding:8px 11px;font:inherit;font-size:12px;cursor:pointer}.theme-current .theme-switch:hover{background:#342e49}
-@media(max-width:900px){.theme-netbox .topbar{background:#fff}.theme-netbox .stat-card,.theme-netbox .panel{box-shadow:none}}
+/* NetBox dark skin: compact source-of-truth navigation and high-contrast data surfaces. */
+.app-shell.theme-netbox {
+  --nb-bg: #101923;
+  --nb-panel: #172431;
+  --nb-panel-raised: #202f3e;
+  --nb-text: #e4edf5;
+  --nb-muted: #9aabba;
+  --nb-border: #2c4052;
+  --nb-accent: #47b7f0;
+  --nb-sidebar: #0c141d;
+  --nb-sidebar-text: #cfdae5;
+  background: var(--nb-bg);
+  color: var(--nb-text);
+}
+
+.theme-netbox .sidebar { background: var(--nb-sidebar); color: var(--nb-sidebar-text); border-right: 1px solid var(--nb-border); }
+.theme-netbox .brand { border-bottom: 1px solid var(--nb-border); }
+.theme-netbox .brand-icon { background: #14354b; color: #69cbff; border: 1px solid #245a78; border-radius: 5px; }
+.theme-netbox .brand strong,.theme-netbox .breadcrumb strong,.theme-netbox .page-heading h1 { color: var(--nb-text); }
+.theme-netbox .brand span,.theme-netbox .side-label,.theme-netbox .version,.theme-netbox .breadcrumb { color: var(--nb-muted); }
+.theme-netbox .nav-item { color: #b2c1ce; border-radius: 4px; }
+.theme-netbox .nav-item:hover,.theme-netbox .nav-item.active { background: #1b3040; color: #e4f5ff; }
+.theme-netbox .nav-item.active { box-shadow: inset 3px 0 #47b7f0; }
+.theme-netbox .connection-card { background: #152330; border: 1px solid var(--nb-border); border-radius: 5px; }
+.theme-netbox .connection-card strong { color: var(--nb-text); }
+.theme-netbox .connection-card small { color: var(--nb-muted); }
+.theme-netbox .main-content,.theme-netbox .page-content { background: var(--nb-bg); color: var(--nb-text); }
+.theme-netbox .topbar { background: #121d28; border-bottom: 1px solid var(--nb-border); color: var(--nb-muted); }
+.theme-netbox .eyebrow,.theme-netbox .section-caption span,.theme-netbox .update-info span { color: #6bc9f5; }
+.theme-netbox .page-heading p,.theme-netbox .panel-header p,.theme-netbox .panel-foot { color: var(--nb-muted); }
+.theme-netbox .stat-card,.theme-netbox .panel { background: var(--nb-panel); border: 1px solid var(--nb-border); border-radius: 5px; box-shadow: 0 2px 8px #02070c55; }
+.theme-netbox .stat-card { border-top: 2px solid #3188b5; }
+.theme-netbox .stat-card:hover { border-color: #47b7f0; }
+.theme-netbox .stat-label,.theme-netbox .stat-detail { color: var(--nb-muted); }
+.theme-netbox .stat-value,.theme-netbox .panel-header h2 { color: var(--nb-text); }
+.theme-netbox .panel-menu { color: #91a4b5; }
+.theme-netbox .section-caption i { background: #2c4052; }
+.theme-netbox .quality-description p,.theme-netbox .quality-row-head { color: #b0c1ce; }
+.theme-netbox .quality-ring { background: radial-gradient(circle at center,#172431 58%,transparent 60%),conic-gradient(#47b7f0 0% 100%,#2c4052 100%); }
+.theme-netbox .quality-ring strong { color: #74d0ff; }
+.theme-netbox .quality-ring span,.theme-netbox .quality-description p { color: var(--nb-muted); }
+.theme-netbox .quality-score,.theme-netbox .quality-list,.theme-netbox .dashboard-footer { border-color: var(--nb-border); }
+.theme-netbox .dashboard-footer { color: var(--nb-muted); }
+.theme-netbox .refresh-button,.theme-netbox .profile-save { background: #17688d; border-color: #287fa5; color: #effaff; border-radius: 4px; }
+.theme-netbox .live-status { color: #78d5a2; }
+.theme-netbox .live-status span,.theme-netbox .connection-dot { background: #43c883; }
+.theme-netbox .theme-picker { background: #0e1822; border-color: var(--nb-border); }
+.theme-netbox .theme-picker button.selected { background: #1b3040; color: #e4f5ff; }
+.theme-netbox .manufacturer-shortcuts button { background: #192a37; border-color: var(--nb-border); color: var(--nb-text); }
+.theme-netbox .manufacturer-shortcuts button:hover { background: #20394b; border-color: #47b7f0; }
+.theme-netbox .manufacturer-shortcuts button>small,.theme-netbox .manufacturer-shortcuts button>span { color: var(--nb-muted); }
+.theme-netbox .progress-track { background: #2c4052; }
+.theme-netbox .quality-good { color: #69d99b; }
+.theme-netbox .profile-modal,.theme-netbox .admin-dialog { background: #152330; color: var(--nb-text); border: 1px solid var(--nb-border); }
+.theme-netbox .profile-modal h2,.theme-netbox .profile-modal h3,.theme-netbox .admin-head h2 { color: var(--nb-text); }
+.theme-netbox .profile-modal p,.theme-netbox .profile-hint { color: var(--nb-muted); }
+.theme-netbox .profile-form input,.theme-netbox .admin-body input,.theme-netbox .admin-body select { background: #0e1822; color: var(--nb-text); border: 1px solid #344b5e; }
+.theme-netbox .theme-switch { background: #1b3040; color: #d5effd; border: 1px solid #34556b; border-radius: 4px; padding: 8px 11px; font: inherit; font-size: 12px; cursor: pointer; }
+.theme-netbox .theme-switch:hover { background: #24445a; }
+
+@media(max-width:900px) {
+  .theme-netbox .topbar { background: #121d28; }
+  .theme-netbox .stat-card,.theme-netbox .panel { box-shadow: none; }
+}

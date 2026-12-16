@@ -15,7 +15,7 @@ const app = Fastify({ logger: true, ...httpsOptions });
 
 
 import { installAuth, revokeSessions } from "./auth.mjs";
-import { captureCpeSnapshot, checkCpeAbandonmentAndArchiving, closeHistoryStore, compareCpeSnapshot, cpuSampleIntervalMs, cpuSampleRetentionDays, cpeDiffRetentionDays, deleteSavedReport, getCpeChanges, getCpeCurrentState, getCpeLifecycle, getCpeLifecycleSummary, getCpeListProfile, getCpeLocations, getCpeLoginHistory, getCpeNeighbors, getCpeSnapshots, getCpeWifiChannelHistory, getCpeWifiClients, getCpeWifiSiteSurvey, getCpuSamples, historyAvailable, initHistoryStore, listSavedReports, markCpesMissingFromInventory, pingHistoryStore, purgeOldHistoryData, recordCpuSample, sanitizeSnapshotFields, saveCpeListProfile, saveCpeLocation, saveReport } from "./history.mjs";
+import { captureCpeSnapshot, checkCpeAbandonmentAndArchiving, closeHistoryStore, compareCpeSnapshot, cpuSampleIntervalMs, cpuSampleRetentionDays, cpeDiffRetentionDays, deleteSavedReport, getCpeChanges, getCpeCurrentState, getCpeFirmwareInventory, getCpeLifecycle, getCpeLifecycleSummary, getCpeListProfile, getCpeLocations, getCpeLoginHistory, getCpeNeighbors, getCpeReboots, getCpeSnapshots, getCpeStabilitySummary, getCpeTimeline, getCpeWifiChannelHistory, getCpeWifiClients, getCpeWifiSiteSurvey, getCpeWifiSummary, getCpuSamples, historyAvailable, initHistoryStore, listSavedReports, markCpesMissingFromInventory, pingHistoryStore, purgeOldHistoryData, recordCpuSample, sanitizeSnapshotFields, saveCpeListProfile, saveCpeLocation, saveReport } from "./history.mjs";
 import { activateMongoConnection, activeMongoConnection, controlMigrationComplete, createAppUser, deleteMongoConnection, getAppSetting, getMapAclRows, getMongoConnection, getUserResourceAcl, initializeControlStore, insertMongoConnection, listAppUsers, listMongoConnections, resetAppUserPassword, saveAppSetting, saveUserResourceAcl, updateAppUser, updateAppUserPassword, updateMongoConnection } from "./control.mjs";
 
 const PORT = Number(process.env.PORT || 3080);
@@ -193,7 +193,7 @@ app.get("/analytics/api/system-metrics", async () => {
 });
 
 app.get("/analytics/api/admin/about", { preHandler: adminOnly }, async () => ({
-  application: "GenieACS Analytics", version: "0.9.3-preview", startedAt: new Date(startedAt).toISOString(),
+  application: "GenieACS Analytics", version: "0.9.0-preview", startedAt: new Date(startedAt).toISOString(),
   nodeVersion: process.version, activeDatabase: database.databaseName, runtimeMode: APP_MODE,
   historyStore: "PostgreSQL",
   developmentDataTools: false, accessMode: "read-only queries"
@@ -213,6 +213,45 @@ app.put("/analytics/api/admin/settings", { preHandler: adminOnly }, async (reque
   const value = { siteName, refreshSeconds, timezone };
   await saveAppSetting("application", value, request.analyticsSession.username);
   return value;
+});
+
+function normalizeFirmwareRecommendations(input) {
+  if (!Array.isArray(input) || input.length > 2000) throw new Error("A lista de recomendações é inválida.");
+  const seen = new Set();
+  return input.map(item => {
+    const manufacturer = String(item?.manufacturer || "").trim().slice(0, 120);
+    const model = String(item?.model || "").trim().slice(0, 120);
+    const version = String(item?.version || "").trim().slice(0, 120);
+    if (!manufacturer || !model || !version) throw new Error("Fabricante, modelo e firmware recomendado são obrigatórios.");
+    const key = `${manufacturer.toLocaleLowerCase()}\u0000${model.toLocaleLowerCase()}`;
+    if (seen.has(key)) throw new Error("Há mais de uma recomendação para o mesmo fabricante e modelo.");
+    seen.add(key);
+    return { manufacturer, model, version };
+  });
+}
+
+app.get("/analytics/api/admin/firmware-recommendations", { preHandler: adminOnly }, async (request, reply) => {
+  try {
+    if (!historyAvailable()) return reply.code(503).send({ error: "Banco PostgreSQL de histórico não configurado." });
+    return await getCpeFirmwareInventory(await getAppSetting("firmware_recommendations") || []);
+  } catch (error) {
+    request.log.error(error);
+    return reply.code(503).send({ error: "Não foi possível carregar a matriz de firmware." });
+  }
+});
+
+app.put("/analytics/api/admin/firmware-recommendations", { preHandler: adminOnly }, async (request, reply) => {
+  let recommendations;
+  try { recommendations = normalizeFirmwareRecommendations(request.body?.recommendations); }
+  catch (error) { return reply.code(400).send({ error: error.message }); }
+  try {
+    if (!historyAvailable()) return reply.code(503).send({ error: "Banco PostgreSQL de histórico não configurado." });
+    await saveAppSetting("firmware_recommendations", recommendations, request.analyticsSession.username);
+    return await getCpeFirmwareInventory(recommendations);
+  } catch (error) {
+    request.log.error(error);
+    return reply.code(503).send({ error: "Não foi possível salvar as recomendações de firmware." });
+  }
 });
 
 app.get("/analytics/api/admin/connections", { preHandler: adminOnly }, async () => ({
@@ -347,6 +386,36 @@ app.get("/analytics/api/cpes/lifecycle-summary", async (request, reply) => {
   } catch (error) {
     request.log.error(error);
     return reply.code(503).send({ error: "Não foi possível carregar o resumo de ciclo de vida." });
+  }
+});
+
+app.get("/analytics/api/cpes/stability-summary", async (request, reply) => {
+  try {
+    if (!historyAvailable()) return reply.code(503).send({ error: "Banco PostgreSQL de histórico não configurado." });
+    return { ...await getCpeStabilitySummary(), generatedAt: new Date().toISOString() };
+  } catch (error) {
+    request.log.error(error);
+    return reply.code(503).send({ error: "Não foi possível calcular a estabilidade do parque." });
+  }
+});
+
+app.get("/analytics/api/cpes/wifi-summary", async (request, reply) => {
+  try {
+    if (!historyAvailable()) return reply.code(503).send({ error: "Banco PostgreSQL de histórico não configurado." });
+    return { ...await getCpeWifiSummary(), generatedAt: new Date().toISOString() };
+  } catch (error) {
+    request.log.error(error);
+    return reply.code(503).send({ error: "Não foi possível calcular a qualidade global do Wi-Fi." });
+  }
+});
+
+app.get("/analytics/api/cpes/firmware-compliance", async (request, reply) => {
+  try {
+    if (!historyAvailable()) return reply.code(503).send({ error: "Banco PostgreSQL de histórico não configurado." });
+    return { ...await getCpeFirmwareInventory(await getAppSetting("firmware_recommendations") || []), generatedAt: new Date().toISOString() };
+  } catch (error) {
+    request.log.error(error);
+    return reply.code(503).send({ error: "Não foi possível calcular a conformidade de firmware." });
   }
 });
 
@@ -719,6 +788,8 @@ function safeCpeDetails(document) {
   const model = document._deviceId?._ProductClass || find(/(?:^|\.)(?:ProductClass|ModelName)(?:\.|$)/i);
   const firmware = find(/(?:^|\.)(?:SoftwareVersion|FirmwareVersion)(?:\.|$)/i);
   const hardware = find(/(?:^|\.)(?:HardwareVersion)(?:\.|$)/i);
+  const uptimeEntry = values.find(item => /(?:^|\.)(?:UpTime|Uptime)$/i.test(item.path));
+  const uptimeSeconds = uptimeEntry == null ? NaN : Number(uptimeEntry.value);
   const loginEntry = values.find(item => /(?:^|\.)(?:Username)(?:\.|$)/i.test(item.path) && String(item.value || "").trim());
   const pppIpEntry = values.find(item => /(?:ExternalIPAddress|IPCPAddress)$/i.test(item.path) && String(item.value || "").trim());
   let wanIp = values.find(item => /WAN(?:IP|PPP)Connection\.\d+\.ExternalIPAddress$/i.test(item.path) && String(item.value || "").trim())?.value || pppIpEntry?.value || null;
@@ -761,7 +832,8 @@ function safeCpeDetails(document) {
     login: loginEntry ? { type: /WANPPPConnection|PPP\.Interface/i.test(loginEntry.path) ? "pppoe" : "unknown", value: String(loginEntry.value).trim(), path: loginEntry.path } : null,
     wanIp,
     dns: dnsValues.map(item => ({ path: item.path, value: item.value })),
-    uptime: find(/(?:^|\.)(?:UpTime|Uptime)(?:\.|$)/i),
+    uptime: uptimeEntry?.value ?? null,
+    uptimeMetric: Number.isSafeInteger(uptimeSeconds) && uptimeSeconds >= 0 ? { seconds: uptimeSeconds, path: uptimeEntry.path } : null,
     lastInform: document._lastInform ? new Date(document._lastInform).toISOString() : null,
     cpu, fields: safeFields, wifiClients, neighbors, wifiChannels, wifiSiteSurvey
   };
@@ -819,15 +891,16 @@ function normalizeWifiClients(fields) {
     const clientMatch = fullPath.match(/AssociatedDevice\.(\d+)\./);
     if (!apMatch || !clientMatch) continue;
     const key = `${apMatch[1]}:${clientMatch[1]}`;
-    if (!clients.has(key)) clients.set(key, { accessPoint: apMatch[1], mac: "", ip: null, rssi: null, downlinkRate: null, uplinkRate: null });
+    if (!clients.has(key)) clients.set(key, { accessPoint: apMatch[1], mac: "", ip: null, rssi: null, reportedSignal: null, xRssi: null, downlinkRate: null, uplinkRate: null });
     const client = clients.get(key);
     if (field === "MACAddress") client.mac = String(value);
     if (field === "IPAddress") client.ip = String(value);
-    if (field === "SignalStrength" || field === "X_RSSI") { const parsed = Number(value); client.rssi = Number.isFinite(parsed) ? parsed : null; }
+    if (field === "SignalStrength") { const parsed = Number(value); client.reportedSignal = Number.isFinite(parsed) ? parsed : null; }
+    if (field === "X_RSSI") { const parsed = Number(value); client.xRssi = Number.isFinite(parsed) && parsed >= -120 && parsed <= 0 ? parsed : null; }
     if (field === "LastDataDownlinkRate") { const parsed = Number(value); client.downlinkRate = Number.isFinite(parsed) ? parsed : null; }
     if (field === "LastDataUplinkRate") { const parsed = Number(value); client.uplinkRate = Number.isFinite(parsed) ? parsed : null; }
   }
-  return [...clients.values()].filter(client => client.mac);
+  return [...clients.values()].filter(client => client.mac).map(({ reportedSignal, xRssi, ...client }) => ({ ...client, rssi: xRssi ?? reportedSignal ?? null }));
 }
 
 function normalizeNeighbors(fields) {
@@ -880,7 +953,7 @@ async function collectCpeCpuSnapshots() {
     await captureCpeSnapshot({
       sn: detail.serial, genieacsId: detail.genieacsId, manufacturer: detail.manufacturer, model: detail.model,
       firmware: detail.firmware, hardware: detail.hardware, mac: detail.mac,
-      login: detail.login, wanIp: detail.wanIp, lastInform: detail.lastInform, online,
+      login: detail.login, wanIp: detail.wanIp, lastInform: detail.lastInform, online, uptime: detail.uptimeMetric,
       fields: detail.fields, wifiClients: detail.wifiClients, neighbors: detail.neighbors,
       wifiChannels: detail.wifiChannels, wifiSiteSurvey: detail.wifiSiteSurvey
     });
@@ -994,6 +1067,35 @@ app.get("/analytics/api/cpes/:id/history", async (request, reply) => {
   } catch (error) {
     request.log.error(error);
     return reply.code(503).send({ error: "Não foi possível carregar o histórico da CPE." });
+  }
+});
+
+app.get("/analytics/api/cpes/:id/timeline", async (request, reply) => {
+  const sn = String(request.params.id || "").trim().slice(0, 160);
+  try {
+    const result = await findUniqueCpeBySn(sn);
+    if (result.duplicate) return reply.code(409).send({ error: "SN duplicado no inventário." });
+    if (!result.document) return reply.code(404).send({ error: "CPE não encontrada por SN." });
+    if (!historyAvailable()) return reply.code(503).send({ error: "Banco PostgreSQL de histórico não configurado." });
+    return { sn, ...await getCpeTimeline(sn, 7), generatedAt: new Date().toISOString() };
+  } catch (error) {
+    request.log.error(error);
+    return reply.code(503).send({ error: "Não foi possível montar a linha do tempo da CPE." });
+  }
+});
+
+app.get("/analytics/api/cpes/:id/reboots", async (request, reply) => {
+  const sn = String(request.params.id || "").trim().slice(0, 160);
+  try {
+    const result = await findUniqueCpeBySn(sn);
+    if (result.duplicate) return reply.code(409).send({ error: "SN duplicado no inventário." });
+    if (!result.document) return reply.code(404).send({ error: "CPE não encontrada por SN." });
+    if (!historyAvailable()) return reply.code(503).send({ error: "Banco PostgreSQL de histórico não configurado." });
+    const cpe = safeCpeDetails(result.document);
+    return { sn, uptimeReported: Boolean(cpe.uptimeMetric), ...await getCpeReboots(sn, 7), generatedAt: new Date().toISOString() };
+  } catch (error) {
+    request.log.error(error);
+    return reply.code(503).send({ error: "Não foi possível carregar o histórico de reinicializações." });
   }
 });
 

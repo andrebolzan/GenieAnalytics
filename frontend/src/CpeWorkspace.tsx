@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import ReactECharts from 'echarts-for-react'
-import { ArrowDown, ArrowLeft, ArrowUp, ChevronDown, ChevronLeft, ChevronRight, Cpu, MapPinned, Search, Router, Settings2 } from 'lucide-react'
+import { Activity, ArrowDown, ArrowLeft, ArrowUp, ChevronDown, ChevronLeft, ChevronRight, Cpu, MapPinned, RotateCcw, Search, Router, Settings2 } from 'lucide-react'
 
 type CpeColumn = 'name' | 'manufacturer' | 'model' | 'firmware' | 'hardware' | 'mac' | 'login' | 'wanIp' | 'lastInform'
 type CpeRow = { id: string; name: string; title: string; subtitle: string; meta: string; manufacturer: string; model: string; serial: string; firmware: string; hardware: string; mac: string; login: string; wanIp: string; lastInform: string }
@@ -16,7 +16,7 @@ type CpeDetails = {
 type CpuSample = { timestamp: string; value: number; path?: string; parameterTimestamp?: string | null }
 type MapPoint = { id: string; label: string; manufacturer: string | null; model: string | null; latitude: number | null; longitude: number | null; cep: string; street: string; complement: string; neighborhood: string; city: string; state: string }
 type LocatedMapPoint = MapPoint & { latitude: number; longitude: number }
-type CpeTab = 'overview' | 'cpu' | 'wifi-analysis' | 'clients' | 'diagnostic' | 'history' | 'configuration' | 'logins' | 'neighbors' | 'wifi'
+type CpeTab = 'overview' | 'cpu' | 'wifi-analysis' | 'reboots' | 'timeline' | 'clients' | 'diagnostic' | 'history' | 'configuration' | 'logins' | 'neighbors' | 'wifi'
 
 type Props = { view: 'cpes' | 'map'; role: string; selectedCpeId: string; selectedCpeTab: string; mapFocusId: string; manufacturerFilterRequest?: { manufacturer: string; nonce: number } | null; onSelectCpe: (id: string) => void; onCpeTabChange: (tab: string) => void; onOpenMap: (id?: string) => void; onOpenCpe: (id: string) => void }
 
@@ -65,7 +65,7 @@ export default function CpeWorkspace({ view, role, selectedCpeId, selectedCpeTab
   const [mapError, setMapError] = useState('')
 
   useEffect(() => {
-    if (selectedCpeId && ['overview', 'cpu', 'wifi-analysis', 'clients', 'diagnostic', 'history', 'configuration', 'logins', 'neighbors', 'wifi'].includes(selectedCpeTab)) setDetailTab(selectedCpeTab as CpeTab)
+    if (selectedCpeId && ['overview', 'cpu', 'wifi-analysis', 'reboots', 'timeline', 'clients', 'diagnostic', 'history', 'configuration', 'logins', 'neighbors', 'wifi'].includes(selectedCpeTab)) setDetailTab(selectedCpeTab as CpeTab)
   }, [selectedCpeId, selectedCpeTab])
 
   useEffect(() => {
@@ -140,7 +140,7 @@ export default function CpeWorkspace({ view, role, selectedCpeId, selectedCpeTab
 
   useEffect(() => {
     if (!selectedCpeId || detailTab === 'overview' || detailTab === 'cpu' || detailTab === 'wifi-analysis') { setTabData(null); return }
-    const endpoint: Record<string, string> = { clients: 'clients', diagnostic: 'diagnostic', history: 'history', configuration: 'configuration', logins: 'logins', neighbors: 'neighbors', wifi: 'wifi' }
+    const endpoint: Record<string, string> = { reboots: 'reboots', timeline: 'timeline', clients: 'clients', diagnostic: 'diagnostic', history: 'history', configuration: 'configuration', logins: 'logins', neighbors: 'neighbors', wifi: 'wifi' }
     setTabLoading(true)
     fetch(`/analytics/api/cpes/${encodeURIComponent(selectedCpeId)}/${endpoint[detailTab]}`, { credentials: 'same-origin' })
       .then(async response => { const data = await response.json(); if (!response.ok) throw new Error(data.error || 'Não foi possível carregar esta guia.'); setTabData(data) })
@@ -217,6 +217,7 @@ export default function CpeWorkspace({ view, role, selectedCpeId, selectedCpeTab
     finally { setColumnsSaving(false) }
   }
 
+  const visibleManufacturers = useMemo(() => [...facets].sort((left, right) => right.count - left.count), [facets])
   const chartSamples = useMemo(() => cpuHistory.length ? cpuHistory : detail?.cpu?.timestamp ? [{ timestamp: detail.cpu.timestamp, value: detail.cpu.value }] : [], [cpuHistory, detail])
   const cpuOption = useMemo(() => ({
     backgroundColor: 'transparent',
@@ -228,15 +229,20 @@ export default function CpeWorkspace({ view, role, selectedCpeId, selectedCpeTab
   }), [chartSamples])
 
   if (view === 'cpes' && selectedCpeId) return <section className="page-content cpe-workspace">
-    <button className="back-link" type="button" onClick={() => { onSelectCpe(''); onCpeTabChange('overview'); setDetail(null); setDetailTab('overview') }}><ArrowLeft size={16} /> Voltar à lista de CPEs</button>
+    <div className="cpe-breadcrumbs cpe-detail-breadcrumbs"><button type="button" onClick={() => { onSelectCpe(''); onCpeTabChange('overview'); setDetail(null); setDetailTab('overview') }}>Dispositivos</button><ChevronRight size={14} /><span>Ficha da CPE</span><ChevronRight size={14} /><strong>{detail?.serial || selectedCpeId}</strong></div>
     {detailLoading && !detail && <div className="panel cpe-empty">Carregando dados atuais da CPE…</div>}
     {detailError && <div className="error-banner">{detailError}</div>}
     {detail && <>
-      <header className="page-heading cpe-identity"><div><div className="eyebrow">FICHA DO EQUIPAMENTO</div><h1>{detail.serial || detail.id}</h1><p>{detail.manufacturer || 'Fabricante não informado'} · {detail.model || 'Modelo não informado'}</p><div className="cpe-identity-facts"><span><small>FIRMWARE</small><strong>{detail.firmware || 'Não informado'}</strong></span><span><small>ÚLTIMO CONTATO</small><strong>{timeFormat(detail.lastInform)}</strong></span></div></div><button className="secondary-action" type="button" onClick={() => onOpenMap(detail.id)}><MapPinned size={16} /> Ver no mapa</button></header>
-      <div className="cpe-detail-tabs" role="tablist" aria-label="Guias da CPE">
-        <button role="tab" aria-selected={detailTab === 'overview'} className={detailTab === 'overview' ? 'selected' : ''} onClick={() => { setDetailTab('overview'); onCpeTabChange('overview') }}>Visão geral</button>
-        {([['cpu', 'CPU'], ['clients', 'Clientes'], ['wifi-analysis', 'Análise WiFi'], ['diagnostic', 'Diagnóstico'], ['history', 'Histórico'], ['configuration', 'Configuração'], ['logins', 'Logins'], ['neighbors', 'Vizinhos'], ['wifi', 'Wi-Fi']] as const).map(([id, label]) => <button key={id} role="tab" aria-selected={detailTab === id} className={detailTab === id ? 'selected' : ''} onClick={() => { setDetailTab(id); onCpeTabChange(id) }}>{label}</button>)}
-      </div>
+      <header className="page-heading cpe-identity"><div className="cpe-identity-main"><div className="eyebrow">FICHA DO EQUIPAMENTO</div><h1>{detail.serial || detail.id}</h1><p>{detail.manufacturer || 'Fabricante não informado'} · {detail.model || 'Modelo não informado'}</p><div className="cpe-identity-facts"><span><small>FIRMWARE</small><strong>{detail.firmware || 'Não informado'}</strong></span><span><small>ÚLTIMO CONTATO</small><strong>{timeFormat(detail.lastInform)}</strong></span><span><small>IP WAN</small><strong>{detail.wanIp || 'Não informado'}</strong></span><span><small>LOGIN PPPoE</small><strong>{detail.login?.value || 'Não informado'}</strong></span></div></div><button className="secondary-action" type="button" onClick={() => onOpenMap(detail.id)}><MapPinned size={16} /> Ver no mapa</button></header>
+      <div className="cpe-detail-layout">
+      <nav className="cpe-detail-tabs" role="tablist" aria-label="Guias da CPE">
+        <div className="cpe-detail-tab-group"><span>VISÃO GERAL</span><button role="tab" aria-selected={detailTab === 'overview'} className={detailTab === 'overview' ? 'selected' : ''} onClick={() => { setDetailTab('overview'); onCpeTabChange('overview') }}>Resumo do dispositivo</button></div>
+        <div className="cpe-detail-tab-group"><span>TELEMETRIA</span>{([['cpu', 'CPU'], ['wifi-analysis', 'Análise Wi-Fi']] as const).map(([id, label]) => <button key={id} role="tab" aria-selected={detailTab === id} className={detailTab === id ? 'selected' : ''} onClick={() => { setDetailTab(id); onCpeTabChange(id) }}>{label}</button>)}<button role="tab" aria-selected={detailTab === 'reboots'} className={detailTab === 'reboots' ? 'selected' : ''} onClick={() => { setDetailTab('reboots'); onCpeTabChange('reboots') }}><RotateCcw size={13} /> Reinicializações</button></div>
+        <div className="cpe-detail-tab-group"><span>REDE LOCAL</span>{([['clients', 'Clientes'], ['wifi', 'Wi-Fi'], ['neighbors', 'Vizinhos']] as const).map(([id, label]) => <button key={id} role="tab" aria-selected={detailTab === id} className={detailTab === id ? 'selected' : ''} onClick={() => { setDetailTab(id); onCpeTabChange(id) }}>{label}</button>)}</div>
+        <div className="cpe-detail-tab-group"><span>DIAGNÓSTICO</span><button role="tab" aria-selected={detailTab === 'timeline'} className={detailTab === 'timeline' ? 'selected' : ''} onClick={() => { setDetailTab('timeline'); onCpeTabChange('timeline') }}><Activity size={13} /> Linha do tempo</button></div>
+        <div className="cpe-detail-tab-group"><span>GESTÃO</span>{([['diagnostic', 'Diagnóstico'], ['history', 'Histórico'], ['configuration', 'Configuração'], ['logins', 'Logins']] as const).map(([id, label]) => <button key={id} role="tab" aria-selected={detailTab === id} className={detailTab === id ? 'selected' : ''} onClick={() => { setDetailTab(id); onCpeTabChange(id) }}>{label}</button>)}</div>
+      </nav>
+      <div className="cpe-detail-content" role="tabpanel">
       {detailTab === 'overview' ? <div className="cpe-detail-grid">
         <DetailValue label="ID GenieACS" value={detail.id} />
         <DetailValue label="Número de série" value={detail.serial} />
@@ -250,30 +256,47 @@ export default function CpeWorkspace({ view, role, selectedCpeId, selectedCpeTab
       </div> : detailTab === 'cpu' ? <section className="panel cpe-cpu-panel">
         <header className="cpe-panel-heading"><div><h2>Uso de CPU da CPE</h2><p>{detail.cpu ? `Parâmetro: ${detail.cpu.path}` : 'Este modelo não reportou um parâmetro de CPU reconhecido.'}</p></div>{detail.cpu && <strong className="cpu-current">{detail.cpu.value}%</strong>}</header>
         {detail.cpu ? <>{chartSamples.length ? <ReactECharts option={cpuOption} style={{ height: 320, width: '100%' }} /> : <div className="cpe-empty">O parâmetro de CPU foi encontrado, mas ainda não há amostra com timestamp para o gráfico.</div>}<p className="cpe-chart-note">Amostragem a cada {sampleIntervalMinutes} minutos; retenção de {retentionDays} dias. Caminho observado: {detail.cpu.path}. O valor depende do que o modelo reporta.</p></> : <div className="cpe-empty">Sem dado de CPU para desenhar o gráfico. O sistema não estima nem inventa valores.</div>}
-      </section> : detailTab === 'wifi-analysis' ? <WifiAnalysisView sn={selectedCpeId} /> : detailTab === 'clients' ? <ClientsView data={tabData} loading={tabLoading} /> : detailTab === 'configuration' ? <ConfigurationView data={tabData} loading={tabLoading} /> : detailTab === 'diagnostic' ? <DiagnosticView data={tabData} loading={tabLoading} /> : <section className="panel cpe-cpu-panel"><h2>{({ history: 'Histórico de Ciclo de Vida', logins: 'Logins associados ao SN', neighbors: 'Vizinhos reportados', wifi: 'Clientes Wi-Fi reportados' } as Record<string, string>)[detailTab]}</h2>{tabLoading ? <div className="cpe-empty">Carregando…</div> : <SafeData value={detailTab === 'history' && !tabData?.error ? tabData?.events : tabData?.items || tabData} />}</section>}
+      </section> : detailTab === 'wifi-analysis' ? <WifiAnalysisView sn={selectedCpeId} /> : detailTab === 'reboots' ? <RebootsView data={tabData} loading={tabLoading} /> : detailTab === 'timeline' ? <TimelineView data={tabData} loading={tabLoading} /> : detailTab === 'clients' ? <ClientsView data={tabData} loading={tabLoading} /> : detailTab === 'configuration' ? <ConfigurationView data={tabData} loading={tabLoading} /> : detailTab === 'diagnostic' ? <DiagnosticView data={tabData} loading={tabLoading} /> : <section className="panel cpe-cpu-panel"><h2>{({ history: 'Histórico de Ciclo de Vida', logins: 'Logins associados ao SN', neighbors: 'Vizinhos reportados', wifi: 'Clientes Wi-Fi reportados' } as Record<string, string>)[detailTab]}</h2>{tabLoading ? <div className="cpe-empty">Carregando…</div> : <SafeData value={detailTab === 'history' && !tabData?.error ? tabData?.events : tabData?.items || tabData} />}</section>}
+      </div></div>
     </>}
   </section>
 
   if (view === 'cpes') return <section className="page-content cpe-workspace">
-    <div className="page-heading"><div><div className="eyebrow">INVENTÁRIO GENIEACS</div><h1>{selectedManufacturer ? <><button className="cpe-heading-link" type="button" onClick={() => { setSelectedManufacturer(''); setSelectedModel(''); setPage(1) }}>CPEs</button><span className="cpe-heading-separator"> / </span>{selectedManufacturer}{selectedModel && <> <span className="cpe-heading-separator">/</span> {selectedModel}</>}</> : 'CPEs'}</h1><p>Explore por fabricante e modelo; abra uma CPE pelo nome para ver o detalhe.</p></div><div className="cpe-total">{numberFormat.format(list?.total ?? 0)} CPEs</div></div>
-    <div className="cpe-browser-toolbar"><form className="cpe-search" onSubmit={event => { event.preventDefault(); setPage(1); setSubmittedSearch(search) }}><Search size={17} /><input value={search} onChange={event => setSearch(event.target.value)} placeholder="Buscar ID, nome, fabricante ou modelo" /><button type="submit" disabled={listLoading}>Buscar</button></form><button className={`cpe-columns-toggle ${columnsOpen ? 'selected' : ''}`} type="button" aria-expanded={columnsOpen} onClick={() => setColumnsOpen(value => !value)}><Settings2 size={16} /> Campos da lista</button></div>
+    <div className="cpe-inventory-heading">
+      <div className="cpe-breadcrumbs"><span>Dispositivos</span><ChevronRight size={14} /><strong>Inventário</strong>{selectedManufacturer && <><ChevronRight size={14} /><span>{selectedManufacturer}</span></>}{selectedModel && <><ChevronRight size={14} /><strong>{selectedModel}</strong></>}</div>
+      <div className="cpe-title-row"><div><div className="eyebrow">INVENTÁRIO DE CPE</div><h1>Dispositivos</h1><p>Pesquise por número de série e acesse a ficha, o histórico e a telemetria de cada equipamento.</p></div><button className={`cpe-columns-toggle ${columnsOpen ? 'selected' : ''}`} type="button" aria-expanded={columnsOpen} onClick={() => setColumnsOpen(value => !value)}><Settings2 size={16} /> Colunas</button></div>
+    </div>
+    <div className="cpe-inventory-summary">
+      <article><span>Dispositivos nesta consulta</span><strong>{numberFormat.format(list?.total ?? 0)}</strong><small>{selectedManufacturer || 'Todos fabricantes'}{selectedModel ? ` · ${selectedModel}` : ''}</small></article>
+      <article><span>Fabricantes</span><strong>{numberFormat.format(facets.length)}</strong><small>Explorar por fabricante</small></article>
+      <article><span>Modelos</span><strong>{numberFormat.format(facets.reduce((total, facet) => total + facet.models.length, 0))}</strong><small>Modelos no inventário</small></article>
+      <article className="cpe-inventory-source"><span>Origem</span><strong>GenieACS</strong><small>Último Inform e dados reportados</small></article>
+    </div>
+    <section className="cpe-manufacturer-rail" aria-label="Fabricantes mais presentes"><div className="cpe-manufacturer-rail-heading"><strong>Fabricantes</strong><span>Filtrar inventário por fabricante</span></div><div className="cpe-manufacturer-rail-items"><button type="button" className={!selectedManufacturer ? 'selected' : ''} onClick={() => { setSelectedManufacturer(''); setSelectedModel(''); setPage(1) }}><strong>Todos</strong><small>{numberFormat.format(facets.reduce((total, facet) => total + facet.count, 0))} CPEs</small></button>{visibleManufacturers.slice(0, 6).map(facet => <button type="button" key={facet.name} className={selectedManufacturer === facet.name ? 'selected' : ''} onClick={() => { setSelectedManufacturer(facet.name); setSelectedModel(''); setPage(1) }}><strong>{facet.name}</strong><small>{numberFormat.format(facet.count)} CPEs · {facet.models.length} modelos</small></button>)}</div></section>
+    <div className="cpe-browser-toolbar"><form className="cpe-search" onSubmit={event => { event.preventDefault(); setPage(1); setSubmittedSearch(search) }}><Search size={17} /><input value={search} onChange={event => setSearch(event.target.value)} placeholder="Buscar número de série, fabricante ou modelo" /><button type="submit" disabled={listLoading}>{listLoading ? 'Buscando…' : 'Buscar'}</button></form><div className="cpe-gacs-filters"><label>Fabricante<select value={selectedManufacturer} onChange={event => { setSelectedManufacturer(event.target.value); setSelectedModel(''); setPage(1) }}><option value="">Todos</option>{facets.map(facet => <option key={facet.name} value={facet.name}>{facet.name}</option>)}</select></label><label>Modelo<select value={selectedModel} disabled={!selectedManufacturer} onChange={event => { setSelectedModel(event.target.value); setPage(1) }}><option value="">Todos os modelos</option>{(facets.find(facet => facet.name === selectedManufacturer)?.models || []).map(model => <option key={model.name} value={model.name}>{model.name}</option>)}</select></label></div><span className="cpe-result-count">{listLoading ? 'Consultando GenieACS…' : `${numberFormat.format(list?.items.length ?? 0)} de ${numberFormat.format(list?.total ?? 0)} nesta página`}</span></div>
     {columnsOpen && <section className="panel cpe-columns-editor"><header><div><strong>Campos e ordem</strong><span>Essa configuração fica salva no seu perfil.</span></div><button type="button" onClick={() => { setCpeColumns(defaultCpeColumns); setColumnsMessage('') }}>Restaurar padrão</button></header><div className="cpe-columns-options">{(Object.keys(cpeColumnLabels) as CpeColumn[]).map(column => <label key={column}><input type="checkbox" checked={cpeColumns.includes(column)} disabled={column === 'name'} onChange={() => toggleCpeColumn(column)} /><span>{cpeColumnLabels[column]}{column === 'name' ? ' (obrigatório)' : ''}</span></label>)}</div><div className="cpe-column-order"><strong>Ordem da tabela</strong>{cpeColumns.map((column, index) => <div key={column}><span>{index + 1}. {cpeColumnLabels[column]}</span><button type="button" aria-label={`Mover ${cpeColumnLabels[column]} para cima`} disabled={index === 0} onClick={() => moveCpeColumn(index, -1)}><ArrowUp size={14} /></button><button type="button" aria-label={`Mover ${cpeColumnLabels[column]} para baixo`} disabled={index === cpeColumns.length - 1} onClick={() => moveCpeColumn(index, 1)}><ArrowDown size={14} /></button></div>)}</div><footer>{columnsMessage && <span>{columnsMessage}</span>}<button type="button" className="cpe-columns-save" disabled={columnsSaving} onClick={() => void saveCpeColumns()}>{columnsSaving ? 'Salvando…' : 'Salvar no meu perfil'}</button></footer></section>}
     {listError && <div className="error-banner">{listError}</div>}
     <div className="cpe-browser-layout"><aside className="panel cpe-facet-nav"><header><strong>Navegar</strong><button type="button" onClick={() => { setSelectedManufacturer(''); setSelectedModel(''); setPage(1) }}>Limpar</button></header>{facetError && <p className="cpe-facet-error">{facetError}</p>}{facets.map(facet => <div className="cpe-facet-group" key={facet.name}><button type="button" className={`cpe-facet-manufacturer ${selectedManufacturer === facet.name && !selectedModel ? 'selected' : ''}`} onClick={() => { setSelectedManufacturer(facet.name); setSelectedModel(''); setPage(1) }}><span><ChevronDown size={14} />{facet.name}</span><small>{numberFormat.format(facet.count)}</small></button>{selectedManufacturer === facet.name && <div className="cpe-facet-models">{facet.models.map(item => <button type="button" className={selectedModel === item.name ? 'selected' : ''} key={item.name} onClick={() => { setSelectedModel(item.name); setPage(1) }}><span>{item.name}</span><small>{numberFormat.format(item.count)}</small></button>)}</div>}</div>)}{!facets.length && !facetError && <p className="cpe-facet-error">Carregando fabricantes…</p>}</aside>
-      <section className="panel cpe-table-panel"><div className="cpe-table-scroll"><table className="cpe-table"><thead><tr>{cpeColumns.map(column => <th key={column}>{cpeColumnLabels[column]}</th>)}</tr></thead><tbody>
-        {list?.items.map(item => <tr key={item.id}>{cpeColumns.map(column => <td key={column}>{column === 'name' ? <a className="cpe-name-link" href={`#/cpe/${encodeURIComponent(item.id)}/overview`} onClick={event => { event.preventDefault(); onSelectCpe(item.id) }}>{item.title || item.id}<ChevronRight size={14} /></a> : item[column] || <span className="cpe-field-empty">—</span>}</td>)}</tr>)}
+      <section className="panel cpe-table-panel"><div className="cpe-table-scroll"><table className="cpe-table"><thead><tr>{cpeColumns.map(column => <th key={column} data-column={column}>{cpeColumnLabels[column]}</th>)}</tr></thead><tbody>
+        {list?.items.map(item => <tr key={item.id}>{cpeColumns.map(column => <td key={column} data-label={cpeColumnLabels[column]}>{column === 'name' ? <a className="cpe-name-link" href={`#/cpe/${encodeURIComponent(item.id)}/overview`} onClick={event => { event.preventDefault(); onSelectCpe(item.id) }}><span><strong>{item.name || item.title || item.id}</strong><small>{[item.manufacturer, item.model].filter(Boolean).join(' · ') || 'Modelo não informado'} · SN {item.serial || item.id}</small></span><ChevronRight size={15} /></a> : column === 'lastInform' && item[column] ? <time dateTime={item[column]} title={new Date(item[column]).toLocaleString('pt-BR')}>{new Date(item[column]).toLocaleString('pt-BR')}</time> : item[column] || <span className="cpe-field-empty">Não informado</span>}</td>)}</tr>)}
         {!listLoading && list?.items.length === 0 && <tr><td colSpan={cpeColumns.length} className="cpe-empty">Nenhuma CPE encontrada para estes filtros.</td></tr>}
         {listLoading && !list && <tr><td colSpan={cpeColumns.length} className="cpe-empty">Carregando CPEs…</td></tr>}
       </tbody></table></div><footer className="cpe-pagination"><span>Página {list?.page ?? page} de {Math.max(1, list?.pages ?? 1)}</span><div><button disabled={listLoading || !list || page <= 1} onClick={() => setPage(value => value - 1)}><ChevronLeft size={16} /> Anterior</button><button disabled={listLoading || !list || page >= list.pages} onClick={() => setPage(value => value + 1)}>Próxima <ChevronRight size={16} /></button></div></footer></section></div>
   </section>
 
   return <section className="page-content cpe-workspace">
-    <div className="page-heading"><div><div className="eyebrow">AMBIENTE DAS CPEs</div><h1>Mapa</h1><p>Localizações encontradas nos parâmetros reportados pelas CPEs.</p></div><MapPinned size={25} /></div>
+    <div className="cpe-inventory-heading"><div className="cpe-breadcrumbs"><span>Locais</span><ChevronRight size={14} /><strong>Mapa de CPEs</strong></div><div className="page-heading map-page-heading"><div><div className="eyebrow">LOCALIZAÇÃO DE EQUIPAMENTOS</div><h1>Mapa</h1><p>Localize CPEs cadastradas e mantenha o endereço e as coordenadas de instalação.</p></div><MapPinned size={24} /></div></div>
+    {!mapLoading && !mapError && <div className="map-summary">
+      <article><span>Localizações no mapa</span><strong>{numberFormat.format(mapPoints.length)}</strong><small>Coordenadas cadastradas</small></article>
+      <article><span>Sem coordenadas</span><strong>{numberFormat.format(Math.max(0, mapCpes.length - mapPoints.length))}</strong><small>Podem ser cadastradas manualmente</small></article>
+      <article><span>Inventário</span><strong>{numberFormat.format(mapCpes.length)}</strong><small>CPEs disponíveis para associação</small></article>
+      {mapCanWrite && <button type="button" className="map-add-location" onClick={() => document.getElementById('map-registration')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}><MapPinned size={16} /> Cadastrar localização</button>}
+    </div>}
     {mapError && <div className="error-banner">{mapError}</div>}
     {mapLoading && <div className="panel cpe-empty">Consultando localizações reportadas…</div>}
-    {!mapLoading && !mapError && mapPoints.length === 0 && <div className="panel cpe-empty map-empty"><MapPinned size={28} /><strong>Nenhuma localização cadastrada</strong><span>Busque o endereço pelo CEP e cadastre manualmente as coordenadas exatas da instalação.</span></div>}
+    {!mapLoading && !mapError && mapPoints.length === 0 && <div className="panel cpe-empty map-empty"><MapPinned size={28} /><strong>Nenhuma CPE tem coordenadas</strong><span>O mapa passa a mostrar os equipamentos após cadastrar latitude e longitude. O CEP ajuda a preencher o endereço, mas não substitui a posição exata da instalação.</span>{mapCanWrite && <button type="button" onClick={() => document.getElementById('map-registration')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}>Começar cadastro</button>}</div>}
     {!mapLoading && mapPoints.length > 0 && <MapView points={mapPoints.filter((point): point is LocatedMapPoint => point.latitude !== null && point.longitude !== null)} focusId={mapFocusId} onSelect={onOpenCpe} />}
-    {mapCanWrite && !mapLoading && <form className="panel map-registration" onSubmit={saveLocation}>
+    {mapCanWrite && !mapLoading && <form id="map-registration" className="panel map-registration" onSubmit={saveLocation}>
       <header><div><h2>Cadastro manual da localização da CPE</h2><p>O CEP preenche o endereço. As coordenadas devem ser conferidas no ponto exato da instalação.</p></div></header>
       <label>CPE<select required value={mapCpeId} onChange={event => setMapCpeId(event.target.value)}><option value="">Selecione a CPE</option>{mapCpes.map(item => <option key={item.id} value={item.id}>{item.label} · {item.manufacturer || 'Fabricante'} {item.model || ''}</option>)}</select></label>
       <div className="map-cep-row"><label>CEP<input value={cep} onChange={event => setCep(event.target.value)} inputMode="numeric" maxLength={9} placeholder="00000-000" /></label><button type="button" disabled={cepLoading} onClick={() => void lookupCep()}>{cepLoading ? 'Consultando…' : 'Consultar CEP'}</button></div>
@@ -407,6 +430,74 @@ function DiagnosticView({ data, loading }: { data: { status?: string; ageMinutes
 
 function DetailValue({ label, value }: { label: string; value: string | number | null }) {
   return <article className="panel cpe-detail-value"><span>{label}</span><strong>{value == null || value === '' ? 'Não reportado' : String(value)}</strong></article>
+}
+
+type RebootRecord = { detectedAt: string; previousUptimeSeconds: number | string; uptimeSeconds: number | string; droppedSeconds: number | string; parameterPath: string }
+type RebootsData = { error?: string; count?: number; periodDays?: number; uptimeReported?: boolean; latestUptimeSeconds?: number | null; latestSampleAt?: string | null; sampleIntervalMinutes?: number; parameterPath?: string | null; items?: RebootRecord[] }
+
+function uptimeLabel(input: number | string | null | undefined) {
+  const seconds = Number(input)
+  if (!Number.isFinite(seconds) || seconds < 0) return 'Não informado'
+  const days = Math.floor(seconds / 86400)
+  const hours = Math.floor((seconds % 86400) / 3600)
+  const minutes = Math.floor((seconds % 3600) / 60)
+  return [days ? `${days} d` : '', hours ? `${hours} h` : '', `${minutes} min`].filter(Boolean).join(' ')
+}
+
+function RebootsView({ data, loading }: { data: RebootsData | null; loading: boolean }) {
+  if (loading) return <div className="panel cpe-empty">Consultando amostras de uptime no PostgreSQL…</div>
+  if (data?.error) return <div className="error-banner">{data.error}</div>
+
+  const intervalMinutes = data?.sampleIntervalMinutes ?? 50
+  const sampleTime = data?.latestSampleAt ? new Date(data.latestSampleAt).getTime() : NaN
+  const freshSample = Number.isFinite(sampleTime) && Date.now() - sampleTime <= intervalMinutes * 3 * 60000
+  const items = data?.items || []
+
+  return <section className="panel cpe-cpu-panel reboot-history-panel">
+    <header className="cpe-panel-heading"><div><h2>Reinicializações detectadas</h2><p>Eventos inferidos por queda do uptime entre duas amostras recentes. A primeira amostra cria a referência e não conta como reboot.</p></div><strong className="reboot-count">{numberFormat.format(data?.count ?? 0)}<small>últimos {data?.periodDays ?? 7} dias</small></strong></header>
+    <div className="reboot-summary-grid">
+      <article><span>Intervalo de coleta</span><strong>{intervalMinutes} min</strong></article>
+      <article><span>Último uptime medido</span><strong>{freshSample ? uptimeLabel(data?.latestUptimeSeconds) : 'Aguardando amostra recente'}</strong></article>
+      <article><span>Última amostra</span><strong>{freshSample ? timeFormat(data?.latestSampleAt || null) : '—'}</strong></article>
+    </div>
+    {!freshSample && !data?.latestSampleAt && !data?.uptimeReported && <div className="cpe-empty reboot-empty">Este modelo ainda não reportou um parâmetro UpTime reconhecido. Sem esse valor não é possível detectar reinicializações.</div>}
+    {!freshSample && (data?.latestSampleAt || data?.uptimeReported) && <div className="cpe-empty reboot-empty">Aguardando uma amostra recente de uptime. A detecção continua após a próxima coleta válida, a cada {intervalMinutes} minutos.</div>}
+    {freshSample && items.length === 0 && <div className="cpe-empty reboot-empty">Nenhuma queda de uptime foi detectada nos últimos {data?.periodDays ?? 7} dias.</div>}
+    {items.length > 0 && <ol className="reboot-timeline">{items.map((item, index) => <li key={`${item.detectedAt}-${index}`}><span className="reboot-timeline-marker"><RotateCcw size={14} /></span><div><time dateTime={item.detectedAt}>{timeFormat(item.detectedAt)}</time><strong>Queda de uptime detectada</strong><p>De {uptimeLabel(item.previousUptimeSeconds)} para {uptimeLabel(item.uptimeSeconds)}. Parâmetro: {item.parameterPath}</p></div><small>queda de {uptimeLabel(item.droppedSeconds)}</small></li>)}</ol>}
+  </section>
+}
+
+type TimelineRecord = { occurredAt: string; eventType: string; category: string; details?: Record<string, unknown> | null }
+type TimelineData = { error?: string; periodDays?: number; items?: TimelineRecord[] }
+
+const timelineTitles: Record<string, string> = {
+  first_seen: 'Primeira aparição', mac_changed: 'MAC alterado', firmware_changed: 'Firmware alterado',
+  login_changed: 'Login alterado', went_offline: 'CPE ficou offline', returned: 'CPE retornou à comunicação',
+  abandoned: 'CPE marcada como abandonada', archived: 'CPE arquivada', missing_from_inventory: 'CPE ausente do inventário',
+  parameter_changed: 'Parâmetro alterado', wifi_channel_changed: 'Configuração de canal Wi-Fi alterada',
+  reboot_detected: 'Reinicialização detectada'
+}
+
+function timelineDetail(item: TimelineRecord) {
+  const details = item.details || {}
+  const show = (value: unknown) => value == null || value === '' ? 'não informado' : typeof value === 'object' ? JSON.stringify(value) : String(value)
+  if (item.eventType === 'parameter_changed') return `${show(details.fieldPath)}: ${show(details.oldValue)} → ${show(details.newValue)}`
+  if (item.eventType === 'wifi_channel_changed') return `Rádio ${show(details.radioIndex)} · canal ${show(details.channel)}${details.bandwidth == null ? '' : ` · largura ${show(details.bandwidth)} MHz`}`
+  if (item.eventType === 'reboot_detected') return `Uptime caiu de ${uptimeLabel(show(details.previousUptimeSeconds))} para ${uptimeLabel(show(details.uptimeSeconds))}${details.parameterPath ? ` · ${show(details.parameterPath)}` : ''}`
+  if (details.from !== undefined || details.to !== undefined) return `De ${show(details.from)} para ${show(details.to)}`
+  if (details.days !== undefined) return `Limite observado: ${show(details.days)} dias`
+  if (item.eventType === 'first_seen') return 'A CPE passou a ser acompanhada pelo Analytics.'
+  return Object.entries(details).map(([key, value]) => `${key}: ${show(value)}`).join(' · ') || 'Sem detalhe adicional reportado.'
+}
+
+function TimelineView({ data, loading }: { data: TimelineData | null; loading: boolean }) {
+  if (loading) return <div className="panel cpe-empty">Montando eventos de ciclo de vida e diagnóstico…</div>
+  if (data?.error) return <div className="error-banner">{data.error}</div>
+  const items = data?.items || []
+  return <section className="panel cpe-cpu-panel diagnostic-timeline-panel">
+    <header className="cpe-panel-heading"><div><h2>Linha do tempo da CPE</h2><p>Eventos de ciclo de vida, alterações técnicas, canal Wi-Fi e reinicializações.</p></div><strong>{data?.periodDays ?? 7}<small> dias</small></strong></header>
+    {!items.length ? <div className="cpe-empty">Sem eventos observados nos últimos {data?.periodDays ?? 7} dias.</div> : <ol className="diagnostic-timeline">{items.map((item, index) => <li key={`${item.eventType}-${item.occurredAt}-${index}`}><span className={`timeline-category timeline-${item.category}`}>{item.category === 'lifecycle' ? 'CICLO DE VIDA' : item.category === 'configuration' ? 'CONFIGURAÇÃO' : item.category === 'wifi' ? 'WI-FI' : 'TELEMETRIA'}</span><div><time dateTime={item.occurredAt}>{timeFormat(item.occurredAt)}</time><strong>{timelineTitles[item.eventType] || item.eventType}</strong><p>{timelineDetail(item)}</p></div></li>)}</ol>}
+  </section>
 }
 
 function SafeData({ value }: { value: any }) {

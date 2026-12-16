@@ -3,7 +3,7 @@ import ReactECharts from 'echarts-for-react'
 import {
   Activity, AlertTriangle, CheckCircle2, ChevronRight,
   CircleHelp, Database, FileBarChart2, LayoutDashboard, RefreshCw,
-  Search, Server, Settings2, ShieldCheck, UserRound, X, Wifi, Zap, MapPinned, Router
+  Search, Server, Settings2, ShieldCheck, UserRound, X, Wifi, Zap, MapPinned, Router, LogOut
 } from 'lucide-react'
 import type { EChartsOption } from 'echarts'
 import './App.css'
@@ -45,6 +45,9 @@ type Quality = {
 }
 
 type LifecycleSummary = { tracked: number; online: number; abandoned: number; archived: number; new_24h: number; returned_7d: number; abandonmentDays: number; archiveDays: number }
+type CpeStabilitySummary = { uptimeTracked: number; averageUptimeSeconds: number | null; rebootCount7d: number; devicesRebooted7d: number; modelsWithMostReboots: { manufacturer: string; model: string; rebootCount: number; devices: number }[]; sampleIntervalMinutes: number }
+type CpeWifiSummary = { clientsObserved: number; clientsWithRssiDbm: number; averageRssiDbm: number | null; cpesWithWifiClients: number; weakSignalClients: number; observationWindowMinutes: number }
+type FirmwareCompliance = { totalModels: number; configuredModels: number; configuredDevices: number; compliantDevices: number; nonCompliantDevices: number; compliancePercent: number | null; models: { manufacturer: string; model: string; devices: number; versions: { firmware: string; devices: number }[]; recommendedFirmware: string; compliantDevices: number }[] }
 
 type SystemMetrics = {
   collectedAt: string
@@ -67,8 +70,15 @@ type InventoryList = {
 }
 
 const numberFormat = new Intl.NumberFormat('pt-BR')
+const uptimeFormat = (value: number | null | undefined) => {
+  if (value == null || !Number.isFinite(Number(value))) return 'Sem amostras'
+  const seconds = Math.max(0, Math.round(Number(value)))
+  const days = Math.floor(seconds / 86400)
+  const hours = Math.floor((seconds % 86400) / 3600)
+  return days ? `${days} d ${hours} h` : `${hours} h ${Math.floor((seconds % 3600) / 60)} min`
+}
 const inventoryTitles: Record<InventoryKind, string> = { devices: 'Lista de CPEs', tasks: 'Lista de Tasks', faults: 'Lista de Faults', virtualParameters: 'Lista de Virtual Parameters' }
-const cpeTabs = new Set(['overview', 'cpu', 'wifi-analysis', 'clients', 'diagnostic', 'history', 'configuration', 'logins', 'neighbors', 'wifi'])
+const cpeTabs = new Set(['overview', 'cpu', 'wifi-analysis', 'reboots', 'timeline', 'clients', 'diagnostic', 'history', 'configuration', 'logins', 'neighbors', 'wifi'])
 
 function parseAnalyticsHash(hash: string) {
   const parts = hash.replace(/^#\/?/, '').split('/').filter(Boolean)
@@ -93,6 +103,9 @@ function App() {
   const [distribution, setDistribution] = useState<Distribution | null>(null)
   const [quality, setQuality] = useState<Quality | null>(null)
   const [lifecycleSummary, setLifecycleSummary] = useState<LifecycleSummary | null>(null)
+  const [stabilitySummary, setStabilitySummary] = useState<CpeStabilitySummary | null>(null)
+  const [wifiSummary, setWifiSummary] = useState<CpeWifiSummary | null>(null)
+  const [firmwareCompliance, setFirmwareCompliance] = useState<FirmwareCompliance | null>(null)
   const [systemMetrics, setSystemMetrics] = useState<SystemMetrics | null>(null)
   const [systemHistory, setSystemHistory] = useState<{ time: string; cpu: number | null; ram: number }[]>([])
   const [inventoryDialog, setInventoryDialog] = useState<{ kind: InventoryKind; title: string } | null>(() => initialRoute.inventoryKind ? { kind: initialRoute.inventoryKind, title: inventoryTitles[initialRoute.inventoryKind] } : null)
@@ -169,13 +182,16 @@ function App() {
         fetch('/analytics/api/data-quality'),
         fetch('/analytics/api/inventory/devices?page=1&limit=1&search='),
         fetch('/analytics/api/cpes/lifecycle-summary'),
+        fetch('/analytics/api/cpes/stability-summary'),
+        fetch('/analytics/api/cpes/wifi-summary'),
+        fetch('/analytics/api/cpes/firmware-compliance'),
       ])
 
       if (responses.some((response) => !response.ok)) {
         throw new Error('A API retornou uma resposta inválida.')
       }
 
-      const [overviewData, distributionData, qualityData, cpeInventoryData, lifecycleData] = await Promise.all(
+      const [overviewData, distributionData, qualityData, cpeInventoryData, lifecycleData, stabilityData, wifiData, firmwareData] = await Promise.all(
         responses.map((response) => response.json())
       )
 
@@ -184,6 +200,9 @@ function App() {
       setQuality(qualityData)
       setCpeInventoryCount(cpeInventoryData.total)
       setLifecycleSummary(lifecycleData)
+      setStabilitySummary(stabilityData)
+      setWifiSummary(wifiData)
+      setFirmwareCompliance(firmwareData)
       setLastUpdate(new Date())
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Falha ao consultar a API.')
@@ -330,6 +349,10 @@ function App() {
     }
   }
 
+  const chartTextColor = theme === 'netbox' ? '#a5b7c7' : theme === 'gacs' ? '#9bbcc2' : '#8da79a'
+  const chartAxisColor = theme === 'netbox' ? '#91a4b5' : theme === 'gacs' ? '#83a8af' : '#789489'
+  const chartGridColor = theme === 'netbox' ? '#2b3c4b' : theme === 'gacs' ? '#1c4652' : '#172820'
+
   const manufacturerOption = useMemo<EChartsOption>(() => ({
     backgroundColor: 'transparent',
     tooltip: { trigger: 'item', formatter: '{b}<br/>{c} CPEs ({d}%)' },
@@ -337,7 +360,7 @@ function App() {
       orient: 'vertical',
       right: 4,
       top: 'middle',
-      textStyle: { color: theme === 'netbox' ? '#52697b' : '#a9a5b8', fontSize: 11 },
+      textStyle: { color: chartTextColor, fontSize: 11 },
       itemWidth: 9,
       itemHeight: 9,
     },
@@ -345,8 +368,9 @@ function App() {
       type: 'pie',
       radius: ['48%', '72%'],
       center: ['34%', '50%'],
+      cursor: 'pointer',
       avoidLabelOverlap: true,
-      itemStyle: { borderColor: theme === 'netbox' ? '#fff' : theme === 'gacs' ? '#0d2530' : '#171522', borderWidth: 3, borderRadius: 5 },
+      itemStyle: { borderColor: theme === 'netbox' ? '#172431' : theme === 'gacs' ? '#0d2530' : '#050708', borderWidth: 3, borderRadius: 5 },
       label: { show: false },
       emphasis: { label: { show: true, color: '#fff', fontSize: 13, fontWeight: 'bold' } },
       data: (distribution?.manufacturers ?? []).map((item) => ({
@@ -354,22 +378,24 @@ function App() {
         value: item.devices,
       })),
     }],
-    color: ['#a78bfa', '#7c3aed', '#c084fc', '#6366f1', '#8b5cf6', '#d946ef', '#4f46e5', '#9333ea'],
-  }), [distribution, theme])
+    color: theme === 'current'
+      ? ['#a7ff5d', '#45f4bc', '#3bbdf4', '#dafb5a', '#9e71ff', '#ff5f9e', '#ffc857', '#5ce1e6']
+      : ['#a78bfa', '#7c3aed', '#c084fc', '#6366f1', '#8b5cf6', '#d946ef', '#4f46e5', '#9333ea'],
+  }), [distribution, theme, chartTextColor])
 
   const systemOption = useMemo<EChartsOption>(() => ({
     backgroundColor: 'transparent',
-    color: ['#a78bfa', '#38bdf8'],
+    color: theme === 'current' ? ['#45f4bc', '#3bbdf4'] : theme === 'netbox' ? ['#47b7f0', '#7fd39a'] : ['#a78bfa', '#38bdf8'],
     grid: { left: 42, right: 18, top: 18, bottom: 30 },
     tooltip: { trigger: 'axis', valueFormatter: (value: unknown) => `${Number(value).toFixed(1)}%` },
-    legend: { top: 0, right: 8, textStyle: { color: theme === 'netbox' ? '#52697b' : '#a9a5b8', fontSize: 10 } },
-    xAxis: { type: 'category', boundaryGap: false, data: systemHistory.map(item => item.time), axisLabel: { color: theme === 'netbox' ? '#65798a' : '#858197', fontSize: 9 }, axisLine: { lineStyle: { color: theme === 'netbox' ? '#cbd6de' : '#393446' } } },
-    yAxis: { type: 'value', min: 0, max: 100, axisLabel: { color: theme === 'netbox' ? '#65798a' : '#858197', fontSize: 9, formatter: '{value}%' }, splitLine: { lineStyle: { color: theme === 'netbox' ? '#e1e7ec' : '#292638' } } },
+    legend: { top: 0, right: 8, textStyle: { color: chartTextColor, fontSize: 10 } },
+    xAxis: { type: 'category', boundaryGap: false, data: systemHistory.map(item => item.time), axisLabel: { color: chartAxisColor, fontSize: 9 }, axisLine: { lineStyle: { color: chartGridColor } } },
+    yAxis: { type: 'value', min: 0, max: 100, axisLabel: { color: chartAxisColor, fontSize: 9, formatter: '{value}%' }, splitLine: { lineStyle: { color: chartGridColor } } },
     series: [
       { name: 'CPU do servidor', type: 'line', smooth: false, showSymbol: false, connectNulls: false, data: systemHistory.map(item => item.cpu), areaStyle: { opacity: .08 } },
       { name: 'RAM do servidor', type: 'line', smooth: false, showSymbol: false, data: systemHistory.map(item => item.ram), areaStyle: { opacity: .06 } },
     ],
-  }), [systemHistory, theme])
+  }), [systemHistory, theme, chartTextColor, chartAxisColor, chartGridColor])
 
   const topManufacturers = (distribution?.manufacturers ?? []).slice(0, 5)
 
@@ -381,13 +407,13 @@ function App() {
       tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
       xAxis: {
         type: 'value',
-        axisLabel: { color: theme === 'netbox' ? '#65798a' : '#858197', fontSize: 10 },
-        splitLine: { lineStyle: { color: theme === 'netbox' ? '#e1e7ec' : '#292638' } },
+        axisLabel: { color: chartAxisColor, fontSize: 10 },
+        splitLine: { lineStyle: { color: chartGridColor } },
       },
       yAxis: {
         type: 'category',
         data: items.map((item) => item._id.model),
-        axisLabel: { color: theme === 'netbox' ? '#52697b' : '#c5c0d2', fontSize: 10, width: 145, overflow: 'truncate' },
+        axisLabel: { color: chartTextColor, fontSize: 10, width: 145, overflow: 'truncate' },
         axisLine: { show: false },
         axisTick: { show: false },
       },
@@ -396,15 +422,15 @@ function App() {
         data: items.map((item) => item.devices),
         barWidth: 13,
         showBackground: true,
-        backgroundStyle: { color: theme === 'netbox' ? '#edf1f4' : '#242132', borderRadius: 5 },
+        backgroundStyle: { color: chartGridColor, borderRadius: 5 },
         itemStyle: {
-          color: '#9870ed',
+          color: theme === 'current' ? '#45f4bc' : theme === 'netbox' ? '#47b7f0' : '#9870ed',
           borderRadius: [0, 5, 5, 0],
         },
-        label: { show: true, position: 'right', color: theme === 'netbox' ? '#52697b' : '#c9c3d8', fontSize: 10 },
+        label: { show: true, position: 'right', color: chartTextColor, fontSize: 10 },
       }],
     }
-  }, [distribution, theme])
+  }, [distribution, theme, chartAxisColor, chartGridColor, chartTextColor])
 
   const firmwareOption = useMemo<EChartsOption>(() => {
     const items = (distribution?.firmware ?? []).slice(0, 8).reverse()
@@ -414,13 +440,13 @@ function App() {
       tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
       xAxis: {
         type: 'value',
-        axisLabel: { color: theme === 'netbox' ? '#65798a' : '#858197', fontSize: 10 },
-        splitLine: { lineStyle: { color: theme === 'netbox' ? '#e1e7ec' : '#292638' } },
+        axisLabel: { color: chartAxisColor, fontSize: 10 },
+        splitLine: { lineStyle: { color: chartGridColor } },
       },
       yAxis: {
         type: 'category',
         data: items.map((item) => item._id),
-        axisLabel: { color: theme === 'netbox' ? '#52697b' : '#c5c0d2', fontSize: 10 },
+        axisLabel: { color: chartTextColor, fontSize: 10 },
         axisLine: { show: false },
         axisTick: { show: false },
       },
@@ -428,16 +454,15 @@ function App() {
         type: 'bar',
         data: items.map((item) => item.devices),
         barWidth: 12,
-        itemStyle: { color: '#6475d9', borderRadius: [0, 5, 5, 0] },
-        label: { show: true, position: 'right', color: theme === 'netbox' ? '#52697b' : '#c9c3d8', fontSize: 10 },
+        itemStyle: { color: theme === 'current' ? '#a7ff5d' : theme === 'netbox' ? '#68c7ee' : '#6475d9', borderRadius: [0, 5, 5, 0] },
+        label: { show: true, position: 'right', color: chartTextColor, fontSize: 10 },
       }],
     }
-  }, [distribution, theme])
+  }, [distribution, theme, chartAxisColor, chartGridColor, chartTextColor])
 
   const total = quality?.quality.total ?? 0
   const identified = quality?.quality.firmwareIdentified ?? 0
   const qualityPercent = total ? Math.round((identified / total) * 100) : 0
-
   const updatedLabel = lastUpdate
     ? lastUpdate.toLocaleTimeString('pt-BR', { timeZone: timezone })
     : 'Aguardando consulta'
@@ -500,10 +525,11 @@ function App() {
           <div className="gacs-account-nav">
             <button className="nav-item profile-link" onClick={() => { setProfileOpen(true); setProfileError(''); setProfileMessage('') }}><UserRound size={16} /> {username}</button>
             {role === 'admin' && <button className="nav-item profile-link" onClick={() => setAdminOpen(true)}><Settings2 size={16} /> Administração</button>}
+            <button className="nav-item profile-link" onClick={() => void logout()}><LogOut size={16} /> Sair</button>
           </div>
         </> : <>
           <div className="side-label">MONITORAMENTO</div>
-          <nav className="side-nav">
+          <nav className="side-nav gaos-navigation">
             <button className={`nav-item ${activePage === 'dashboard' ? 'active' : ''}`} onClick={() => setActivePage('dashboard')}><LayoutDashboard size={17} /> Painel CPE</button>
             <button className={`nav-item ${activePage === 'cpes' ? 'active' : ''}`} onClick={() => { setSelectedCpeId(''); setManufacturerFilterRequest({ manufacturer: '', nonce: Date.now() }); setActivePage('cpes') }}><Router size={17} /> CPEs</button>
             <button className={`nav-item ${activePage === 'inventory' && inventoryDialog?.kind === 'tasks' ? 'active' : ''}`} onClick={() => openInventoryList('tasks', 'Lista de Tasks')}><Server size={17} /> Tasks</button>
@@ -524,7 +550,7 @@ function App() {
               <small>MongoDB · read-only</small>
             </div>
           </div>
-          <div className="version">{appName} · v0.10.0-preview</div>
+          <div className="version">{appName} · v0.9.0-preview</div>
           <button className="logout-button" onClick={() => void logout()}>
             Sair
           </button>
@@ -539,6 +565,11 @@ function App() {
               {([['current', 'Atual'], ['netbox', 'NetBox'], ['gacs', 'GACS']] as const).map(([id, label]) => <button key={id} type="button" aria-pressed={theme === id} className={theme === id ? 'selected' : ''} onClick={() => setTheme(id)}>{label}</button>)}
             </div>
             <span className="live-status"><span /> SISTEMA ONLINE</span>
+            <div className="mobile-account-actions" aria-label="Conta">
+              <button type="button" title="Meu perfil" aria-label="Meu perfil" onClick={() => { setProfileOpen(true); setProfileError(''); setProfileMessage('') }}><UserRound size={16} /></button>
+              {role === 'admin' && <button type="button" title="Administração" aria-label="Administração" onClick={() => setAdminOpen(true)}><Settings2 size={16} /></button>}
+              <button type="button" title="Sair" aria-label="Sair" onClick={() => void logout()}><LogOut size={16} /></button>
+            </div>
             <button className="refresh-button" onClick={() => activePage === 'inventory' && inventoryDialog ? void loadInventoryList(inventoryDialog.kind, inventoryList?.page ?? 1, inventorySearch) : void loadDashboard()} disabled={loading || inventoryLoading}>
               <RefreshCw size={15} className={loading || inventoryLoading ? 'spin' : ''} />
               {loading || inventoryLoading ? 'Atualizando' : 'Atualizar'}
@@ -567,17 +598,15 @@ function App() {
             </div>
           )}
 
-          <div className="section-caption"><span>INVENTÁRIO</span><i /></div>
-          <div className="dashboard-kpis">
-            <StatCard className="stat-card-primary" icon={<Wifi />} label="CPEs identificadas" value={cpeInventoryCount} accent="purple" loading={loading} detail="SN válido · abrir inventário" onClick={() => openInventoryList('devices', 'Lista de CPEs')} />
-            <div className="dashboard-secondary-kpis">
-              <StatCard className="stat-card-compact" icon={<Server />} label="Tasks" value={overview?.inventory.tasks} accent="blue" loading={loading} detail="Ver lista" onClick={() => openInventoryList('tasks', 'Lista de Tasks')} />
-              <StatCard className="stat-card-compact" icon={<AlertTriangle />} label="Faults" value={overview?.inventory.faults} accent="orange" loading={loading} detail="Ver lista" onClick={() => openInventoryList('faults', 'Lista de Faults')} />
-              <StatCard className="stat-card-compact" icon={<Zap />} label="Virtual Parameters" value={overview?.inventory.virtualParameters} accent="pink" loading={loading} detail="Ver lista" onClick={() => openInventoryList('virtualParameters', 'Lista de Virtual Parameters')} />
-            </div>
+          <div className="section-caption gaos-section-caption"><span>INVENTÁRIO</span><i /></div>
+          <div className="dashboard-kpis gaos-kpi-grid">
+            <StatCard className="stat-card-devices" icon={<Wifi />} label="CPEs identificadas" value={cpeInventoryCount} accent="purple" loading={loading} detail="Abrir inventário" onClick={() => { setSelectedCpeId(''); setManufacturerFilterRequest({ manufacturer: '', nonce: Date.now() }); setActivePage('cpes') }} />
+            <StatCard icon={<Server />} label="Tasks" value={overview?.inventory.tasks} accent="blue" loading={loading} detail="Ver fila GenieACS" onClick={() => openInventoryList('tasks', 'Lista de Tasks')} />
+            <StatCard icon={<AlertTriangle />} label="Faults" value={overview?.inventory.faults} accent="orange" loading={loading} detail="Ver falhas reportadas" onClick={() => openInventoryList('faults', 'Lista de Faults')} />
+            <StatCard icon={<Zap />} label="Virtual Parameters" value={overview?.inventory.virtualParameters} accent="pink" loading={loading} detail="Ver parâmetros virtuais" onClick={() => openInventoryList('virtualParameters', 'Lista de Virtual Parameters')} />
           </div>
 
-          <section className="lifecycle-summary" aria-label="Resumo do ciclo de vida das CPEs">
+          <section className="lifecycle-summary gaos-lifecycle" aria-label="Resumo do ciclo de vida das CPEs">
             <div className="section-caption"><span>CICLO DE VIDA DAS CPEs</span><i /></div>
             <div className="lifecycle-summary-grid">
               <LifecycleMetric label="Online pelo último Inform" value={lifecycleSummary?.online} detail={`de ${numberFormat.format(lifecycleSummary?.tracked ?? 0)} acompanhadas`} tone="online" loading={loading} />
@@ -589,7 +618,30 @@ function App() {
             <p className="lifecycle-summary-note">Resumo calculado do histórico PostgreSQL. A classificação depende dos Inform recebidos pela CPE e da coleta read-only do inventário.</p>
           </section>
 
-          <div className="charts-grid" id="manufacturers">
+          <section className="panel stability-panel" aria-label="Estabilidade global do parque de CPEs">
+            <PanelHeader title="Estabilidade do parque" subtitle="Uptime reportado e reinicializações detectadas nos últimos 7 dias" />
+            <div className="stability-kpis">
+              <article><span>Uptime médio recente</span><strong>{uptimeFormat(stabilitySummary?.averageUptimeSeconds)}</strong><small>{numberFormat.format(stabilitySummary?.uptimeTracked ?? 0)} CPEs com amostra válida</small></article>
+              <article><span>Reinicializações detectadas</span><strong>{numberFormat.format(stabilitySummary?.rebootCount7d ?? 0)}</strong><small>Em {numberFormat.format(stabilitySummary?.devicesRebooted7d ?? 0)} CPEs nos últimos 7 dias</small></article>
+            </div>
+            <div className="stability-models">
+              <h3>Fabricantes e modelos com mais reinicializações</h3>
+              {stabilitySummary?.modelsWithMostReboots.length ? <div className="stability-model-table"><div className="stability-model-row stability-model-head"><span>Fabricante / modelo</span><span>CPEs</span><span>Reboots</span></div>{stabilitySummary.modelsWithMostReboots.map(item => <div className="stability-model-row" key={`${item.manufacturer}-${item.model}`}><span><strong>{item.model}</strong><small>{item.manufacturer}</small></span><span>{numberFormat.format(item.devices)}</span><strong>{numberFormat.format(item.rebootCount)}</strong></div>)}</div> : <p className="stability-empty">Nenhuma reinicialização foi detectada no período. A comparação começa quando houver duas amostras recentes de uptime por CPE.</p>}
+            </div>
+            <p className="stability-note">Amostragem a cada {stabilitySummary?.sampleIntervalMinutes ?? 50} minutos. O resultado usa somente o uptime informado pela CPE; modelos sem esse parâmetro ficam fora do uptime médio e não recebem eventos estimados.</p>
+          </section>
+
+          <section className="panel wifi-park-panel" aria-label="Qualidade global do Wi-Fi">
+            <PanelHeader title="Sinal Wi-Fi do parque" subtitle={`Clientes Wi-Fi observados nos últimos ${wifiSummary?.observationWindowMinutes ?? 100} minutos`} />
+            <div className="wifi-park-kpis">
+              <article><span>RSSI médio</span><strong>{wifiSummary?.averageRssiDbm == null ? 'Sem amostras dBm' : `${numberFormat.format(wifiSummary.averageRssiDbm)} dBm`}</strong><small>{numberFormat.format(wifiSummary?.clientsWithRssiDbm ?? 0)} clientes com RSSI em dBm</small></article>
+              <article><span>Sinal fraco</span><strong>{numberFormat.format(wifiSummary?.weakSignalClients ?? 0)}</strong><small>Clientes com RSSI ≤ −71 dBm</small></article>
+              <article><span>Clientes observados</span><strong>{numberFormat.format(wifiSummary?.clientsObserved ?? 0)}</strong><small>Em {numberFormat.format(wifiSummary?.cpesWithWifiClients ?? 0)} CPEs</small></article>
+            </div>
+            <p className="wifi-park-note">Média calculada apenas com valores entre −100 e −1 dBm. Valores positivos de SignalStrength podem representar percentual e ficam fora da média; o painel não converte nem estima unidades.</p>
+          </section>
+
+          <div className="charts-grid gaos-chart-grid" id="manufacturers">
             <section className="panel manufacturer-panel">
               <PanelHeader title="Fabricantes" subtitle="Distribuição por fabricante" />
               {distribution?.manufacturers.length ? (
@@ -601,7 +653,7 @@ function App() {
                       <span>DISPOSITIVOS</span>
                     </div>
                   </div>
-                  <div className="panel-foot">Selecione um fabricante para abrir as CPEs correspondentes no inventário.</div>
+                  <div className="panel-foot">Clique em uma fatia para abrir o inventário filtrado por fabricante.</div>
                 </>
               ) : <EmptyChart loading={loading} />}
             </section>
@@ -614,7 +666,7 @@ function App() {
             </section>
           </div>
 
-          <div className="lower-grid" id="firmware">
+          <div className="lower-grid gaos-analysis-grid" id="firmware">
             <section className="panel firmware-panel">
               <PanelHeader title="Firmware por fabricante" subtitle="Guia rápido — cinco principais fabricantes" />
               <div className="manufacturer-shortcuts" aria-label="Principais fabricantes">
@@ -624,6 +676,11 @@ function App() {
               {distribution?.firmware.length ? (
                 <><div className="firmware-chart-heading">Versões mais comuns no inventário</div><ReactECharts option={firmwareOption} style={{ height: 210, width: '100%' }} /></>
               ) : <EmptyChart loading={loading} />}
+              <div className="firmware-compliance">
+                <div className="firmware-compliance-heading"><div><h3>Conformidade recomendada</h3><p>Versão esperada configurada por fabricante e modelo</p></div><strong>{firmwareCompliance?.compliancePercent == null ? '—' : `${firmwareCompliance.compliancePercent}%`}</strong></div>
+                <div className="firmware-compliance-kpis"><span><b>{numberFormat.format(firmwareCompliance?.compliantDevices ?? 0)}</b> conformes</span><span><b>{numberFormat.format(firmwareCompliance?.nonCompliantDevices ?? 0)}</b> fora da recomendação</span><span><b>{numberFormat.format(firmwareCompliance?.configuredDevices ?? 0)}</b> CPEs cobertas</span></div>
+                {!firmwareCompliance?.configuredModels ? <p className="firmware-compliance-empty">Configure a versão recomendada por modelo em Administração → Firmware. A comparação usa o firmware da última coleta.</p> : <div className="firmware-compliance-rows">{firmwareCompliance.models.filter(item => item.recommendedFirmware).slice(0, 6).map(item => <article key={`${item.manufacturer}-${item.model}`}><span><strong>{item.model}</strong><small>{item.manufacturer} · esperado {item.recommendedFirmware}</small></span><b>{numberFormat.format(item.compliantDevices)} / {numberFormat.format(item.devices)}</b></article>)}</div>}
+              </div>
             </section>
 
             <section className="panel quality-panel" id="quality">
@@ -684,19 +741,22 @@ function App() {
         />}
 
         {activePage === 'inventory' && inventoryDialog && <section className="page-content inventory-page">
-          <button className="back-link" type="button" onClick={() => setActivePage('dashboard')}><ChevronRight size={16} className="back-chevron" /> Voltar ao painel</button>
-          <div className="page-heading"><div><div className="eyebrow">INVENTÁRIO GENIEACS</div><h1>{inventoryDialog.title}</h1><p>Consulta dos registros atuais, sem sair do fluxo principal.</p></div><strong className="inventory-page-count">{numberFormat.format(inventoryList?.total ?? 0)} registros</strong></div>
+          <div className="inventory-page-heading"><div className="cpe-breadcrumbs"><span>GenieACS</span><ChevronRight size={14} /><strong>Operação</strong><ChevronRight size={14} /><strong>{inventoryDialog.title}</strong></div><div className="page-heading"><div><div className="eyebrow">DADOS OPERACIONAIS</div><h1>{inventoryDialog.title}</h1><p>Registros atuais do GenieACS em modo somente leitura.</p></div><strong className="inventory-page-count">{numberFormat.format(inventoryList?.total ?? 0)} registros</strong></div></div>
+          <nav className="inventory-type-nav" aria-label="Listas GenieACS">
+            {([['devices', 'CPEs'], ['tasks', 'Tasks'], ['faults', 'Faults'], ['virtualParameters', 'Virtual Parameters']] as const).map(([kind, label]) => <button key={kind} type="button" className={inventoryDialog.kind === kind ? 'active' : ''} onClick={() => openInventoryList(kind, `Lista de ${label}`)}>{label}</button>)}
+          </nav>
           <section className="panel inventory-page-panel">
             <form className="inventory-search" onSubmit={event => { event.preventDefault(); void loadInventoryList(inventoryDialog.kind, 1, inventorySearch) }}>
               <Search size={17} /><input value={inventorySearch} onChange={event => setInventorySearch(event.target.value)} placeholder={inventoryDialog.kind === 'devices' ? 'Buscar por ID, fabricante ou modelo' : 'Buscar na lista'} aria-label="Buscar na lista" />
               <button type="submit" disabled={inventoryLoading}>Buscar</button>
             </form>
             {inventoryError && <div className="error-banner">{inventoryError}</div>}
-            <div className="inventory-list-status">{inventoryLoading ? 'Carregando registros…' : `${numberFormat.format(inventoryList?.total ?? 0)} registros encontrados`}</div>
-            <div className="inventory-items">
-              {inventoryList?.items.map(item => <article key={item.id}><strong>{item.title}</strong><span>{item.subtitle}</span><small>{item.meta}</small></article>)}
-              {!inventoryLoading && !inventoryError && inventoryList?.items.length === 0 && <div className="inventory-empty">Nenhum registro encontrado.</div>}
-            </div>
+            <div className="inventory-list-status"><span>{inventoryLoading ? 'Consultando GenieACS…' : `${numberFormat.format(inventoryList?.total ?? 0)} registros encontrados`}</span><small>{inventoryList ? `Exibindo ${inventoryList.items.length} registros · página ${inventoryList.page} de ${Math.max(1, inventoryList.pages)}` : 'Busca limitada aos campos permitidos'}</small></div>
+            <div className="inventory-table-wrap"><table className="inventory-table"><thead><tr><th>{inventoryDialog.kind === 'tasks' ? 'Task' : inventoryDialog.kind === 'faults' ? 'Falha' : inventoryDialog.kind === 'virtualParameters' ? 'Parâmetro virtual' : 'CPE'}</th><th>Associação</th><th>Detalhes</th><th>Ação</th></tr></thead><tbody>
+              {inventoryList?.items.map(item => <tr key={item.id}><td><strong>{item.title}</strong><small>{item.id}</small></td><td>{item.subtitle || 'Não informado'}</td><td>{item.meta || 'Sem detalhes adicionais'}</td><td>{inventoryDialog.kind === 'devices' ? <button type="button" className="inventory-open-link" onClick={() => { setSelectedCpeId(item.id); setSelectedCpeTab('overview'); setActivePage('cpes') }}>Abrir ficha <ChevronRight size={14} /></button> : <span className="inventory-readonly-label">Somente leitura</span>}</td></tr>)}
+              {!inventoryLoading && !inventoryError && inventoryList?.items.length === 0 && <tr><td className="inventory-empty" colSpan={4}>Nenhum registro corresponde à busca.</td></tr>}
+              {inventoryLoading && !inventoryList && <tr><td className="inventory-empty" colSpan={4}>Carregando registros…</td></tr>}
+            </tbody></table></div>
             <footer className="inventory-pagination"><span>Página {inventoryList?.page ?? 1} de {Math.max(1, inventoryList?.pages ?? 1)}</span><div>
               <button type="button" disabled={inventoryLoading || !inventoryList || inventoryList.page <= 1} onClick={() => void loadInventoryList(inventoryDialog.kind, inventoryList!.page - 1, inventorySearch)}>Anterior</button>
               <button type="button" disabled={inventoryLoading || !inventoryList || inventoryList.page >= inventoryList.pages} onClick={() => void loadInventoryList(inventoryDialog.kind, inventoryList!.page + 1, inventorySearch)}>Próxima</button>

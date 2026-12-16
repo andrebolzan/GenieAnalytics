@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react'
-import { X, Users, Database, Settings, Info, MapPinned } from 'lucide-react'
+import { X, Users, Database, Settings, Info, MapPinned, Cpu } from 'lucide-react'
 
-type Tab = 'users' | 'connections' | 'settings' | 'about' | 'acl'
+type Tab = 'users' | 'connections' | 'settings' | 'about' | 'acl' | 'firmware'
 type UserRow = { username: string; role: string; active: boolean; mustChangePassword?: boolean; createdAt?: string }
 type Connection = { id: string; name: string; database: string; active: boolean; source: string }
+type FirmwareModel = { manufacturer: string; model: string; devices: number; versions: { firmware: string; devices: number }[]; recommendedFirmware: string; compliantDevices: number }
 
 async function api(path: string, init?: RequestInit) {
   const response = await fetch(`/analytics/api/admin/${path}`, {
@@ -18,6 +19,7 @@ export default function AdminPanel({ onClose }: { onClose: () => void }) {
   const [tab, setTab] = useState<Tab>('users')
   const [users, setUsers] = useState<UserRow[]>([])
   const [connections, setConnections] = useState<Connection[]>([])
+  const [firmwareModels, setFirmwareModels] = useState<FirmwareModel[]>([])
   const [aclUsers, setAclUsers] = useState<{ username: string; role: string; active: boolean; canRead: boolean; canWrite: boolean }[]>([])
   const [about, setAbout] = useState<Record<string, any> | null>(null)
   const [settings, setSettings] = useState({ siteName: 'GenieACS Analytics', refreshSeconds: 60, timezone: 'America/Sao_Paulo' })
@@ -40,6 +42,7 @@ export default function AdminPanel({ onClose }: { onClose: () => void }) {
       if (tab === 'about') setAbout(await api('about'))
       if (tab === 'settings') setSettings(await api('settings'))
       if (tab === 'acl') setAclUsers((await api('acl/map')).users || [])
+      if (tab === 'firmware') setFirmwareModels((await api('firmware-recommendations')).models || [])
     } catch (e) { setError(e instanceof Error ? e.message : 'Falha ao carregar dados.') }
   }
   useEffect(() => { void refresh() }, [tab])
@@ -73,11 +76,17 @@ export default function AdminPanel({ onClose }: { onClose: () => void }) {
     await run(() => api('settings', { method: 'PUT', body: JSON.stringify(settings) }), 'Configurações salvas.')
   }
 
+  async function saveFirmwareRecommendations(event: React.FormEvent) {
+    event.preventDefault()
+    const recommendations = firmwareModels.filter(item => item.recommendedFirmware.trim()).map(({ manufacturer, model, recommendedFirmware }) => ({ manufacturer, model, version: recommendedFirmware.trim() }))
+    await run(() => api('firmware-recommendations', { method: 'PUT', body: JSON.stringify({ recommendations }) }), 'Matriz de firmware recomendada salva.')
+  }
+
   return <div className="admin-overlay" onMouseDown={e => { if (e.target === e.currentTarget) onClose() }}>
     <section className="admin-dialog" role="dialog" aria-modal="true" aria-label="Administração">
       <header className="admin-head"><div><span className="profile-eyebrow">GENIEACS ANALYTICS · V0.9</span><h2>Administração</h2></div><button className="profile-close" onClick={onClose} aria-label="Fechar"><X /></button></header>
       <nav className="admin-tabs">
-        {([['users', Users, 'Usuários'], ['connections', Database, 'MongoDB'], ['acl', MapPinned, 'Acesso ao mapa'], ['settings', Settings, 'Configurações'], ['about', Info, 'Sobre']] as const).map(([id, Icon, label]) => <button key={id} className={tab === id ? 'selected' : ''} onClick={() => setTab(id)}><Icon size={16}/>{label}</button>)}
+        {([['users', Users, 'Usuários'], ['connections', Database, 'MongoDB'], ['acl', MapPinned, 'Acesso ao mapa'], ['firmware', Cpu, 'Firmware'], ['settings', Settings, 'Configurações'], ['about', Info, 'Sobre']] as const).map(([id, Icon, label]) => <button key={id} className={tab === id ? 'selected' : ''} onClick={() => setTab(id)}><Icon size={16}/>{label}</button>)}
       </nav>
       <div className="admin-body">
         {error && <div className="profile-feedback error">{error}</div>}{message && <div className="profile-feedback success">{message}</div>}
@@ -91,6 +100,11 @@ export default function AdminPanel({ onClose }: { onClose: () => void }) {
           <div className="admin-connection-list">{connections.map(c => <article key={c.id}><div><strong>{c.name}</strong><small>{c.database} · {c.source}{c.active ? ' · ativa' : ''}</small></div><div><button onClick={() => { setEditing(c.id); setName(c.name); setDatabase(c.database); setUri('') }}>Editar</button><button disabled={c.active} onClick={() => void run(() => api(`connections/${c.id}/activate`, { method: 'POST' }), 'Conexão ativada.')}>Ativar</button>{c.source !== 'environment' && <button disabled={c.active} onClick={() => { if (window.confirm(`Excluir a conexão ${c.name}?`)) void run(() => api(`connections/${c.id}`, { method: 'DELETE' }), 'Conexão excluída.') }}>Excluir</button>}</div></article>)}</div>
         </>}
         {tab === 'acl' && <><p className="admin-note">Defina quem pode consultar o mapa e cadastrar ou ajustar localizações. Administradores têm acesso completo.</p><div className="admin-table-wrap"><table><thead><tr><th>Usuário</th><th>Perfil</th><th>Consultar mapa</th><th>Editar localizações</th></tr></thead><tbody>{aclUsers.map(user => <tr key={user.username}><td>{user.username}</td><td>{user.role}</td><td><input aria-label={`Permitir consulta ao mapa para ${user.username}`} type="checkbox" checked={user.role === 'admin' || user.canRead} disabled={user.role === 'admin' || busy} onChange={e => void run(() => api(`acl/map/${user.username}`, { method: 'PUT', body: JSON.stringify({ canRead: e.target.checked, canWrite: user.canWrite }) }), 'Permissão atualizada.')} /></td><td><input aria-label={`Permitir edição do mapa para ${user.username}`} type="checkbox" checked={user.role === 'admin' || user.canWrite} disabled={user.role === 'admin' || busy} onChange={e => void run(() => api(`acl/map/${user.username}`, { method: 'PUT', body: JSON.stringify({ canRead: user.canRead || e.target.checked, canWrite: e.target.checked }) }), 'Permissão atualizada.')} /></td></tr>)}</tbody></table></div></>}
+        {tab === 'firmware' && <form className="admin-firmware-form" onSubmit={saveFirmwareRecommendations}>
+          <p className="admin-note">Defina a versão esperada por fabricante e modelo. A conformidade compara o texto exato com o firmware mais recente coletado da CPE; modelos sem recomendação ficam como “não configurados”.</p>
+          {!firmwareModels.length ? <div className="admin-empty">A matriz será preenchida após a primeira coleta de CPEs no PostgreSQL.</div> : <div className="admin-table-wrap"><table><thead><tr><th>Fabricante / modelo</th><th>Versões observadas</th><th>CPEs</th><th>Versão recomendada</th></tr></thead><tbody>{firmwareModels.map(item => { const listId = `firmware-options-${encodeURIComponent(item.manufacturer)}-${encodeURIComponent(item.model)}`; return <tr key={`${item.manufacturer}-${item.model}`}><td><strong>{item.manufacturer}</strong><small className="admin-firmware-model">{item.model}</small></td><td>{item.versions.map(version => `${version.firmware} (${version.devices})`).join(' · ')}</td><td>{item.devices}</td><td><input aria-label={`Firmware recomendado para ${item.manufacturer} ${item.model}`} value={item.recommendedFirmware} list={listId} onChange={event => setFirmwareModels(current => current.map(row => row.manufacturer === item.manufacturer && row.model === item.model ? { ...row, recommendedFirmware: event.target.value } : row))} /><datalist id={listId}>{item.versions.filter(version => version.firmware !== 'Firmware não informado').map(version => <option key={version.firmware} value={version.firmware} />)}</datalist></td></tr>})}</tbody></table></div>}
+          <button disabled={busy}>Salvar recomendações</button>
+        </form>}
         {tab === 'settings' && <form className="admin-settings-form" onSubmit={saveSettings}><label>Nome da aplicação<input value={settings.siteName} onChange={e => setSettings({ ...settings, siteName: e.target.value })} /></label><label>Atualização do dashboard (segundos)<input type="number" min={15} max={3600} value={settings.refreshSeconds} onChange={e => setSettings({ ...settings, refreshSeconds: Number(e.target.value) })} /></label><label>Fuso horário<input value={settings.timezone} onChange={e => setSettings({ ...settings, timezone: e.target.value })} /></label><button disabled={busy}>Salvar configurações</button></form>}
         {tab === 'about' && <dl className="admin-metrics">{about && Object.entries(about).map(([k,v]) => <div key={k}><dt>{k}</dt><dd>{String(v)}</dd></div>)}</dl>}
       </div>
