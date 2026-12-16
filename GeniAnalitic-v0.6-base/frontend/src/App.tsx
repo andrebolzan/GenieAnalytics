@@ -1,0 +1,563 @@
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import ReactECharts from 'echarts-for-react'
+import {
+  Activity, AlertTriangle, Boxes, CheckCircle2, ChevronRight,
+  CircleHelp, Cpu, Database, LayoutDashboard, RefreshCw,
+  Server, Settings2, ShieldCheck, UserRound, X, Wifi, Zap
+} from 'lucide-react'
+import type { EChartsOption } from 'echarts'
+import './App.css'
+import AuthPage from './AuthPage'
+import AdminPanel from './AdminPanel'
+
+type Overview = {
+  inventory: {
+    devices: number
+    tasks: number
+    faults: number
+    virtualParameters: number
+  }
+  generatedAt: string
+}
+
+type Distribution = {
+  manufacturers: { _id: string; devices: number }[]
+  models: { _id: { manufacturer: string; model: string }; devices: number }[]
+  firmware: { _id: string; devices: number }[]
+  generatedAt: string
+}
+
+type Quality = {
+  quality: {
+    total: number
+    manufacturerIdentified: number
+    modelIdentified: number
+    firmwareIdentified: number
+    lastInformPresent: number
+    manufacturerMissing: number
+    modelMissing: number
+    firmwareMissing: number
+    lastInformMissing: number
+  }
+}
+
+const numberFormat = new Intl.NumberFormat('pt-BR')
+
+function App() {
+  const [overview, setOverview] = useState<Overview | null>(null)
+  const [distribution, setDistribution] = useState<Distribution | null>(null)
+  const [quality, setQuality] = useState<Quality | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const [lastUpdate, setLastUpdate] = useState<Date | null>(null)
+  const [authenticated, setAuthenticated] = useState(false)
+  const [checkingAuth, setCheckingAuth] = useState(true)
+  const [username, setUsername] = useState('')
+  const [role, setRole] = useState('viewer')
+  const [adminOpen, setAdminOpen] = useState(false)
+  const [refreshSeconds, setRefreshSeconds] = useState(60)
+  const [appName, setAppName] = useState('GenieACS Analytics')
+  const [timezone, setTimezone] = useState('America/Sao_Paulo')
+  const [profileOpen, setProfileOpen] = useState(false)
+  const [currentPassword, setCurrentPassword] = useState('')
+  const [newPassword, setNewPassword] = useState('')
+  const [confirmPassword, setConfirmPassword] = useState('')
+  const [profileError, setProfileError] = useState('')
+  const [profileMessage, setProfileMessage] = useState('')
+  const [savingProfile, setSavingProfile] = useState(false)
+  const [theme, setTheme] = useState<'current' | 'netbox'>(() => {
+    try { return localStorage.getItem('genieacs-analytics-theme') === 'netbox' ? 'netbox' : 'current' } catch { return 'current' }
+  })
+
+  useEffect(() => {
+    try { localStorage.setItem('genieacs-analytics-theme', theme) } catch { /* armazenamento local indisponível */ }
+  }, [theme])
+
+
+  const loadDashboard = useCallback(async () => {
+    setLoading(true)
+    setError('')
+
+    try {
+      const responses = await Promise.all([
+        fetch('/analytics/api/overview'),
+        fetch('/analytics/api/distribution'),
+        fetch('/analytics/api/data-quality'),
+      ])
+
+      if (responses.some((response) => !response.ok)) {
+        throw new Error('A API retornou uma resposta inválida.')
+      }
+
+      const [overviewData, distributionData, qualityData] = await Promise.all(
+        responses.map((response) => response.json())
+      )
+
+      setOverview(overviewData)
+      setDistribution(distributionData)
+      setQuality(qualityData)
+      setLastUpdate(new Date())
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Falha ao consultar a API.')
+    } finally {
+      setLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    let active = true
+
+    fetch('/analytics/api/auth/session', { credentials: 'same-origin' })
+      .then(async response => response.ok ? response.json() : { authenticated: false })
+      .then(data => {
+        if (!active) return
+        setAuthenticated(Boolean(data.authenticated))
+       setUsername(data.username || '')
+       setRole(data.role || 'viewer')
+        setCheckingAuth(false)
+        if (data.authenticated) {
+          void loadDashboard()
+          fetch('/analytics/api/settings', { credentials: 'same-origin' }).then(r => r.ok ? r.json() : null).then(s => { if (s?.refreshSeconds) setRefreshSeconds(s.refreshSeconds); if (s?.siteName) setAppName(s.siteName); if (s?.timezone) setTimezone(s.timezone) }).catch(() => {})
+        }
+        else setLoading(false)
+      })
+      .catch(() => {
+        if (!active) return
+        setAuthenticated(false)
+        setCheckingAuth(false)
+        setLoading(false)
+      })
+
+    return () => { active = false }
+  }, [loadDashboard])
+
+  useEffect(() => {
+    if (!authenticated || refreshSeconds < 15) return
+    const timer = window.setInterval(() => { void loadDashboard() }, refreshSeconds * 1000)
+    return () => window.clearInterval(timer)
+  }, [authenticated, refreshSeconds, loadDashboard])
+
+  useEffect(() => { document.title = appName }, [appName])
+
+  async function logout() {
+    try {
+      await fetch('/analytics/api/auth/logout', {
+        method: 'POST',
+        credentials: 'same-origin'
+      })
+    } finally {
+      setAuthenticated(false)
+      setOverview(null)
+      setDistribution(null)
+      setQuality(null)
+      setLastUpdate(null)
+    }
+  }
+
+
+  async function changeProfilePassword(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setProfileError('')
+    setProfileMessage('')
+
+    if (newPassword !== confirmPassword) {
+      setProfileError('A confirmação da nova senha não confere.')
+      return
+    }
+    if (newPassword.length < 8 || !/[a-z]/.test(newPassword) ||
+        !/[A-Z]/.test(newPassword) || !/[0-9]/.test(newPassword) ||
+        !/[^A-Za-z0-9]/.test(newPassword)) {
+      setProfileError('Use no mínimo 8 caracteres, com maiúscula, minúscula, número e símbolo.')
+      return
+    }
+
+    setSavingProfile(true)
+    try {
+      const response = await fetch('/analytics/api/auth/change-password', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ currentPassword, password: newPassword })
+      })
+      const data = await response.json().catch(() => ({}))
+      if (!response.ok) throw new Error(data.error || 'Falha ao alterar a senha.')
+
+      setCurrentPassword('')
+      setNewPassword('')
+      setConfirmPassword('')
+      setProfileMessage('Senha alterada com sucesso.')
+    } catch (err) {
+      setProfileError(err instanceof Error ? err.message : 'Falha ao alterar a senha.')
+    } finally {
+      setSavingProfile(false)
+    }
+  }
+
+  const manufacturerOption = useMemo<EChartsOption>(() => ({
+    backgroundColor: 'transparent',
+    tooltip: { trigger: 'item', formatter: '{b}<br/>{c} CPEs ({d}%)' },
+    legend: {
+      orient: 'vertical',
+      right: 4,
+      top: 'middle',
+      textStyle: { color: '#a9a5b8', fontSize: 11 },
+      itemWidth: 9,
+      itemHeight: 9,
+    },
+    series: [{
+      type: 'pie',
+      radius: ['48%', '72%'],
+      center: ['34%', '50%'],
+      avoidLabelOverlap: true,
+      itemStyle: { borderColor: '#171522', borderWidth: 3, borderRadius: 5 },
+      label: { show: false },
+      emphasis: { label: { show: true, color: '#fff', fontSize: 13, fontWeight: 'bold' } },
+      data: (distribution?.manufacturers ?? []).map((item) => ({
+        name: item._id,
+        value: item.devices,
+      })),
+    }],
+    color: ['#a78bfa', '#7c3aed', '#c084fc', '#6366f1', '#8b5cf6', '#d946ef', '#4f46e5', '#9333ea'],
+  }), [distribution])
+
+  const modelOption = useMemo<EChartsOption>(() => {
+    const items = (distribution?.models ?? []).slice(0, 10).reverse()
+    return {
+      backgroundColor: 'transparent',
+      grid: { left: 12, right: 30, top: 12, bottom: 12, containLabel: true },
+      tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
+      xAxis: {
+        type: 'value',
+        axisLabel: { color: '#858197', fontSize: 10 },
+        splitLine: { lineStyle: { color: '#292638' } },
+      },
+      yAxis: {
+        type: 'category',
+        data: items.map((item) => item._id.model),
+        axisLabel: { color: '#c5c0d2', fontSize: 10, width: 145, overflow: 'truncate' },
+        axisLine: { show: false },
+        axisTick: { show: false },
+      },
+      series: [{
+        type: 'bar',
+        data: items.map((item) => item.devices),
+        barWidth: 13,
+        showBackground: true,
+        backgroundStyle: { color: '#242132', borderRadius: 5 },
+        itemStyle: {
+          color: '#9870ed',
+          borderRadius: [0, 5, 5, 0],
+        },
+        label: { show: true, position: 'right', color: '#c9c3d8', fontSize: 10 },
+      }],
+    }
+  }, [distribution])
+
+  const firmwareOption = useMemo<EChartsOption>(() => {
+    const items = (distribution?.firmware ?? []).slice(0, 8).reverse()
+    return {
+      backgroundColor: 'transparent',
+      grid: { left: 10, right: 25, top: 12, bottom: 12, containLabel: true },
+      tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
+      xAxis: {
+        type: 'value',
+        axisLabel: { color: '#858197', fontSize: 10 },
+        splitLine: { lineStyle: { color: '#292638' } },
+      },
+      yAxis: {
+        type: 'category',
+        data: items.map((item) => item._id),
+        axisLabel: { color: '#c5c0d2', fontSize: 10 },
+        axisLine: { show: false },
+        axisTick: { show: false },
+      },
+      series: [{
+        type: 'bar',
+        data: items.map((item) => item.devices),
+        barWidth: 12,
+        itemStyle: { color: '#6475d9', borderRadius: [0, 5, 5, 0] },
+        label: { show: true, position: 'right', color: '#c9c3d8', fontSize: 10 },
+      }],
+    }
+  }, [distribution])
+
+  const total = quality?.quality.total ?? 0
+  const identified = quality?.quality.firmwareIdentified ?? 0
+  const qualityPercent = total ? Math.round((identified / total) * 100) : 0
+
+  const updatedLabel = lastUpdate
+    ? lastUpdate.toLocaleTimeString('pt-BR', { timeZone: timezone })
+    : 'Aguardando consulta'
+
+  if (checkingAuth) {
+    return <div className="auth-screen"><div className="auth-card">Verificando sessão segura...</div></div>
+  }
+
+  if (!authenticated) {
+    return <AuthPage onAuthenticated={() => {
+      setAuthenticated(true)
+      fetch('/analytics/api/auth/session', { credentials: 'same-origin' })
+        .then(r => r.ok ? r.json() : null)
+        .then(d => { if (d?.username) setUsername(d.username); if (d?.role) setRole(d.role) })
+        .catch(() => {})
+      void loadDashboard()
+    }} />
+  }
+
+  return (
+    <div className={`app-shell theme-${theme}`}>
+      <aside className="sidebar">
+        <div className="brand">
+          <div className="brand-icon"><Activity size={23} /></div>
+          <div>
+            <strong>GenieACS</strong>
+            <span>ANALYTICS</span>
+          </div>
+        </div>
+
+        <div className="side-label">MONITORAMENTO</div>
+        <nav className="side-nav">
+          <a className="nav-item active" href="#overview">
+            <LayoutDashboard size={17} /> Visão geral
+          </a>
+          <a className="nav-item" href="#manufacturers">
+            <Boxes size={17} /> Fabricantes e modelos
+          </a>
+          <a className="nav-item" href="#firmware">
+            <Cpu size={17} /> Firmware
+          </a>
+          <a className="nav-item" href="#quality">
+            <ShieldCheck size={17} /> Qualidade dos dados
+          </a>
+        </nav>
+
+        <div className="side-label secondary-label">SISTEMA</div>
+        {role === 'admin' && <button className="nav-item profile-link" onClick={() => setAdminOpen(true)}><Database size={17} /> MongoDB</button>}
+        <button className="nav-item profile-link" onClick={() => {
+          setProfileOpen(true)
+          setProfileError('')
+          setProfileMessage('')
+        }}>
+          <UserRound size={17} /> Perfil
+        </button>
+        {role === 'admin' && <button className="nav-item profile-link" onClick={() => setAdminOpen(true)}><Settings2 size={17} /> Administração</button>}
+
+        <div className="sidebar-bottom">
+          <div className="connection-card">
+            <span className="connection-dot" />
+            <div>
+              <strong>Banco conectado</strong>
+              <small>MongoDB · read-only</small>
+            </div>
+          </div>
+          <div className="version">{appName} · v0.5.0</div>
+          <button className="logout-button" onClick={() => void logout()}>
+            Sair
+          </button>
+        </div>
+      </aside>
+
+      <main className="main-content">
+        <header className="topbar">
+          <div className="breadcrumb">Analytics <ChevronRight size={14} /> <strong>Visão geral</strong></div>
+          <div className="topbar-right">
+            <button className="theme-switch" type="button" onClick={() => setTheme(value => value === 'current' ? 'netbox' : 'current')} title="Alternar tema visual">Tema: {theme === 'current' ? 'Atual' : 'NetBox'}</button>
+            <span className="live-status"><span /> SISTEMA ONLINE</span>
+            <button className="refresh-button" onClick={() => void loadDashboard()} disabled={loading}>
+              <RefreshCw size={15} className={loading ? 'spin' : ''} />
+              {loading ? 'Atualizando' : 'Atualizar'}
+            </button>
+          </div>
+        </header>
+
+        <section className="page-content" id="overview">
+          <div className="page-heading">
+            <div>
+              <div className="eyebrow">CENTRAL DE INTELIGÊNCIA</div>
+              <h1>Visão geral</h1>
+              <p>Inventário e análise da infraestrutura de acesso.</p>
+            </div>
+            <div className="update-info">
+              <span>ÚLTIMA ATUALIZAÇÃO</span>
+              <strong>{updatedLabel}</strong>
+            </div>
+          </div>
+
+          {error && (
+            <div className="error-banner">
+              <AlertTriangle size={18} />
+              <span>{error}</span>
+              <button onClick={() => void loadDashboard()}>Tentar novamente</button>
+            </div>
+          )}
+
+          <div className="section-caption"><span>INVENTÁRIO</span><i /></div>
+          <div className="stats-grid">
+            <StatCard icon={<Wifi />} label="CPEs inventariadas" value={overview?.inventory.devices} accent="purple" loading={loading} detail="Dispositivos registrados" />
+            <StatCard icon={<Server />} label="Tasks" value={overview?.inventory.tasks} accent="blue" loading={loading} detail="Registros de tarefas" />
+            <StatCard icon={<AlertTriangle />} label="Faults" value={overview?.inventory.faults} accent="orange" loading={loading} detail="Falhas registradas" />
+            <StatCard icon={<Zap />} label="Virtual Parameters" value={overview?.inventory.virtualParameters} accent="pink" loading={loading} detail="Parâmetros configurados" />
+          </div>
+
+          <div className="charts-grid" id="manufacturers">
+            <section className="panel manufacturer-panel">
+              <PanelHeader title="Fabricantes" subtitle="Distribuição por fabricante" />
+              {distribution?.manufacturers.length ? (
+                <>
+                  <div className="chart-wrap donut-chart">
+                    <ReactECharts option={manufacturerOption} style={{ height: 260, width: '100%' }} />
+                    <div className="donut-center">
+                      <strong>{numberFormat.format(overview?.inventory.devices ?? 0)}</strong>
+                      <span>DISPOSITIVOS</span>
+                    </div>
+                  </div>
+                  <div className="panel-foot">Fabricantes identificados no inventário TR-069</div>
+                </>
+              ) : <EmptyChart loading={loading} />}
+            </section>
+
+            <section className="panel model-panel">
+              <PanelHeader title="Modelos mais utilizados" subtitle="Top 10 por quantidade de CPEs" />
+              {distribution?.models.length ? (
+                <ReactECharts option={modelOption} style={{ height: 300, width: '100%' }} />
+              ) : <EmptyChart loading={loading} />}
+            </section>
+          </div>
+
+          <div className="lower-grid" id="firmware">
+            <section className="panel firmware-panel">
+              <PanelHeader title="Versões de firmware" subtitle="Distribuição das versões identificadas" />
+              {distribution?.firmware.length ? (
+                <ReactECharts option={firmwareOption} style={{ height: 270, width: '100%' }} />
+              ) : <EmptyChart loading={loading} />}
+            </section>
+
+            <section className="panel quality-panel" id="quality">
+              <PanelHeader title="Qualidade do inventário" subtitle="Cobertura dos campos principais" />
+              <div className="quality-score">
+                <div className="quality-ring">
+                  <strong>{qualityPercent}%</strong>
+                  <span>COBERTURA</span>
+                </div>
+                <div className="quality-description">
+                  <div className="quality-good"><CheckCircle2 size={16} /> Inventário identificado</div>
+                  <p>{numberFormat.format(identified)} de {numberFormat.format(total)} dispositivos com firmware identificado.</p>
+                </div>
+              </div>
+              <div className="quality-list">
+                <QualityRow label="Fabricante" value={quality?.quality.manufacturerIdentified} total={total} />
+                <QualityRow label="Modelo" value={quality?.quality.modelIdentified} total={total} />
+                <QualityRow label="Firmware" value={quality?.quality.firmwareIdentified} total={total} />
+                <QualityRow label="Último inform" value={quality?.quality.lastInformPresent} total={total} />
+              </div>
+            </section>
+          </div>
+
+          <footer className="dashboard-footer">
+            <div><ShieldCheck size={15} /> Modo de consulta somente leitura</div>
+            <span>{appName} · Dados consultados diretamente do MongoDB</span>
+          </footer>
+        </section>
+
+        {profileOpen && (
+          <div className="profile-overlay" onMouseDown={e => {
+            if (e.target === e.currentTarget) setProfileOpen(false)
+          }}>
+            <section className="profile-modal" role="dialog" aria-modal="true">
+              <div className="profile-modal-head">
+                <div>
+                  <span className="profile-eyebrow">CONTA E SEGURANÇA</span>
+                  <h2>Meu perfil</h2>
+                  <p>Usuário: <strong>{username}</strong></p>
+                </div>
+                <button type="button" className="profile-close"
+                  onClick={() => setProfileOpen(false)} aria-label="Fechar"><X size={19} /></button>
+              </div>
+              <form className="profile-form" onSubmit={changeProfilePassword}>
+                <h3>Alterar senha</h3>
+                <label>Senha atual
+                  <input type="password" autoComplete="current-password" required
+                    value={currentPassword} onChange={e => setCurrentPassword(e.target.value)} />
+                </label>
+                <label>Nova senha
+                  <input type="password" autoComplete="new-password" required minLength={8}
+                    value={newPassword} onChange={e => setNewPassword(e.target.value)} />
+                </label>
+                <label>Confirmar nova senha
+                  <input type="password" autoComplete="new-password" required minLength={8}
+                    value={confirmPassword} onChange={e => setConfirmPassword(e.target.value)} />
+                </label>
+                <p className="profile-hint">Mínimo de 8 caracteres: maiúscula, minúscula, número e símbolo.</p>
+                {profileError && <div className="profile-feedback error">{profileError}</div>}
+                {profileMessage && <div className="profile-feedback success">{profileMessage}</div>}
+                <div className="profile-actions">
+                  <button type="button" className="profile-cancel"
+                    onClick={() => setProfileOpen(false)}>Fechar</button>
+                  <button type="submit" className="profile-save" disabled={savingProfile}>
+                    {savingProfile ? 'Salvando...' : 'Salvar nova senha'}
+                  </button>
+                </div>
+              </form>
+            </section>
+          </div>
+        )}
+        {adminOpen && <AdminPanel onClose={() => {
+          setAdminOpen(false)
+          fetch('/analytics/api/settings', { credentials: 'same-origin' }).then(r => r.ok ? r.json() : null).then(s => {
+            if (s?.refreshSeconds) setRefreshSeconds(s.refreshSeconds)
+            if (s?.siteName) setAppName(s.siteName)
+            if (s?.timezone) setTimezone(s.timezone)
+          }).catch(() => {})
+        }} />}
+      </main>
+    </div>
+  )
+}
+
+function StatCard({
+  icon, label, value, accent, loading, detail,
+}: {
+  icon: React.ReactNode
+  label: string
+  value?: number
+  accent: string
+  loading: boolean
+  detail: string
+}) {
+  return (
+    <div className="stat-card">
+      <div className={`stat-icon ${accent}`}>{icon}</div>
+      <div className="stat-label">{label}</div>
+      <div className="stat-value">{loading && value === undefined ? '—' : numberFormat.format(value ?? 0)}</div>
+      <div className="stat-detail">{detail}</div>
+    </div>
+  )
+}
+
+function PanelHeader({ title, subtitle }: { title: string; subtitle: string }) {
+  return (
+    <div className="panel-header">
+      <div><h2>{title}</h2><p>{subtitle}</p></div>
+      <span className="panel-menu"><CircleHelp size={16} /></span>
+    </div>
+  )
+}
+
+function EmptyChart({ loading }: { loading: boolean }) {
+  return <div className="empty-chart">{loading ? 'Carregando dados...' : 'Nenhum dado disponível'}</div>
+}
+
+function QualityRow({ label, value, total }: { label: string; value?: number; total: number }) {
+  const percent = total && value !== undefined ? Math.round((value / total) * 100) : 0
+  return (
+    <div className="quality-row">
+      <div className="quality-row-head">
+        <span>{label}</span>
+        <strong>{value === undefined ? '—' : `${percent}%`}</strong>
+      </div>
+      <div className="progress-track"><div className="progress-fill" style={{ width: `${percent}%` }} /></div>
+    </div>
+  )
+}
+
+export default App

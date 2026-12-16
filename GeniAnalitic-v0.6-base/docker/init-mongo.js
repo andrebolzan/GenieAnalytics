@@ -1,0 +1,29 @@
+const mainDb = db.getSiblingDB("genieacs");
+mainDb.createUser({
+  user: "analytics_ro",
+  pwd: "local_read_only",
+  roles: [{ role: "read", db: "genieacs" }]
+});
+mainDb.devices.insertMany([
+  { _id: "cpe-demo-001", _deviceId: { _Manufacturer: "Huawei", _ProductClass: "EG8145V5" }, InternetGatewayDevice: { DeviceInfo: { Manufacturer: { _value: "Huawei" }, ProductClass: { _value: "EG8145V5" }, SoftwareVersion: { _value: "V5R020C10S100" } } }, _lastInform: new Date() },
+  { _id: "cpe-demo-002", _deviceId: { _Manufacturer: "FiberHome", _ProductClass: "AN5506-04-F" }, InternetGatewayDevice: { DeviceInfo: { Manufacturer: { _value: "FiberHome" }, ProductClass: { _value: "AN5506-04-F" }, SoftwareVersion: { _value: "RP2800" } } }, _lastInform: new Date() },
+  { _id: "cpe-demo-003", _deviceId: { _Manufacturer: "ZTE", _ProductClass: "F670L" }, InternetGatewayDevice: { DeviceInfo: { Manufacturer: { _value: "ZTE" }, ProductClass: { _value: "F670L" }, SoftwareVersion: { _value: "V9.0.10P1N20" } } }, _lastInform: new Date() }
+]);
+mainDb.tasks.insertOne({ _id: "task-demo-001", name: "local-demo" });
+mainDb.faults.insertOne({ _id: "fault-demo-001", code: "demo" });
+mainDb.virtualParameters.insertOne({ _id: "parameter-demo-001", name: "DemoParameter" });
+
+const secondaryDb = db.getSiblingDB("genieacs_secondary");
+secondaryDb.createUser({
+  user: "analytics_ro",
+  pwd: "local_read_only",
+  roles: [{ role: "read", db: "genieacs_secondary" }]
+});
+secondaryDb.devices.insertOne({ _id: "secondary-demo-001", _deviceId: { _Manufacturer: "Demo" } });
+
+const controlDb = db.getSiblingDB("genieAnalytics");
+controlDb.createUser({
+  user: "analytics_control",
+  pwd: "local_control_only",
+  roles: [{ role: "readWrite", db: "genieAnalytics" }]
+});
