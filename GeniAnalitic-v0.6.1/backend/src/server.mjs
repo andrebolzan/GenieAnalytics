@@ -19,7 +19,32 @@ import { installAuth, revokeSessions } from "./auth.mjs";
 const PORT = Number(process.env.PORT || 3080);
 const HOST = "0.0.0.0";
 const FRONTEND_DIST = process.env.FRONTEND_DIST || "/opt/genieacs/analytics/frontend/dist";
+const APP_MODE = process.env.APP_MODE || "production";
+const OPERATIONAL_DATABASE = process.env.MONGODB_DATABASE || "genieacs";
+const AUTH_DATABASE_NAME = process.env.ANALYTICS_AUTH_DB;
 const URI = process.env.MONGODB_URI;
+
+function mongoHost(uri) {
+  try { return new URL(uri).hostname.toLowerCase().replace(/^\[|\]$/g, ""); }
+  catch { return ""; }
+}
+
+function validateModeConfiguration() {
+  if (!["production", "development"].includes(APP_MODE)) throw new Error("APP_MODE deve ser production ou development");
+  if (!AUTH_DATABASE_NAME) throw new Error("ANALYTICS_AUTH_DB não definida");
+  if (APP_MODE === "development") {
+    if (!OPERATIONAL_DATABASE.endsWith("_dev") || !AUTH_DATABASE_NAME.endsWith("_dev")) throw new Error("development exige bancos operacionais e administrativos com sufixo _dev");
+    if (process.env.MONGODB_DATABASE_2 && !process.env.MONGODB_DATABASE_2.endsWith("_dev")) throw new Error("development exige sufixo _dev no segundo banco operacional");
+    const localHosts = new Set(["mongo", "localhost", "127.0.0.1", "::1"]);
+    for (const [label, uri] of [["MONGODB_URI", URI], ["MONGODB_URI_2", process.env.MONGODB_URI_2], ["ANALYTICS_AUTH_URI", process.env.ANALYTICS_AUTH_URI]]) {
+      if (uri && !localHosts.has(mongoHost(uri))) throw new Error(`${label} em development deve apontar somente para MongoDB local`);
+    }
+  } else if (OPERATIONAL_DATABASE.endsWith("_dev") || AUTH_DATABASE_NAME.endsWith("_dev") || (process.env.MONGODB_DATABASE_2 || "").endsWith("_dev")) {
+    throw new Error("production não pode usar databases com sufixo _dev");
+  }
+}
+
+validateModeConfiguration();
 
 if (!URI) {
   throw new Error("MONGODB_URI não definida");
@@ -52,6 +77,12 @@ async function ensureBootstrapAdmin(db) {
   await db.collection("settings").insertOne({ _id: "bootstrap-admin-v05", appliedAt: new Date() });
 }
 
+async function assertRuntimeMode(db) {
+  const marker = await db.collection("settings").findOne({ _id: "runtime-mode" });
+  if (marker && marker.mode !== APP_MODE) throw new Error(`Modo do processo (${APP_MODE}) diverge do banco (${marker.mode}); inicialização bloqueada`);
+  if (!marker) await db.collection("settings").insertOne({ _id: "runtime-mode", mode: APP_MODE, initializedAt: new Date() });
+}
+
 async function ensureEnvironmentConnections(db) {
   const sources = [
     { key: "MONGODB_URI", name: "GenieACS principal", database: process.env.MONGODB_DATABASE || "genieacs", active: true },
@@ -82,6 +113,12 @@ function decryptValue(envelope) {
   const decipher = createDecipheriv("aes-256-gcm", configSecret, Buffer.from(envelope.iv, "hex"));
   decipher.setAuthTag(Buffer.from(envelope.tag, "hex"));
   return Buffer.concat([decipher.update(Buffer.from(envelope.value, "hex")), decipher.final()]).toString("utf8");
+}
+
+function validateConnectionUri(uri) {
+  if (APP_MODE === "development" && !new Set(["mongo", "localhost", "127.0.0.1", "::1"]).has(mongoHost(uri))) {
+    throw new Error("development só pode usar MongoDB local; conexão externa bloqueada");
+  }
 }
 
 async function adminOnly(request, reply) {
@@ -163,8 +200,9 @@ app.get("/analytics/api/admin/system", { preHandler: adminOnly }, async () => {
 });
 
 app.get("/analytics/api/admin/about", { preHandler: adminOnly }, async () => ({
-  application: "GenieACS Analytics", version: "0.5.0", startedAt: new Date(startedAt).toISOString(),
-  nodeVersion: process.version, activeDatabase: database.databaseName, accessMode: "read-only queries"
+  application: "GenieACS Analytics", version: "0.6.1", startedAt: new Date(startedAt).toISOString(),
+  nodeVersion: process.version, activeDatabase: database.databaseName, runtimeMode: APP_MODE,
+  developmentDataTools: false, accessMode: "read-only queries"
 }));
 
 app.get("/analytics/api/admin/settings", { preHandler: adminOnly }, async () => {
@@ -192,6 +230,7 @@ app.get("/analytics/api/admin/connections", { preHandler: adminOnly }, async () 
 app.post("/analytics/api/admin/connections/test", { preHandler: adminOnly }, async (request, reply) => {
   const uri = String(request.body?.uri || "");
   if (!/^mongodb(?:\+srv)?:\/\//i.test(uri) || uri.length > 2048) return reply.code(400).send({ error: "URI MongoDB inválida." });
+  try { validateConnectionUri(uri); } catch (error) { return reply.code(403).send({ error: error.message }); }
   const candidate = new MongoClient(uri, { serverSelectionTimeoutMS: 5000, appName: "genieacs-analytics-connection-test" });
   try { await candidate.connect(); await candidate.db(String(request.body?.database || "admin")).command({ ping: 1 }); return { ok: true, message: "Conexão estabelecida." }; }
   catch { return reply.code(503).send({ ok: false, message: "Falha ao conectar. Verifique host, rede, credenciais e acesso ao banco." }); }
@@ -203,6 +242,7 @@ app.post("/analytics/api/admin/connections", { preHandler: adminOnly }, async (r
   const uri = String(request.body?.uri || "");
   const dbName = String(request.body?.database || "").trim().slice(0, 100);
   if (!name || !dbName || !/^mongodb(?:\+srv)?:\/\//i.test(uri)) return reply.code(400).send({ error: "Nome, database e URI MongoDB são obrigatórios." });
+  try { validateConnectionUri(uri); } catch (error) { return reply.code(403).send({ error: error.message }); }
   try {
     const secret = encryptValue(uri);
     const doc = { name, database: dbName, uri: secret, active: false, updatedAt: new Date(), updatedBy: request.analyticsSession.username };
@@ -220,6 +260,7 @@ app.put("/analytics/api/admin/connections/:id", { preHandler: adminOnly }, async
   if (request.body?.uri) {
     const uri = String(request.body.uri);
     if (uri.length > 2048 || !/^mongodb(?:\+srv)?:\/\//i.test(uri)) return reply.code(400).send({ error: "URI MongoDB inválida." });
+    try { validateConnectionUri(uri); } catch (error) { return reply.code(403).send({ error: error.message }); }
     try { updates.uri = encryptValue(uri); } catch (error) { return reply.code(500).send({ error: error.message }); }
   }
   const result = await authDatabase.collection("connections").updateOne({ _id: new ObjectId(request.params.id) }, { $set: updates });
@@ -233,6 +274,7 @@ app.post("/analytics/api/admin/connections/:id/activate", { preHandler: adminOnl
   if (!item) return reply.code(404).send({ error: "Conexão não encontrada." });
   let uri;
   try { uri = decryptValue(item.uri); } catch { return reply.code(500).send({ error: "Não foi possível descriptografar a conexão; revise ANALYTICS_CONFIG_KEY." }); }
+  try { validateConnectionUri(uri); } catch (error) { return reply.code(403).send({ error: error.message }); }
   const nextClient = new MongoClient(uri, { serverSelectionTimeoutMS: 5000, appName: "genieacs-analytics" });
   try { await nextClient.connect(); await nextClient.db(item.database).command({ ping: 1 }); }
   catch { await nextClient.close().catch(() => {}); return reply.code(503).send({ error: "A conexão não passou no teste e não foi ativada." }); }
@@ -480,14 +522,15 @@ try {
   });
 
   await client.connect();
-  const authUri = process.env.ANALYTICS_AUTH_URI || `mongodb://${encodeURIComponent(process.env.ANALYTICS_AUTH_USER)}:${encodeURIComponent(process.env.ANALYTICS_AUTH_PASSWORD)}@127.0.0.1:27017/${process.env.ANALYTICS_AUTH_DB}?authSource=${process.env.ANALYTICS_AUTH_DB}`;
+  const authUri = process.env.ANALYTICS_AUTH_URI || `mongodb://${encodeURIComponent(process.env.ANALYTICS_AUTH_USER)}:${encodeURIComponent(process.env.ANALYTICS_AUTH_PASSWORD)}@127.0.0.1:27017/${AUTH_DATABASE_NAME}?authSource=${AUTH_DATABASE_NAME}`;
   const authClient = new MongoClient(authUri, { serverSelectionTimeoutMS: 5000, appName: "genieacs-analytics-auth" });
   await authClient.connect();
-  authDatabase = authClient.db(process.env.ANALYTICS_AUTH_DB);
+  authDatabase = authClient.db(AUTH_DATABASE_NAME);
+  await assertRuntimeMode(authDatabase);
   await ensureBootstrapAdmin(authDatabase);
   await ensureEnvironmentConnections(authDatabase);
   app.addHook("onClose", async () => { await authClient.close(); });
-  database = client.db("genieacs");
+  database = client.db(OPERATIONAL_DATABASE);
   const selected = await authDatabase.collection("connections").findOne({ active: true });
   if (selected) {
     try {

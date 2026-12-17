@@ -350,7 +350,7 @@ function App() {
               <small>MongoDB · read-only</small>
             </div>
           </div>
-          <div className="version">{appName} · v0.5.0</div>
+          <div className="version">{appName} · v0.6.1</div>
           <button className="logout-button" onClick={() => void logout()}>
             Sair
           </button>

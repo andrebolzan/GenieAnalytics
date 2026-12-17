@@ -75,7 +75,7 @@ export default function AdminPanel({ onClose }: { onClose: () => void }) {
 
   return <div className="admin-overlay" onMouseDown={e => { if (e.target === e.currentTarget) onClose() }}>
     <section className="admin-dialog" role="dialog" aria-modal="true" aria-label="Administração">
-      <header className="admin-head"><div><span className="profile-eyebrow">GENIEACS ANALYTICS · V0.5</span><h2>Administração</h2></div><button className="profile-close" onClick={onClose} aria-label="Fechar"><X /></button></header>
+      <header className="admin-head"><div><span className="profile-eyebrow">GENIEACS ANALYTICS · V0.6.1</span><h2>Administração</h2></div><button className="profile-close" onClick={onClose} aria-label="Fechar"><X /></button></header>
       <nav className="admin-tabs">
         {([['users', Users, 'Usuários'], ['connections', Database, 'MongoDB'], ['system', Gauge, 'Servidor'], ['settings', Settings, 'Configurações'], ['about', Info, 'Sobre']] as const).map(([id, Icon, label]) => <button key={id} className={tab === id ? 'selected' : ''} onClick={() => setTab(id)}><Icon size={16}/>{label}</button>)}
       </nav>
