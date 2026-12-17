@@ -57,3 +57,32 @@ test('ACL simulada do mapa e bloqueio de escrita',()=>{
   assert.equal(api('/analytics/api/cpes/QA0001/location','POST')[0],403)
   assert.equal(api('/analytics/api/cpes/QA0101')[0],404)
 })
+
+test('nota Wi-Fi da ficha distingue medição completa, parcial e sem rádio', () => {
+  const complete = get('cpes/QA0001').cpe.wifiScore
+  assert.equal(complete.total, Math.round((6 * complete.signal + 4 * complete.channel) / 10))
+  assert.equal(complete.coverage.surveyed, 2)
+  const partial = get('cpes/QA0002').cpe.wifiScore
+  assert.equal(partial.total, null)
+  assert.equal(partial.signal, null)
+  assert.ok(Number.isFinite(partial.channel))
+  assert.equal(get('cpes/QA0010').cpe.wifiScore.status, 'unavailable')
+})
+
+test('linha do tempo usa sete dias, categorias da API e não duplica canal', () => {
+  const categories = new Set()
+  for (const { cpe } of db.devices) {
+    const { items, periodDays } = get('cpes/' + cpe.id + '/timeline')
+    assert.equal(periodDays, 7)
+    let previous = Date.parse(db.generatedAt)
+    for (const event of items) {
+      const time = Date.parse(event.occurredAt)
+      assert.ok(time <= previous && time >= Date.parse(db.generatedAt) - 7 * 86400000)
+      assert.ok(!event.details?.fieldPath?.endsWith('.Channel'))
+      previous = time
+      categories.add(event.category)
+    }
+  }
+  assert.deepEqual(categories, new Set(['lifecycle', 'configuration', 'wifi', 'telemetry']))
+  assert.equal(get('cpes/QA0099/timeline').items.length, 0)
+})

@@ -26,7 +26,9 @@ test('Fabricante, modelo, ficha, timeline e mapa preservam o contexto ao voltar'
       const map = cpeHash('', '', name, model.name, id)
       assert.ok(get('cpes/map/points').points.some(p => p.id === readCpeContext(map).focus))
       assert.equal(parseAnalyticsHash(map).page, 'map')
-      assert.ok(get('cpes/' + id + '/timeline').items.length)
+      const events = get('cpes/' + id + '/timeline')
+      assert.equal(events.periodDays, 7)
+      assert.equal(events.items.length > 0, items[0].status !== 'arquivada', id)
       for (const hash of [map, timeline, detail, filtered, list]) {
         const { page, cpeId, cpeTab } = parseAnalyticsHash(hash)
         const { manufacturer, model: selected, focus } = readCpeContext(hash)

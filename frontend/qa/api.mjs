@@ -1,3 +1,24 @@
+import { calculateWifiScore } from '../../backend/src/wifi-score.mjs'
+
+function timelineFor({ events, channels }, generatedAt) {
+  const since = Date.parse(generatedAt) - 7 * 86400000
+  const items = events
+    .filter(event => !event.details?.fieldPath?.endsWith('.Channel'))
+    .map(event => ({
+      ...event,
+      category: event.eventType === 'reboot_detected' ? 'telemetry'
+        : event.eventType === 'parameter_changed' ? 'configuration' : 'lifecycle'
+    }))
+  for (const details of channels) {
+    items.push({ category: 'wifi', eventType: 'wifi_channel_changed', occurredAt: details.changedAt, details })
+  }
+  return {
+    periodDays: 7,
+    items: items.filter(item => Date.parse(item.occurredAt) >= since)
+      .sort((a, b) => b.occurredAt.localeCompare(a.occurredAt))
+  }
+}
+
 const countBy = (rows,key) => Object.entries(Object.groupBy(rows,r=>r[key]))
   .map(([_id,group])=>({_id,devices:group.length})).sort((a,b)=>b.devices-a.devices)
 const average = values => Math.round(values.reduce((a,b)=>a+b,0)/values.length)
@@ -65,12 +86,14 @@ export function createApi({generatedAt,devices},mapCanRead=true){
     if(d){
       const {cpe,cpuHistory,clients,channels,survey,changes,logins,reboot,events,ageMinutes} = d
       const views = {
-        detail:{cpe,cpuHistory,sampleIntervalMinutes:60,retentionDays:30},
+        detail:{cpe:{...cpe,wifiScore:calculateWifiScore({
+          wifiClients:clients.filter(client=>client.wifi),wifiChannels:channels,wifiSiteSurvey:survey
+        })},cpuHistory,sampleIntervalMinutes:60,retentionDays:30},
         clients:{items:clients,observationWindowMinutes:100},neighbors:{items:survey},
         wifi:{items:clients.filter(c=>c.wifi)},'wifi-analysis':{channels,survey},logins:{items:logins.map(({type,value,path,...dates})=>({loginType:type,loginValue:value,sourcePath:path,...dates}))},
         configuration:{fields:cpe.fields,changes,currentDiff:[],latestSnapshotAt:cpe.lastInform},
         diagnostic:{...cpe,login:cpe.login.value,wifiClientCount:clients.filter(c=>c.wifi).length,neighborCount:clients.length,ageMinutes,status:ageMinutes<=100?'recent':'stale',staleAfterMinutes:100},
-        history:{events,changes},timeline:{items:events,periodDays:90},
+        history:{events,changes},timeline:timelineFor(d,generatedAt),
         reboots:{generatedAt,items:[reboot],count:1,periodDays:90,uptimeReported:true,latestUptimeSeconds:cpe.uptime,
           latestSampleAt:cpe.lastInform,parameterPath:reboot.parameterPath,sampleIntervalMinutes:60}
       }
