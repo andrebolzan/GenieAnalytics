@@ -1,3 +1,4 @@
+import { eligibleSerial, readUptime, uptimePaths } from "./uptime.mjs";
 import { trafficProjection, trafficSamples } from "./traffic.mjs";
 import { calculateWifiScore, normalizeWifiClients } from "./wifi-score.mjs";
 import Fastify from "fastify";
@@ -691,8 +692,9 @@ const CPU_PARAMETER_PATHS = [
 ];
 
 const CPE_SAFE_PARAMETER_PATHS = new Set([
-  "InternetGatewayDevice.DeviceInfo.Manufacturer","InternetGatewayDevice.DeviceInfo.ProductClass","InternetGatewayDevice.DeviceInfo.SerialNumber","InternetGatewayDevice.DeviceInfo.SoftwareVersion","InternetGatewayDevice.DeviceInfo.HardwareVersion","InternetGatewayDevice.DeviceInfo.UpTime",
-  "Device.DeviceInfo.Manufacturer","Device.DeviceInfo.ProductClass","Device.DeviceInfo.SerialNumber","Device.DeviceInfo.SoftwareVersion","Device.DeviceInfo.HardwareVersion","Device.DeviceInfo.UpTime","Device.DeviceInfo.MACAddress",
+  ...uptimePaths,
+  "InternetGatewayDevice.DeviceInfo.Manufacturer","InternetGatewayDevice.DeviceInfo.ProductClass","InternetGatewayDevice.DeviceInfo.SerialNumber","InternetGatewayDevice.DeviceInfo.SoftwareVersion","InternetGatewayDevice.DeviceInfo.HardwareVersion",
+  "Device.DeviceInfo.Manufacturer","Device.DeviceInfo.ProductClass","Device.DeviceInfo.SerialNumber","Device.DeviceInfo.SoftwareVersion","Device.DeviceInfo.HardwareVersion","Device.DeviceInfo.MACAddress",
   ...CPU_PARAMETER_PATHS,
   "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANIPConnection.1.ExternalIPAddress","InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANIPConnection.1.MACAddress","InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANIPConnection.1.DNSServers","InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANIPConnection.1.DNSServer1","InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANIPConnection.1.DNSServer2",
   "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.ExternalIPAddress","InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.MACAddress","InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.Username","InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.ConnectionStatus","InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.DNSServers","InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.DNSServer1","InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.DNSServer2",
@@ -790,8 +792,6 @@ function safeCpeDetails(document) {
   const model = document._deviceId?._ProductClass || find(/(?:^|\.)(?:ProductClass|ModelName)(?:\.|$)/i);
   const firmware = find(/(?:^|\.)(?:SoftwareVersion|FirmwareVersion)(?:\.|$)/i);
   const hardware = find(/(?:^|\.)(?:HardwareVersion)(?:\.|$)/i);
-  const uptimeEntry = values.find(item => /(?:^|\.)(?:UpTime|Uptime)$/i.test(item.path));
-  const uptimeSeconds = uptimeEntry == null ? NaN : Number(uptimeEntry.value);
   const loginEntry = values.find(item => /(?:^|\.)(?:Username)(?:\.|$)/i.test(item.path) && String(item.value || "").trim());
   const pppIpEntry = values.find(item => /(?:ExternalIPAddress|IPCPAddress)$/i.test(item.path) && String(item.value || "").trim());
   let wanIp = values.find(item => /WAN(?:IP|PPP)Connection\.\d+\.ExternalIPAddress$/i.test(item.path) && String(item.value || "").trim())?.value || pppIpEntry?.value || null;
@@ -834,8 +834,7 @@ function safeCpeDetails(document) {
     login: loginEntry ? { type: /WANPPPConnection|PPP\.Interface/i.test(loginEntry.path) ? "pppoe" : "unknown", value: String(loginEntry.value).trim(), path: loginEntry.path } : null,
     wanIp,
     dns: dnsValues.map(item => ({ path: item.path, value: item.value })),
-    uptime: uptimeEntry?.value ?? null,
-    uptimeMetric: Number.isSafeInteger(uptimeSeconds) && uptimeSeconds >= 0 ? { seconds: uptimeSeconds, path: uptimeEntry.path } : null,
+    ...readUptime(values),
     lastInform: document._lastInform ? new Date(document._lastInform).toISOString() : null,
     cpu, fields: safeFields, wifiClients, neighbors, wifiChannels, wifiSiteSurvey
   };
@@ -925,8 +924,8 @@ async function collectCpeCpuSnapshots() {
   const seenSns = new Set();
   for await (const document of cursor) {
     scanned++;
+    if (!eligibleSerial(document._deviceId?._SerialNumber, duplicateSerials, seenSns)) { skippedSerial++; continue; }
     const detail = safeCpeDetails(document);
-    if (!detail.serial || duplicateSerials.has(detail.serial)) { skippedSerial++; continue; }
     seenSns.add(detail.serial);
     const lastInformMs = detail.lastInform ? new Date(detail.lastInform).getTime() : NaN;
     const online = Number.isFinite(lastInformMs) ? Date.now() - lastInformMs <= CPE_ONLINE_MINUTES * 60000 : null;
@@ -1583,7 +1582,10 @@ try {
   }
   if (legacyControlClient) await legacyControlClient.close();
   if (legacyControlUri) app.log.info("Migração de dados administrativos MongoDB → PostgreSQL concluída/verificada");
-  if (historyAvailable()) {
+  const collectOnce = process.argv.includes("--collect-once");
+  if (collectOnce) {
+    if (!historyAvailable()) throw new Error("Coleta requer histórico configurado");
+  } else if (historyAvailable()) {
     const firstCpuSample = setTimeout(() => collectCpeCpuSnapshots().catch(error => app.log.error({ err: error }, "Falha na coleta CPU CPE")), 10000);
     const cpuSampleTimer = setInterval(() => collectCpeCpuSnapshots().catch(error => app.log.error({ err: error }, "Falha na coleta CPU CPE")), cpuSampleIntervalMs());
     firstCpuSample.unref(); cpuSampleTimer.unref();
@@ -1600,13 +1602,25 @@ try {
       await selectedClient.db(selected.database_name).command({ ping: 1 });
       activeOperationalClient = selectedClient;
       database = selectedClient.db(selected.database_name);
-    } catch (error) { app.log.error({ err: error }, "Conexão operacional marcada como ativa indisponível; mantendo MONGODB_URI"); }
+    } catch (error) {
+      if (collectOnce) throw error;
+      app.log.error({ err: error }, "Conexão operacional marcada como ativa indisponível; mantendo MONGODB_URI");
+    }
   }
 
-  await app.listen({ port: PORT, host: HOST });
+  if (collectOnce) {
+    try {
+      await collectCpeCpuSnapshots();
+    } finally {
+      await app.close();
+      await closeHistoryStore();
+    }
+  } else {
+    await app.listen({ port: PORT, host: HOST });
 
-  const protocol = process.env.TLS_ENABLED === "false" ? "http" : "https";
-  app.log.info(`Analytics API disponível em ${protocol}://${HOST}:${PORT}`);
+    const protocol = process.env.TLS_ENABLED === "false" ? "http" : "https";
+    app.log.info(`Analytics API disponível em ${protocol}://${HOST}:${PORT}`);
+  }
 } catch (error) {
   app.log.error(error);
   await closeHistoryStore().catch(() => {});

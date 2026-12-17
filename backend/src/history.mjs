@@ -1,3 +1,4 @@
+import { canSampleUptime, rebootDrop } from "./uptime.mjs";
 import { trafficRates } from "./traffic.mjs";
 import { validRssi } from "./wifi-score.mjs";
 import postgres from "postgres";
@@ -226,18 +227,14 @@ export async function captureCpeSnapshot({ sn, genieacsId, manufacturer, model, 
       if (previous.online === true && online === false) await tx`INSERT INTO cpe_lifecycle_events (sn,event_type,occurred_at) VALUES (${sn},'went_offline',${observedAt})`;
       if ((previous.online === false && online === true) || previous.in_inventory === false) await tx`INSERT INTO cpe_lifecycle_events (sn,event_type,occurred_at,details) VALUES (${sn},'returned',${observedAt},${tx.json({ source: previous.in_inventory === false ? "inventory" : "inform" })})`;
     }
-    const uptimeSeconds = Number(uptime?.seconds);
-    const informIsRecent = lastInformAt && observedAt.getTime() - lastInformAt.getTime() <= cpuSampleIntervalMs() * 2;
-    if (informIsRecent && Number.isSafeInteger(uptimeSeconds) && uptimeSeconds >= 0 && uptime?.path) {
+    const uptimeSeconds = uptime?.seconds;
+    if (canSampleUptime(online, lastInformAt, observedAt, uptime, cpuSampleIntervalMs() * 2)) {
       const uptimeRows = await tx`SELECT uptime_seconds AS "uptimeSeconds",parameter_path AS "parameterPath",sampled_at AS "sampledAt" FROM cpe_uptime_state WHERE sn=${sn} FOR UPDATE`;
       const lastUptime = uptimeRows[0];
-      if (lastUptime && lastUptime.parameterPath === uptime.path && observedAt.getTime() - new Date(lastUptime.sampledAt).getTime() <= cpuSampleIntervalMs() * 3) {
-        const previousUptimeSeconds = Number(lastUptime.uptimeSeconds);
-        const droppedSeconds = previousUptimeSeconds - uptimeSeconds;
-        if (Number.isSafeInteger(previousUptimeSeconds) && droppedSeconds >= 120) {
-          await tx`INSERT INTO cpe_reboot_events (sn,detected_at,previous_uptime_seconds,uptime_seconds,dropped_seconds,parameter_path)
-            VALUES (${sn},${observedAt},${previousUptimeSeconds},${uptimeSeconds},${droppedSeconds},${uptime.path})`;
-        }
+      const droppedSeconds = rebootDrop(lastUptime, uptime, observedAt, cpuSampleIntervalMs() * 3);
+      if (droppedSeconds !== null) {
+        await tx`INSERT INTO cpe_reboot_events (sn,detected_at,previous_uptime_seconds,uptime_seconds,dropped_seconds,parameter_path)
+          VALUES (${sn},${observedAt},${Number(lastUptime.uptimeSeconds)},${uptimeSeconds},${droppedSeconds},${uptime.path})`;
       }
       await tx`INSERT INTO cpe_uptime_state (sn,uptime_seconds,parameter_path,sampled_at)
         VALUES (${sn},${uptimeSeconds},${uptime.path},${observedAt})
