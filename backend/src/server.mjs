@@ -24,7 +24,7 @@ import { getTraffic, recordTraffic, captureCpeSnapshot, checkCpeAbandonmentAndAr
 import { activateMongoConnection, activeMongoConnection, controlMigrationComplete, createAppUser, deleteMongoConnection, getAppSetting, getMapAclRows, getMongoConnection, getUserResourceAcl, initializeControlStore, insertMongoConnection, listAppUsers, listMongoConnections, resetAppUserPassword, saveAppSetting, saveUserResourceAcl, updateAppUser, updateAppUserPassword, updateMongoConnection } from "./control.mjs";
 
 const PORT = Number(process.env.PORT || 3080);
-const HOST = "0.0.0.0";
+const HOST = process.env.APP_MODE === "development" && process.env.QA_LOOPBACK === "1" ? "127.0.0.1" : "0.0.0.0";
 const CPE_ONLINE_MINUTES = Math.max(10, Math.min(1440, Number(process.env.CPE_ONLINE_MINUTES || 180)));
 const FRONTEND_DIST = process.env.FRONTEND_DIST || "/opt/genieacs/analytics/frontend/dist";
 const APP_MODE = process.env.APP_MODE || "production";

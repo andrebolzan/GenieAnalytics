@@ -242,7 +242,10 @@ export async function captureCpeSnapshot({ sn, genieacsId, manufacturer, model, 
     }
     await tx`INSERT INTO cpe_current_state (sn,genieacs_id,manufacturer,model,firmware,hardware,mac,login_value,login_path,wan_ip,last_inform,online,in_inventory,current_fields,observed_at)
       VALUES (${sn},${genieacsId},${manufacturer || null},${model || null},${firmware || null},${hardware || null},${mac || null},${login?.value || null},${login?.path || null},${wanIp || null},${lastInformAt},${online},TRUE,${tx.json(safeFields)},${observedAt})
-      ON CONFLICT (sn) DO UPDATE SET genieacs_id=EXCLUDED.genieacs_id,manufacturer=EXCLUDED.manufacturer,model=EXCLUDED.model,firmware=EXCLUDED.firmware,hardware=EXCLUDED.hardware,mac=EXCLUDED.mac,login_value=EXCLUDED.login_value,login_path=EXCLUDED.login_path,wan_ip=EXCLUDED.wan_ip,last_inform=EXCLUDED.last_inform,online=EXCLUDED.online,in_inventory=TRUE,current_fields=EXCLUDED.current_fields,observed_at=EXCLUDED.observed_at`;
+      ON CONFLICT (sn) DO UPDATE SET genieacs_id=EXCLUDED.genieacs_id,manufacturer=EXCLUDED.manufacturer,model=EXCLUDED.model,firmware=EXCLUDED.firmware,hardware=EXCLUDED.hardware,mac=EXCLUDED.mac,login_value=EXCLUDED.login_value,login_path=EXCLUDED.login_path,wan_ip=EXCLUDED.wan_ip,last_inform=EXCLUDED.last_inform,online=EXCLUDED.online,in_inventory=TRUE,current_fields=EXCLUDED.current_fields,observed_at=CASE
+        WHEN EXCLUDED.online IS FALSE AND cpe_current_state.online IS FALSE
+          AND cpe_current_state.in_inventory AND EXCLUDED.last_inform IS NOT DISTINCT FROM cpe_current_state.last_inform
+        THEN cpe_current_state.observed_at ELSE EXCLUDED.observed_at END`;
     if (login?.value) await tx`INSERT INTO cpe_login_history (sn,login_type,login_value,source_path,first_seen,last_seen)
       VALUES (${sn},${login.type || "unknown"},${login.value},${login.path},${observedAt},${observedAt})
       ON CONFLICT (sn,login_type,login_value) DO UPDATE SET source_path=EXCLUDED.source_path,last_seen=EXCLUDED.last_seen`;

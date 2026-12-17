@@ -1,0 +1,24 @@
+Ausente no PATH: mongod
+Ausente no PATH: initdb
+Ausente no PATH: postgres
+Ausente no PATH: createdb
+Ausente no PATH: chromium
+Ausente em backend/node_modules: playwright-core
+unshare: unshare failed: Operation not permitted
+Namespace de rede DEV indisponível
+1e961bcbde7f9efa915d3368d45dbcbf1832578a
+070ffe951d31a39c6d42e29cc19afedd40b4e1085caac6dfbc47a9dbd242ed47  scripts/qa-browser.mjs
+e65a8716e94afd9950c73053c19e63acacd83230b3a4fc74b816f44154c7e45e  scripts/qa-flow.mjs
+8165af4a8b398ad32a5f4ea62ab69f5d09663f86dc73042dd2565b625856b6ef  scripts/qa-local.mjs
+bfae525b40c0896b423821662542ffe708cd7eb009515003d2ff72e0548c9c75  src/auth.mjs
+06b8cc893f752cf775998fce486b862306fa65a8db28fd77552102bd8dd17d14  src/clients-route.mjs
+6cddbe95ee33f6411aa6f8b31357feda306ba6e3002b6131a8d08d8aa551a098  src/control.mjs
+df9395fe91fe678fc96d0a3c782eb943e9c03365f909acb32b45915f1a21db26  src/history.mjs
+2b8857d73dd1e1ca060c2825e8dc29ade7fb4dcc6f00ea056290e4eb2c637713  src/oui.mjs
+1628b9c686c37937c154aee2bd11eff18d3cdcd1998c9b4b85c23e87ea0a5bc8  src/serial-inventory.mjs
+59528280820e82627e2698d93a534a1f95eb627fa61502d1144b0e454f5c12fa  src/server.mjs
+86177194631e468a69d73cc4369f30a42418fe847264eac6589961830615805a  src/traffic.mjs
+35fa800fccb68ab1131214efe8828c86cf2d761671f74a8bf0654d3147f1dc77  src/uptime.mjs
+9336cb0947c96c4c6bfb135f22bdc2e142658d87cf4d997dadf439341d32764b  src/wifi-score.mjs
+fb95a0720f32b800b1d45ad1434148e2c422ef33252008b06e13daaf0baa75a6  ../frontend/dist/index.html
+exit=1

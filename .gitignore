@@ -28,3 +28,5 @@ history_data/
 
 # Docker local state
 docker-compose.override.yml
+
+/backend/.qa-*/
