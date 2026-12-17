@@ -1,19 +1,18 @@
 import { useCpeData } from './hooks/useCpeData'
 import { cpeHash } from './cpeRoute'
 import './CpeWorkspace.css'
-import { compareFields, spectrum, telemetryWindow, validSignal } from './cpeDisplay'
+import { scoreText, compareFields, spectrum, telemetryWindow, validSignal } from './cpeDisplay'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import ReactECharts from 'echarts-for-react'
 import { Activity, ArrowDown, ArrowLeft, ArrowUp, ChevronDown, ChevronLeft, ChevronRight, Cpu, MapPinned, RotateCcw, Search, Router, Settings2 } from 'lucide-react'
 
 type CpeColumn = 'name' | 'manufacturer' | 'model' | 'firmware' | 'hardware' | 'mac' | 'login' | 'wanIp' | 'lastInform'
 type ManufacturerFacet = { name: string; count: number; models: { name: string; count: number }[] }
-function scoreText(value?: number | null) {
-  return Number.isFinite(value) ? `${value}/100` : 'Indisponível'
-}
-
 type CpeDetails = {
-  wifiScore?: { total: number | null; signal: number | null; channel: number | null }
+  wifiScore?: { total: number | null; signal: number | null; channel: number | null
+    status?: 'good' | 'attention' | 'critical' | 'unavailable'
+    coverage?: { clients: number; withRssi: number; channels: number; surveyed: number }
+  }
   id: string; manufacturer: string | null; model: string | null; serial: string | null
   firmware: string | null; hardware: string | null; mac: string | null
   tags?: string[]; ipv6?: string | null
@@ -276,9 +275,19 @@ export default function CpeWorkspace({ view, role, selectedCpeId, selectedCpeTab
         <DetailValue label="MAC reportado" value={detail.mac} />
         <DetailValue label="Uptime reportado" value={detail.uptime} />
         <DetailValue label="Último Inform" value={timeFormat(detail.lastInform)} />
-        <DetailValue label="Wi-Fi Score" value={scoreText(detail.wifiScore?.total)} />
+        <DetailValue label="Wi-Fi Score" value={scoreText(detail.wifiScore?.total, detail.wifiScore?.status)} />
         <DetailValue label="Sinal dos clientes (60%)" value={scoreText(detail.wifiScore?.signal)} />
         <DetailValue label="Canal · Site Survey (40%)" value={scoreText(detail.wifiScore?.channel)} />
+        <details className="wifi-score-info">
+          <summary>Cobertura e cálculo da nota</summary>
+          {detail.wifiScore?.coverage && <p>
+            Clientes com RSSI válido: {detail.wifiScore.coverage.withRssi} de {detail.wifiScore.coverage.clients} ·
+            Canais com Site Survey na mesma banda: {detail.wifiScore.coverage.surveyed} de {detail.wifiScore.coverage.channels}
+          </p>}
+          <p>Sinal (60%): média dos pontos por cliente associado. De −90 a −50 dBm, a nota sobe de 0 a 100, com limite nos extremos.</p>
+          <p>Canal (40%): média dos canais avaliados. Cada BSSID no mesmo canal desconta 20 pontos de 100, até zero. Em 2,4 GHz, redes a 1–4 canais de distância descontam 16, 12, 8 ou 4 pontos. É uma estimativa de concorrência.</p>
+          <p>0–49 crítico · 50–79 atenção · 80–100 bom. A nota exige sinal e canal avaliados. Uma busca vazia não confirma canal livre.</p>
+        </details>
       </div> : detailTab === 'cpu' ? <section className="panel cpe-cpu-panel">
         <header className="cpe-panel-heading"><div><h2>{hasTelemetry ? 'Telemetria da CPE' : 'Uso de CPU da CPE'}</h2><p>{detail.cpu ? `Parâmetro: ${detail.cpu.path}` : 'Este modelo não reportou um parâmetro de CPU reconhecido.'}</p></div>{detail.cpu && <strong className="cpu-current">{detail.cpu.value}%</strong>}</header>
         <label className="cpe-controls">Período até a última amostra <select value={windowHours} onChange={e => setWindowHours(Number(e.target.value))}>

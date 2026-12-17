@@ -2,7 +2,7 @@ export const validRssi = value => Number.isFinite(value) && value >= -100 && val
 
 export function normalizeWifiClients(fields) {
   const clients = new Map();
-  for (const [path, value] of Object.entries(fields)) {
+  for (const [path, value] of Object.entries(fields ?? {})) {
     const match = path.match(/^WiFi\.(.*AssociatedDevice\.(\d+)\.(Active|MACAddress|IPAddress|SignalStrength|X_RSSI|LastDataDownlinkRate|LastDataUplinkRate))$/);
     if (!match) continue;
     const [, fullPath, , field] = match;
@@ -13,7 +13,7 @@ export function normalizeWifiClients(fields) {
     if (!clients.has(key)) clients.set(key, { accessPoint: apMatch[1], mac: "", ip: null, rssi: null, reportedSignal: null, xRssi: null, downlinkRate: null, uplinkRate: null });
     const client = clients.get(key);
     if (field === "Active") client.active = !/^(false|0|disabled)$/i.test(String(value).trim());
-    if (field === "MACAddress") client.mac = String(value);
+    if (field === "MACAddress") client.mac = typeof value === "string" ? value.trim() : "";
     if (field === "IPAddress") client.ip = String(value);
     if (field === "SignalStrength") { const parsed = Number(value); client.reportedSignal = validRssi(parsed) ? parsed : null; }
     if (field === "X_RSSI") { const parsed = Number(value); client.xRssi = validRssi(parsed) ? parsed : null; }
@@ -34,19 +34,34 @@ function average(points) {
   return points.length ? Math.round(points.reduce((sum, n) => sum + n, 0) / points.length) : null;
 }
 
-// GA-007: use only the current observation. See docs/GA-007.md.
-export function calculateWifiScore({ wifiClients, wifiChannels, wifiSiteSurvey }) {
-  const signal = average(wifiClients
-    .filter(client => client.active !== false && validRssi(client.rssi))
-    .map(client => Math.min(100, Math.max(0, (client.rssi + 90) * 2.5))));
+export function wifiRows(value) {
+  return Array.isArray(value) ? value.filter(row => row && typeof row === "object" && !Array.isArray(row)) : [];
+}
 
+function identifier(value) {
+  return typeof value === "string" ? value.trim().toLowerCase() : "";
+}
+
+// GA-007: use only the current observation. See docs/GA-007.md.
+export function calculateWifiScore(observation = {}) {
+  const { wifiClients = [], wifiChannels = [], wifiSiteSurvey = [] } = observation ?? {};
+  const clients = new Map();
+  for (const client of wifiRows(wifiClients)) {
+    if (/^(false|0|disabled)$/i.test(String(client.active).trim())) continue;
+    const key = identifier(client.mac) || client;
+    if (!clients.has(key)) clients.set(key, null);
+    if (clients.get(key) === null && validRssi(client.rssi)) clients.set(key, client.rssi);
+  }
+  const signals = [...clients.values()].filter(validRssi);
+  const signal = average(signals.map(rssi => Math.min(100, Math.max(0, (rssi + 90) * 2.5))));
+  const channels = new Set(wifiRows(wifiChannels).map(item => item.channel).filter(band));
+  const survey = wifiRows(wifiSiteSurvey);
   const points = [];
-  for (const own of new Set(wifiChannels.map(item => item.channel))) {
+  for (const own of channels) {
     const frequency = band(own);
-    if (!frequency) continue;
     const weights = new Map();
-    for (const { channel, bssid } of wifiSiteSurvey) {
-      const key = bssid?.trim().toLowerCase();
+    for (const { channel, bssid } of survey) {
+      const key = identifier(bssid);
       if (!key || band(channel) !== frequency) continue;
       const distance = Math.abs(channel - own);
       const weight = frequency === "2g" ? Math.max(0, 1 - distance / 5) : Number(distance === 0);
@@ -58,5 +73,9 @@ export function calculateWifiScore({ wifiClients, wifiChannels, wifiSiteSurvey }
   }
   const channel = average(points);
   const total = signal === null || channel === null ? null : Math.round((6 * signal + 4 * channel) / 10);
-  return { total, signal, channel };
+  const status = total === null ? "unavailable" : total >= 80 ? "good" : total >= 50 ? "attention" : "critical";
+  return {
+    total, signal, channel, status,
+    coverage: { clients: clients.size, withRssi: signals.length, channels: channels.size, surveyed: points.length }
+  };
 }

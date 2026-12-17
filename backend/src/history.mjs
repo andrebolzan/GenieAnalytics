@@ -1,6 +1,6 @@
 import { canSampleUptime, rebootDrop } from "./uptime.mjs";
 import { trafficRates } from "./traffic.mjs";
-import { validRssi } from "./wifi-score.mjs";
+import { validRssi, wifiRows } from "./wifi-score.mjs";
 import postgres from "postgres";
 
 const INTERVAL_MS = Number(process.env.ANALYTICS_CPE_SAMPLE_INTERVAL_MS || 50 * 60 * 1000);
@@ -249,26 +249,27 @@ export async function captureCpeSnapshot({ sn, genieacsId, manufacturer, model, 
     if (mac) await tx`INSERT INTO cpe_identity_history (sn,identity_type,identity_value,source_path,first_seen,last_seen)
       VALUES (${sn},'mac',${mac},'Identity.MAC',${observedAt},${observedAt})
       ON CONFLICT (sn,identity_type,identity_value) DO UPDATE SET last_seen=EXCLUDED.last_seen`;
-    for (const item of wifiClients) {
+    for (const item of wifiRows(wifiClients)) {
       if (!item.mac) continue;
       await tx`INSERT INTO cpe_wifi_clients (sn,access_point,client_mac,ip_address,rssi,downlink_rate,uplink_rate,first_seen,last_seen)
         VALUES (${sn},${item.accessPoint || "desconhecido"},${item.mac},${item.ip || null},${validRssi(item.rssi) ? item.rssi : null},${Number.isFinite(item.downlinkRate) ? item.downlinkRate : null},${Number.isFinite(item.uplinkRate) ? item.uplinkRate : null},${observedAt},${observedAt})
         ON CONFLICT (sn,access_point,client_mac) DO UPDATE SET ip_address=EXCLUDED.ip_address,rssi=EXCLUDED.rssi,downlink_rate=EXCLUDED.downlink_rate,uplink_rate=EXCLUDED.uplink_rate,last_seen=EXCLUDED.last_seen`;
     }
-    for (const item of neighbors) {
+    for (const item of wifiRows(neighbors)) {
       if (!item.mac) continue;
       await tx`INSERT INTO cpe_neighbors (sn,source,neighbor_mac,ip_address,hostname,interface_type,first_seen,last_seen)
         VALUES (${sn},${item.source},${item.mac},${item.ip || null},${item.hostname || null},${item.interfaceType || null},${observedAt},${observedAt})
         ON CONFLICT (sn,source,neighbor_mac) DO UPDATE SET ip_address=EXCLUDED.ip_address,hostname=EXCLUDED.hostname,interface_type=EXCLUDED.interface_type,last_seen=EXCLUDED.last_seen`;
     }
-    for (const channel of wifiChannels) {
+    for (const channel of wifiRows(wifiChannels)) {
+      if (!Number.isInteger(channel.radioIndex) || !Number.isInteger(channel.channel) || channel.channel <= 0) continue;
       const prev = await tx`SELECT id,channel,bandwidth FROM cpe_wifi_channel_history WHERE sn=${sn} AND radio_index=${channel.radioIndex} ORDER BY changed_at DESC LIMIT 1`;
       if (!prev[0] || prev[0].channel !== channel.channel || prev[0].bandwidth !== channel.bandwidth) {
         await tx`INSERT INTO cpe_wifi_channel_history (sn,radio_index,channel,bandwidth,is_auto,is_dfs,changed_at)
           VALUES (${sn},${channel.radioIndex},${channel.channel},${channel.bandwidth ?? null},${channel.isAuto ?? null},${channel.isDfs ?? null},${observedAt})`;
       }
     }
-    for (const sample of wifiSiteSurvey) {
+    for (const sample of wifiRows(wifiSiteSurvey)) {
       if (!sample.bssid || !sample.channel) continue;
       await tx`INSERT INTO cpe_wifi_site_survey_samples (sn,ssid,bssid,channel,bandwidth,rssi,collected_at)
         VALUES (${sn},${sample.ssid || null},${sample.bssid},${sample.channel},${sample.bandwidth || null},${sample.rssi},${observedAt})`;

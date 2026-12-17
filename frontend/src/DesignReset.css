@@ -784,3 +784,12 @@
 .cpe-traffic table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
 .cpe-traffic :is(th, td) { text-align: left; padding: .65rem; white-space: nowrap; border-bottom: 1px solid color-mix(in srgb, currentColor 15%, transparent); }
 .cpe-traffic td:nth-child(3) { white-space: normal; overflow-wrap: anywhere; min-width: 13rem; }
+
+.cpe-detail-grid .wifi-score-info {
+  grid-column: 1 / -1;
+  min-width: 0;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.wifi-score-info summary { cursor: pointer; font-weight: 600; }
+.wifi-score-info p { margin: .5rem 0 0; }

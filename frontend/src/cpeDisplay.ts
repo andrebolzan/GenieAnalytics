@@ -25,3 +25,10 @@ export function spectrum(channel: number, bandwidth: number, signal: number) {
     return [center + offset * width / 2, signal - (100 + signal) * offset ** 2]
   })
 }
+
+const scoreLabels = { good: 'Bom', attention: 'Atenção', critical: 'Crítico', unavailable: 'Indisponível' }
+
+export function scoreText(value?: number | null, status?: keyof typeof scoreLabels) {
+  if (!Number.isFinite(value) || status === 'unavailable') return 'Indisponível'
+  return status ? `${value}/100 · ${scoreLabels[status]}` : `${value}/100`
+}

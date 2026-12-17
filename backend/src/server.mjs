@@ -848,7 +848,7 @@ function normalizeWifiChannels(fields) {
       const [, index, field] = radioMatch;
       if (!channels.has(index)) channels.set(index, { radioIndex: parseInt(index, 10), channel: 0, bandwidth: null, isAuto: null, isDfs: false });
       const item = channels.get(index);
-      if (field === "Channel") item.channel = parseInt(value, 10);
+      if (field === "Channel") item.channel = /^\d+$/.test(String(value).trim()) ? Number(value) : 0;
       if (field === "OperatingChannelBandwidth") item.bandwidth = parseInt(String(value).replace(/\D/g, ""), 10);
       if (field === "AutoChannelEnable") item.isAuto = value === true || value === 1 || ["1", "true", "enabled"].includes(String(value).toLowerCase());
       if (item.channel >= 52 && item.channel <= 144) item.isDfs = true;
@@ -858,11 +858,11 @@ function normalizeWifiChannels(fields) {
       const [, index, field] = igdMatch;
       if (!channels.has("igd" + index)) channels.set("igd" + index, { radioIndex: 100 + parseInt(index, 10), channel: 0, bandwidth: null, isAuto: null, isDfs: false });
       const item = channels.get("igd" + index);
-      if (field === "Channel") item.channel = parseInt(value, 10);
+      if (field === "Channel") item.channel = /^\d+$/.test(String(value).trim()) ? Number(value) : 0;
       if (field === "AutoChannelEnable") item.isAuto = value === true || value === 1 || ["1", "true", "enabled"].includes(String(value).toLowerCase());
     }
   }
-  return [...channels.values()].filter(item => item.channel > 0);
+  return [...channels.values()].filter(item => Number.isSafeInteger(item.channel) && item.channel > 0);
 }
 
 function normalizeSiteSurvey(fields) {
@@ -874,12 +874,12 @@ function normalizeSiteSurvey(fields) {
     if (!samples.has(index)) samples.set(index, { ssid: "", bssid: "", channel: 0, rssi: 0, bandwidth: null });
     const item = samples.get(index);
     if (field === "SSID") item.ssid = String(value);
-    if (field === "BSSID") item.bssid = String(value);
-    if (field === "Channel") item.channel = parseInt(value, 10);
+    if (field === "BSSID") item.bssid = typeof value === "string" ? value.trim() : "";
+    if (field === "Channel") item.channel = /^\d+$/.test(String(value).trim()) ? Number(value) : 0;
     if (field === "SignalStrength") item.rssi = parseInt(value, 10);
     if (field === "OperatingChannelBandwidth") item.bandwidth = parseInt(String(value).replace(/\D/g, ""), 10);
   }
-  return [...samples.values()].filter(item => item.bssid && item.channel);
+  return [...samples.values()].filter(item => item.bssid && Number.isSafeInteger(item.channel) && item.channel > 0);
 }
 
 function normalizeNeighbors(fields) {
