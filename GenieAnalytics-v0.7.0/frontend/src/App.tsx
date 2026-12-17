@@ -2,8 +2,8 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import ReactECharts from 'echarts-for-react'
 import {
   Activity, AlertTriangle, Boxes, CheckCircle2, ChevronRight,
-  CircleHelp, Cpu, Database, LayoutDashboard, RefreshCw,
-  Server, Settings2, ShieldCheck, UserRound, X, Wifi, Zap
+  CircleHelp, Cpu, Database, Gauge, LayoutDashboard, RefreshCw,
+  Search, Server, Settings2, ShieldCheck, UserRound, X, Wifi, Zap
 } from 'lucide-react'
 import type { EChartsOption } from 'echarts'
 import './App.css'
@@ -41,12 +41,47 @@ type Quality = {
   }
 }
 
+type ManufacturerGuide = {
+  manufacturer: string
+  totalDevices: number
+  models: { model: string; devices: number; firmware: { version: string; devices: number }[] }[]
+}
+
+type SystemMetrics = {
+  collectedAt: string
+  cpuCount: number
+  cpuUsagePercent: number | null
+  loadAverage: number[]
+  memory: { totalBytes: number; freeBytes: number; usedBytes: number }
+  disk: { totalBytes: number; freeBytes: number } | null
+  appUptimeSeconds: number
+}
+
+type InventoryKind = 'devices' | 'tasks' | 'faults' | 'virtualParameters'
+type InventoryList = {
+  kind: InventoryKind
+  page: number
+  pages: number
+  total: number
+  items: { id: string; title: string; subtitle: string; meta: string }[]
+}
+
 const numberFormat = new Intl.NumberFormat('pt-BR')
 
 function App() {
   const [overview, setOverview] = useState<Overview | null>(null)
   const [distribution, setDistribution] = useState<Distribution | null>(null)
   const [quality, setQuality] = useState<Quality | null>(null)
+  const [manufacturerGuide, setManufacturerGuide] = useState<ManufacturerGuide | null>(null)
+  const [manufacturerGuideLoading, setManufacturerGuideLoading] = useState(false)
+  const [manufacturerGuideError, setManufacturerGuideError] = useState('')
+  const [systemMetrics, setSystemMetrics] = useState<SystemMetrics | null>(null)
+  const [systemHistory, setSystemHistory] = useState<{ time: string; cpu: number | null; ram: number }[]>([])
+  const [inventoryDialog, setInventoryDialog] = useState<{ kind: InventoryKind; title: string } | null>(null)
+  const [inventoryList, setInventoryList] = useState<InventoryList | null>(null)
+  const [inventoryLoading, setInventoryLoading] = useState(false)
+  const [inventoryError, setInventoryError] = useState('')
+  const [inventorySearch, setInventorySearch] = useState('')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [lastUpdate, setLastUpdate] = useState<Date | null>(null)
@@ -65,8 +100,11 @@ function App() {
   const [profileError, setProfileError] = useState('')
   const [profileMessage, setProfileMessage] = useState('')
   const [savingProfile, setSavingProfile] = useState(false)
-  const [theme, setTheme] = useState<'current' | 'netbox'>(() => {
-    try { return localStorage.getItem('genieacs-analytics-theme') === 'netbox' ? 'netbox' : 'current' } catch { return 'current' }
+  const [theme, setTheme] = useState<'current' | 'netbox' | 'gacs'>(() => {
+    try {
+      const saved = localStorage.getItem('genieacs-analytics-theme')
+      return saved === 'netbox' || saved === 'gacs' ? saved : 'current'
+    } catch { return 'current' }
   })
 
   useEffect(() => {
@@ -103,6 +141,64 @@ function App() {
       setLoading(false)
     }
   }, [])
+
+  const loadSystemMetrics = useCallback(async () => {
+    try {
+      const response = await fetch('/analytics/api/system-metrics', { credentials: 'same-origin' })
+      if (!response.ok) return
+      const metrics: SystemMetrics = await response.json()
+      const time = new Date(metrics.collectedAt).toLocaleTimeString('pt-BR', { timeZone: timezone })
+      const ram = metrics.memory.totalBytes ? metrics.memory.usedBytes / metrics.memory.totalBytes * 100 : 0
+      setSystemMetrics(metrics)
+      setSystemHistory(previous => [...previous, { time, cpu: metrics.cpuUsagePercent, ram: Math.round(ram * 10) / 10 }].slice(-60))
+    } catch { /* telemetria do servidor é auxiliar; o dashboard permanece disponível */ }
+  }, [timezone])
+
+  const openManufacturerGuide = useCallback(async (manufacturer: string) => {
+    setManufacturerGuide(null)
+    setManufacturerGuideError('')
+    setManufacturerGuideLoading(true)
+    try {
+      const response = await fetch(`/analytics/api/manufacturers/${encodeURIComponent(manufacturer)}/models`, { credentials: 'same-origin' })
+      const data = await response.json()
+      if (!response.ok) throw new Error(data.error || 'Não foi possível abrir o guia do fabricante.')
+      setManufacturerGuide(data)
+    } catch (err) {
+      setManufacturerGuideError(err instanceof Error ? err.message : 'Não foi possível abrir o guia do fabricante.')
+    } finally {
+      setManufacturerGuideLoading(false)
+    }
+  }, [])
+
+  const loadInventoryList = useCallback(async (kind: InventoryKind, page: number, search: string) => {
+    setInventoryLoading(true)
+    setInventoryError('')
+    try {
+      const params = new URLSearchParams({ page: String(page), limit: '25', search })
+      const response = await fetch(`/analytics/api/inventory/${kind}?${params}`, { credentials: 'same-origin' })
+      const data = await response.json()
+      if (!response.ok) throw new Error(data.error || 'Não foi possível carregar a lista.')
+      setInventoryList(data)
+    } catch (err) {
+      setInventoryError(err instanceof Error ? err.message : 'Não foi possível carregar a lista.')
+    } finally {
+      setInventoryLoading(false)
+    }
+  }, [])
+
+  const openInventoryList = useCallback((kind: InventoryKind, title: string) => {
+    setInventoryDialog({ kind, title })
+    setInventoryList(null)
+    setInventorySearch('')
+    void loadInventoryList(kind, 1, '')
+  }, [loadInventoryList])
+
+  useEffect(() => {
+    if (!authenticated) return
+    void loadSystemMetrics()
+    const timer = window.setInterval(() => void loadSystemMetrics(), 30000)
+    return () => window.clearInterval(timer)
+  }, [authenticated, loadSystemMetrics])
 
   useEffect(() => {
     let active = true
@@ -220,6 +316,22 @@ function App() {
     color: ['#a78bfa', '#7c3aed', '#c084fc', '#6366f1', '#8b5cf6', '#d946ef', '#4f46e5', '#9333ea'],
   }), [distribution])
 
+  const systemOption = useMemo<EChartsOption>(() => ({
+    backgroundColor: 'transparent',
+    color: ['#a78bfa', '#38bdf8'],
+    grid: { left: 42, right: 18, top: 18, bottom: 30 },
+    tooltip: { trigger: 'axis', valueFormatter: (value: unknown) => `${Number(value).toFixed(1)}%` },
+    legend: { top: 0, right: 8, textStyle: { color: '#a9a5b8', fontSize: 10 } },
+    xAxis: { type: 'category', boundaryGap: false, data: systemHistory.map(item => item.time), axisLabel: { color: '#858197', fontSize: 9 }, axisLine: { lineStyle: { color: '#393446' } } },
+    yAxis: { type: 'value', min: 0, max: 100, axisLabel: { color: '#858197', fontSize: 9, formatter: '{value}%' }, splitLine: { lineStyle: { color: '#292638' } } },
+    series: [
+      { name: 'CPU do servidor', type: 'line', smooth: false, showSymbol: false, connectNulls: false, data: systemHistory.map(item => item.cpu), areaStyle: { opacity: .08 } },
+      { name: 'RAM do servidor', type: 'line', smooth: false, showSymbol: false, data: systemHistory.map(item => item.ram), areaStyle: { opacity: .06 } },
+    ],
+  }), [systemHistory])
+
+  const topManufacturers = (distribution?.manufacturers ?? []).slice(0, 5)
+
   const modelOption = useMemo<EChartsOption>(() => {
     const items = (distribution?.models ?? []).slice(0, 10).reverse()
     return {
@@ -329,6 +441,9 @@ function App() {
           <a className="nav-item" href="#quality">
             <ShieldCheck size={17} /> Qualidade dos dados
           </a>
+          <a className="nav-item" href="#server-guide">
+            <Gauge size={17} /> Indicadores do servidor
+          </a>
         </nav>
 
         <div className="side-label secondary-label">SISTEMA</div>
@@ -350,7 +465,7 @@ function App() {
               <small>MongoDB · read-only</small>
             </div>
           </div>
-          <div className="version">{appName} · v0.6.1</div>
+          <div className="version">{appName} · v0.7.0</div>
           <button className="logout-button" onClick={() => void logout()}>
             Sair
           </button>
@@ -361,7 +476,7 @@ function App() {
         <header className="topbar">
           <div className="breadcrumb">Analytics <ChevronRight size={14} /> <strong>Visão geral</strong></div>
           <div className="topbar-right">
-            <button className="theme-switch" type="button" onClick={() => setTheme(value => value === 'current' ? 'netbox' : 'current')} title="Alternar tema visual">Tema: {theme === 'current' ? 'Atual' : 'NetBox'}</button>
+            <button className="theme-switch" type="button" onClick={() => setTheme(value => value === 'current' ? 'netbox' : value === 'netbox' ? 'gacs' : 'current')} title="Alternar tema visual">Tema: {theme === 'current' ? 'Atual' : theme === 'netbox' ? 'NetBox' : 'GACS'}</button>
             <span className="live-status"><span /> SISTEMA ONLINE</span>
             <button className="refresh-button" onClick={() => void loadDashboard()} disabled={loading}>
               <RefreshCw size={15} className={loading ? 'spin' : ''} />
@@ -393,10 +508,10 @@ function App() {
 
           <div className="section-caption"><span>INVENTÁRIO</span><i /></div>
           <div className="stats-grid">
-            <StatCard icon={<Wifi />} label="CPEs inventariadas" value={overview?.inventory.devices} accent="purple" loading={loading} detail="Dispositivos registrados" />
-            <StatCard icon={<Server />} label="Tasks" value={overview?.inventory.tasks} accent="blue" loading={loading} detail="Registros de tarefas" />
-            <StatCard icon={<AlertTriangle />} label="Faults" value={overview?.inventory.faults} accent="orange" loading={loading} detail="Falhas registradas" />
-            <StatCard icon={<Zap />} label="Virtual Parameters" value={overview?.inventory.virtualParameters} accent="pink" loading={loading} detail="Parâmetros configurados" />
+            <StatCard icon={<Wifi />} label="CPEs inventariadas" value={overview?.inventory.devices} accent="purple" loading={loading} detail="Clique para abrir o inventário" onClick={() => openInventoryList('devices', 'Lista de CPEs')} />
+            <StatCard icon={<Server />} label="Tasks" value={overview?.inventory.tasks} accent="blue" loading={loading} detail="Clique para abrir as tasks" onClick={() => openInventoryList('tasks', 'Lista de Tasks')} />
+            <StatCard icon={<AlertTriangle />} label="Faults" value={overview?.inventory.faults} accent="orange" loading={loading} detail="Clique para abrir as faults" onClick={() => openInventoryList('faults', 'Lista de Faults')} />
+            <StatCard icon={<Zap />} label="Virtual Parameters" value={overview?.inventory.virtualParameters} accent="pink" loading={loading} detail="Clique para abrir os parâmetros" onClick={() => openInventoryList('virtualParameters', 'Lista de Virtual Parameters')} />
           </div>
 
           <div className="charts-grid" id="manufacturers">
@@ -405,13 +520,13 @@ function App() {
               {distribution?.manufacturers.length ? (
                 <>
                   <div className="chart-wrap donut-chart">
-                    <ReactECharts option={manufacturerOption} style={{ height: 260, width: '100%' }} />
+                    <ReactECharts option={manufacturerOption} style={{ height: 260, width: '100%' }} onEvents={{ click: (params: { name?: string }) => { if (params.name) void openManufacturerGuide(params.name) } }} />
                     <div className="donut-center">
                       <strong>{numberFormat.format(overview?.inventory.devices ?? 0)}</strong>
                       <span>DISPOSITIVOS</span>
                     </div>
                   </div>
-                  <div className="panel-foot">Fabricantes identificados no inventário TR-069</div>
+                  <div className="panel-foot">Clique em uma fatia para abrir modelos e firmwares do fabricante.</div>
                 </>
               ) : <EmptyChart loading={loading} />}
             </section>
@@ -426,9 +541,13 @@ function App() {
 
           <div className="lower-grid" id="firmware">
             <section className="panel firmware-panel">
-              <PanelHeader title="Versões de firmware" subtitle="Distribuição das versões identificadas" />
+              <PanelHeader title="Firmware por fabricante" subtitle="Guia rápido — cinco principais fabricantes" />
+              <div className="manufacturer-shortcuts" aria-label="Principais fabricantes">
+                {topManufacturers.map((item, index) => <button type="button" key={item._id} onClick={() => void openManufacturerGuide(item._id)}><span>{String(index + 1).padStart(2, '0')}</span><strong>{item._id}</strong><small>{numberFormat.format(item.devices)} CPEs</small><ChevronRight size={15} /></button>)}
+                {!topManufacturers.length && <p>Fabricantes ainda não identificados.</p>}
+              </div>
               {distribution?.firmware.length ? (
-                <ReactECharts option={firmwareOption} style={{ height: 270, width: '100%' }} />
+                <><div className="firmware-chart-heading">Versões mais comuns no inventário</div><ReactECharts option={firmwareOption} style={{ height: 210, width: '100%' }} /></>
               ) : <EmptyChart loading={loading} />}
             </section>
 
@@ -452,6 +571,20 @@ function App() {
               </div>
             </section>
           </div>
+
+          <section className="panel server-guide-panel" id="server-guide">
+            <PanelHeader title="Indicadores do servidor" subtitle="Referência operacional do host do Analytics; não representa telemetria das CPEs" />
+            <div className="server-guide-layout">
+              <div className="server-chart"><ReactECharts option={systemOption} style={{ height: 230, width: '100%' }} /></div>
+              <div className="server-stat-list">
+                <div><span>CPU do host</span><strong>{systemMetrics?.cpuUsagePercent == null ? 'Aguardando amostra' : `${systemMetrics.cpuUsagePercent}%`}</strong></div>
+                <div><span>RAM do host</span><strong>{systemMetrics ? `${(systemMetrics.memory.usedBytes / 1024 ** 3).toFixed(1)} / ${(systemMetrics.memory.totalBytes / 1024 ** 3).toFixed(1)} GB` : 'Indisponível'}</strong></div>
+                <div><span>Disco livre</span><strong>{systemMetrics?.disk ? `${(systemMetrics.disk.freeBytes / 1024 ** 3).toFixed(1)} GB` : 'Indisponível'}</strong></div>
+                <div><span>CPUs</span><strong>{systemMetrics?.cpuCount ?? '—'}</strong></div>
+                <p>Gráfico amostrado a cada 30 segundos enquanto esta tela estiver aberta. Histórico apenas da sessão atual.</p>
+              </div>
+            </div>
+          </section>
 
           <footer className="dashboard-footer">
             <div><ShieldCheck size={15} /> Modo de consulta somente leitura</div>
@@ -501,6 +634,45 @@ function App() {
             </section>
           </div>
         )}
+        {(manufacturerGuide || manufacturerGuideLoading || manufacturerGuideError) && <div className="guide-overlay" onMouseDown={event => { if (event.target === event.currentTarget) { setManufacturerGuide(null); setManufacturerGuideError('') } }}>
+          <section className="manufacturer-guide" role="dialog" aria-modal="true" aria-label="Guia de fabricante">
+            <header><div><span className="profile-eyebrow">GUIA DO FABRICANTE</span><h2>{manufacturerGuide?.manufacturer || 'Carregando…'}</h2><p>Modelos, quantidade de CPEs e firmwares observados no GenieACS.</p></div><button type="button" className="profile-close" onClick={() => { setManufacturerGuide(null); setManufacturerGuideError('') }} aria-label="Fechar"><X /></button></header>
+            {manufacturerGuideLoading && <div className="guide-empty">Consultando inventário…</div>}
+            {manufacturerGuideError && <div className="profile-feedback error">{manufacturerGuideError}</div>}
+            {manufacturerGuide && <><div className="guide-summary"><strong>{numberFormat.format(manufacturerGuide.totalDevices)}</strong><span>CPEs identificadas</span><strong>{numberFormat.format(manufacturerGuide.models.length)}</strong><span>modelos</span></div>
+              {manufacturerGuide.models.length ? <div className="guide-model-list">{manufacturerGuide.models.map(item => <article key={item.model}><div className="guide-model-title"><strong>{item.model}</strong><span>{numberFormat.format(item.devices)} CPEs</span></div><div className="guide-firmware-list"><b>Firmwares observados</b>{item.firmware.map(version => <div key={`${item.model}-${version.version}`}><code>{version.version}</code><span>{numberFormat.format(version.devices)}</span></div>)}</div></article>)}</div> : <div className="guide-empty">Não há modelos identificados para este fabricante.</div>}
+              <p className="guide-note">Este guia mostra os valores encontrados no inventário atual. Não recomenda atualização nem confirma compatibilidade de firmware.</p>
+            </>}
+          </section>
+        </div>}
+        {inventoryDialog && <div className="inventory-overlay" onMouseDown={event => { if (event.target === event.currentTarget) setInventoryDialog(null) }}>
+          <section className="inventory-dialog" role="dialog" aria-modal="true" aria-label={inventoryDialog.title}>
+            <header className="inventory-dialog-head">
+              <div><span className="profile-eyebrow">INVENTÁRIO GENIEACS</span><h2>{inventoryDialog.title}</h2><p>Consulta somente leitura dos registros atuais.</p></div>
+              <button type="button" className="profile-close" onClick={() => setInventoryDialog(null)} aria-label="Fechar"><X /></button>
+            </header>
+            <form className="inventory-search" onSubmit={event => { event.preventDefault(); void loadInventoryList(inventoryDialog.kind, 1, inventorySearch) }}>
+              <Search size={17} />
+              <input value={inventorySearch} onChange={event => setInventorySearch(event.target.value)} placeholder={inventoryDialog.kind === 'devices' ? 'Buscar por ID, fabricante ou modelo' : 'Buscar na lista'} aria-label="Buscar na lista" />
+              <button type="submit" disabled={inventoryLoading}>Buscar</button>
+            </form>
+            {inventoryError && <div className="profile-feedback error">{inventoryError}</div>}
+            <div className="inventory-list-status">{inventoryLoading ? 'Carregando registros…' : `${numberFormat.format(inventoryList?.total ?? 0)} registros encontrados`}</div>
+            <div className="inventory-items">
+              {inventoryList?.items.map(item => <article key={item.id}>
+                <strong>{item.title}</strong><span>{item.subtitle}</span><small>{item.meta}</small>
+              </article>)}
+              {!inventoryLoading && !inventoryError && inventoryList?.items.length === 0 && <div className="inventory-empty">Nenhum registro encontrado.</div>}
+            </div>
+            <footer className="inventory-pagination">
+              <span>Página {inventoryList?.page ?? 1} de {Math.max(1, inventoryList?.pages ?? 1)}</span>
+              <div>
+                <button type="button" disabled={inventoryLoading || !inventoryList || inventoryList.page <= 1} onClick={() => inventoryDialog && inventoryList && void loadInventoryList(inventoryDialog.kind, inventoryList.page - 1, inventorySearch)}>Anterior</button>
+                <button type="button" disabled={inventoryLoading || !inventoryList || inventoryList.page >= inventoryList.pages} onClick={() => inventoryDialog && inventoryList && void loadInventoryList(inventoryDialog.kind, inventoryList.page + 1, inventorySearch)}>Próxima</button>
+              </div>
+            </footer>
+          </section>
+        </div>}
         {adminOpen && <AdminPanel onClose={() => {
           setAdminOpen(false)
           fetch('/analytics/api/settings', { credentials: 'same-origin' }).then(r => r.ok ? r.json() : null).then(s => {
@@ -515,7 +687,7 @@ function App() {
 }
 
 function StatCard({
-  icon, label, value, accent, loading, detail,
+  icon, label, value, accent, loading, detail, onClick,
 }: {
   icon: React.ReactNode
   label: string
@@ -523,14 +695,16 @@ function StatCard({
   accent: string
   loading: boolean
   detail: string
+  onClick: () => void
 }) {
   return (
-    <div className="stat-card">
+    <button type="button" className="stat-card" onClick={onClick} aria-label={`${label}: ${numberFormat.format(value ?? 0)}. ${detail}`}>
       <div className={`stat-icon ${accent}`}>{icon}</div>
       <div className="stat-label">{label}</div>
       <div className="stat-value">{loading && value === undefined ? '—' : numberFormat.format(value ?? 0)}</div>
       <div className="stat-detail">{detail}</div>
-    </div>
+      <span className="stat-open-hint">Abrir lista <ChevronRight size={13} /></span>
+    </button>
   )
 }
 
