@@ -1,0 +1,64 @@
+# GenieACS Analytics - Produção (PROD)
+# Este arquivo é otimizado para conexão com um GenieACS REAL e um banco de dados persistente.
+
+services:
+  history-db:
+    image: postgres:16-alpine
+    restart: always
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-genieanalytics_history}
+      POSTGRES_USER: ${POSTGRES_USER:-analytics_history}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    ports:
+      - "5432:5432"
+    volumes:
+      - history_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U analytics_history -d genieanalytics_history"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  analytics:
+    image: genieacs-analytics-api:v0.9.0-preview
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    restart: always
+    depends_on:
+      history-db:
+        condition: service_healthy
+    environment:
+      APP_MODE: production
+      PORT: 3080
+      HOST: 0.0.0.0
+      TLS_ENABLED: "false"
+      COOKIE_SECURE: "true"
+      SERVE_FRONTEND: "false"
+      MONGODB_URI: ${MONGODB_URI}
+      MONGODB_DATABASE: ${MONGODB_DATABASE:-genieacs}
+      ANALYTICS_HISTORY_URL: postgres://analytics_history:${POSTGRES_PASSWORD}@history-db:5432/genieanalytics_history
+      ANALYTICS_CONFIG_KEY: ${ANALYTICS_CONFIG_KEY}
+    expose:
+      - "3080"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3080/analytics/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  frontend:
+    image: genieacs-analytics-frontend:v0.9.0-preview
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    restart: always
+    depends_on:
+      analytics:
+        condition: service_healthy
+    ports:
+      - "80:80"
+      - "443:443"
+
+volumes:
+  history_data:

@@ -1,0 +1,109 @@
+{
+  "snapshot_date": "2026-12-16",
+  "source_branch": "codex/v0.8.0",
+  "source_head": "27759eb",
+  "rules": [
+    "Não incluir credenciais ou dados de cliente nos testes, commits, logs ou screenshots.",
+    "Não executar deploy nesta migração sem autorização operacional separada.",
+    "Build aprovado não significa funcionalidade aprovada.",
+    "Codex trabalha no código; Gemini coordena UX visual, documentos de alto nível, scripts de instalação/empacotamento e publicação.",
+    "Não editar simultaneamente os arquivos compartilhados indicados em conflicts_with."
+  ],
+  "tasks": [
+    {
+      "id": "HO-001",
+      "title": "Validar runtime e recursos já versionados no ambiente Duardo",
+      "owner": "Codex-1",
+      "priority": "P0",
+      "status": "blocked_on_environment",
+      "files": ["backend/src/server.mjs", "backend/src/history.mjs", "frontend/src/App.tsx", "frontend/src/CpeWorkspace.tsx", "frontend/src/AdminPanel.tsx"],
+      "blockers": ["Node/npm indisponíveis neste notebook", "Docker daemon sem permissão nesta sessão", "API/Mongo/PostgreSQL reais não acessados"],
+      "acceptance": ["Registrar versão/commit validado", "Executar lint/build sem alterar secrets", "Validar health, login e rotas com Mongo e PostgreSQL de desenvolvimento", "Validar uptime/reboots, Wi-Fi summary, firmware compliance e timeline com casos com dados e sem dados", "Registrar screenshots atuais desktop/mobile", "Distinguir falha de API, vazio e sucesso; obter aprovação Gemini/operador"],
+      "parallel_group": "runtime-evidence"
+    },
+    {
+      "id": "UX-001",
+      "title": "Revisar fluxo real de lista e ficha CPE nos três temas",
+      "owner": "Gemini-1",
+      "priority": "P0",
+      "status": "pending",
+      "files": ["frontend/src/App.tsx", "frontend/src/CpeWorkspace.tsx", "frontend/src/DesignReset.css", "docs/screenshots/"],
+      "acceptance": ["Comparar lista, ficha, timeline, mapa e filtros em desktop/mobile", "Confirmar que clique de fabricante aplica filtro e URL/voltar funcionam", "Registrar defeitos com passos e evidência visual", "Separar mudança de navegação/layout de mera troca de cores"],
+      "parallel_group": "visual-review",
+      "conflicts_with": ["WIFI-SCORE", "TRAFFIC-HISTORY", "DUPLICATE-SN-UX"]
+    },
+    {
+      "id": "WIFI-SCORE",
+      "title": "Implementar score de Wi-Fi transparente por CPE",
+      "owner": "Codex-1",
+      "priority": "P1",
+      "status": "pending_definition",
+      "files": ["backend/src/history.mjs", "backend/src/server.mjs", "frontend/src/CpeWorkspace.tsx", "frontend/src/DesignReset.css"],
+      "acceptance": ["Definir e documentar faixas/pesos antes de exibir score", "Usar apenas RSSI/canal/site-survey efetivamente reportados", "Mostrar cobertura e fatores que formam a nota", "Sem dados suficientes: exibir indisponível, nunca zero inventado", "Casos de sinal ausente, forte/fraco e muitas redes concorrentes verificados"],
+      "parallel_group": "shared-cpe-files",
+      "conflicts_with": ["TRAFFIC-HISTORY", "DUPLICATE-SN-UX"]
+    },
+    {
+      "id": "TRAFFIC-HISTORY",
+      "title": "Persistir tráfego WAN/LAN quando a CPE reportar contadores",
+      "owner": "Codex-2",
+      "priority": "P1",
+      "status": "pending_definition",
+      "files": ["backend/src/history.mjs", "backend/src/server.mjs", "frontend/src/CpeWorkspace.tsx", "frontend/src/DesignReset.css"],
+      "acceptance": ["Mapear caminhos TR-181/TR-098 por modelo sem somar camadas que duplicam bytes", "Tratar reset e overflow de contadores", "Não consultar NBI nem alterar a CPE", "Exibir sem gráfico quando o modelo não tiver parâmetros", "Documentar intervalo/retention e validar contadores monotônicos e resetados"],
+      "parallel_group": "shared-cpe-files",
+      "conflicts_with": ["WIFI-SCORE", "DUPLICATE-SN-UX"]
+    },
+    {
+      "id": "DUPLICATE-SN-UX",
+      "title": "Avisar operador sobre SN ausente/duplicado no inventário",
+      "owner": "Codex-2",
+      "priority": "P1",
+      "status": "pending",
+      "files": ["backend/src/server.mjs", "frontend/src/CpeWorkspace.tsx", "frontend/src/App.tsx"],
+      "acceptance": ["Mostrar contagem e ação de diagnóstico sem associar histórico ambíguo", "Preservar regra de ignorar serial duplicado no coletor", "Não expor credenciais ou IDs internos desnecessários", "Verificar lista vazia, uma duplicidade e múltiplas duplicidades"],
+      "parallel_group": "shared-cpe-files",
+      "conflicts_with": ["WIFI-SCORE", "TRAFFIC-HISTORY", "UX-001"]
+    },
+    {
+      "id": "OUI-001",
+      "title": "Avaliar identificação OUI offline para clientes LAN/Wi-Fi",
+      "owner": "Codex-1",
+      "priority": "P2",
+      "status": "pending_data_source",
+      "files": ["frontend/src/CpeWorkspace.tsx", "backend/src/server.mjs", "backend/src/oui.mjs (novo)"],
+      "acceptance": ["Definir fonte/licença e atualização da base OUI", "Não fazer lookup externo por MAC de cliente", "Fallback explícito para fabricante desconhecido", "Não bloquear navegação da guia Clientes"],
+      "parallel_group": "data-source-analysis"
+    },
+    {
+      "id": "GEMINI-OPS-001",
+      "title": "Corrigir scripts de automação e proteção de arquivos sensíveis",
+      "owner": "Gemini-2",
+      "priority": "P0",
+      "status": "pending",
+      "files": ["scripts/automation/start-dev.sh", "scripts/automation/stop-dev.sh", "scripts/automation/package-release.sh", "handoff/project.json", "handoff/07_AMBIENTE_E_DEPENDENCIAS.md"],
+      "acceptance": ["Scripts dev apontam somente para Compose de desenvolvimento", "Empacotamento exclui .env e valida conteúdo do tar", "Comandos em project.json existem na raiz/pacotes e não são fictícios", "Não publicar artefatos nem reescrever histórico durante ajuste"],
+      "parallel_group": "ops-docs"
+    },
+    {
+      "id": "GEMINI-DOCS-001",
+      "title": "Conciliar handoff e backlog com os contratos reais do código",
+      "owner": "Gemini-1",
+      "priority": "P1",
+      "status": "pending",
+      "files": ["handoff/02_ESTADO_ATUAL.md", "handoff/04_BACKLOG_PRIORIZADO.md", "handoff/08_CONTRATOS_API_E_DADOS.md", "handoff/16_RELATORIO_FINAL_GEMINI.md", "roadmap/ROADMAP_FINAL.md"],
+      "acceptance": ["Separar implementado, validado em ambiente e aprovado pelo operador", "Atualizar rotas conforme backend/src/server.mjs", "Registrar que roadmap sibling pode estar fora do repositório", "Não alegar sucesso de build/runtime sem log"],
+      "parallel_group": "ops-docs"
+    },
+    {
+      "id": "REDIS-001",
+      "title": "Decidir se Redis é necessário após medir latência do dashboard",
+      "owner": "Codex-2",
+      "priority": "P2",
+      "status": "pending_measurement",
+      "files": ["backend/src/server.mjs", "backend/src/history.mjs", "docker-compose.yml"],
+      "acceptance": ["Medir queries e latência em volume representativo antes de adicionar dependência", "Definir invalidação/TTL e comportamento com Redis indisponível", "Não cachear dados de usuários/ACL sem isolamento", "Registrar decisão técnica mensurada"],
+      "parallel_group": "performance"
+    }
+  ]
+}
