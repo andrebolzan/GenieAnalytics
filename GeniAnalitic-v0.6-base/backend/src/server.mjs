@@ -1,0 +1,510 @@
+import Fastify from "fastify";
+import { readFileSync, statfsSync } from "node:fs";
+import os from "node:os";
+import { randomBytes, scryptSync, createCipheriv, createDecipheriv, createHash } from "node:crypto";
+import { MongoClient } from "mongodb";
+import fastifyStatic from "@fastify/static";
+
+const httpsOptions = process.env.TLS_ENABLED === "false" ? {} : {
+  https: {
+    key: readFileSync(process.env.TLS_KEY_PATH || "/etc/letsencrypt/live/acs.fixfibra.net.br/privkey.pem"),
+    cert: readFileSync(process.env.TLS_CERT_PATH || "/etc/letsencrypt/live/acs.fixfibra.net.br/fullchain.pem")
+  }
+};
+const app = Fastify({ logger: true, ...httpsOptions });
+
+
+import { installAuth, revokeSessions } from "./auth.mjs";
+
+const PORT = Number(process.env.PORT || 3080);
+const HOST = "0.0.0.0";
+const FRONTEND_DIST = process.env.FRONTEND_DIST || "/opt/genieacs/analytics/frontend/dist";
+const URI = process.env.MONGODB_URI;
+
+if (!URI) {
+  throw new Error("MONGODB_URI não definida");
+}
+
+const client = new MongoClient(URI, {
+  serverSelectionTimeoutMS: 5000,
+  appName: "genieacs-analytics"
+});
+let activeOperationalClient = client;
+
+let database;
+let authDatabase;
+const startedAt = Date.now();
+
+function passwordFields(password) {
+  const salt = randomBytes(16).toString("hex");
+  return { salt, passwordHash: scryptSync(password, salt, 64).toString("hex") };
+}
+
+async function ensureBootstrapAdmin(db) {
+  const marker = await db.collection("settings").findOne({ _id: "bootstrap-admin-v05" });
+  if (marker) return;
+  const fields = passwordFields("mudar@123");
+  await db.collection("users").updateOne(
+    { username: "admin" },
+    { $set: { ...fields, username: "admin", role: "admin", active: true, mustChangePassword: true, updatedAt: new Date() }, $setOnInsert: { createdAt: new Date() } },
+    { upsert: true }
+  );
+  await db.collection("settings").insertOne({ _id: "bootstrap-admin-v05", appliedAt: new Date() });
+}
+
+async function ensureEnvironmentConnections(db) {
+  const sources = [
+    { key: "MONGODB_URI", name: "GenieACS principal", database: process.env.MONGODB_DATABASE || "genieacs", active: true },
+    { key: "MONGODB_URI_2", name: "GenieACS secundário", database: process.env.MONGODB_DATABASE_2 || "genieacs", active: false }
+  ];
+  for (const source of sources) {
+    const uri = process.env[source.key];
+    if (!uri || await db.collection("connections").findOne({ envKey: source.key })) continue;
+    try {
+      const hasActive = await db.collection("connections").countDocuments({ active: true });
+      await db.collection("connections").insertOne({
+        name: source.name, database: source.database, uri: encryptValue(uri), source: "environment",
+        envKey: source.key, active: source.active && hasActive === 0, createdAt: new Date()
+      });
+    } catch (error) { app.log.warn({ err: error }, "Não foi possível registrar conexão de ambiente na administração"); }
+  }
+}
+
+const configSecret = createHash("sha256").update(process.env.ANALYTICS_CONFIG_KEY || process.env.ANALYTICS_AUTH_PASSWORD || "").digest();
+function encryptValue(value) {
+  if (!process.env.ANALYTICS_CONFIG_KEY && !process.env.ANALYTICS_AUTH_PASSWORD) throw new Error("Configure ANALYTICS_CONFIG_KEY para salvar conexões MongoDB.");
+  const iv = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", configSecret, iv);
+  const encrypted = Buffer.concat([cipher.update(value, "utf8"), cipher.final()]);
+  return { iv: iv.toString("hex"), tag: cipher.getAuthTag().toString("hex"), value: encrypted.toString("hex") };
+}
+function decryptValue(envelope) {
+  const decipher = createDecipheriv("aes-256-gcm", configSecret, Buffer.from(envelope.iv, "hex"));
+  decipher.setAuthTag(Buffer.from(envelope.tag, "hex"));
+  return Buffer.concat([decipher.update(Buffer.from(envelope.value, "hex")), decipher.final()]).toString("utf8");
+}
+
+async function adminOnly(request, reply) {
+  if (request.analyticsSession?.role !== "admin") return reply.code(403).send({ error: "Acesso restrito a administradores." });
+}
+
+function publicConnection(item) {
+  return { id: item._id, name: item.name, database: item.database, active: Boolean(item.active), source: item.source || "saved", updatedAt: item.updatedAt };
+}
+
+function cpuTimes() {
+  return os.cpus().reduce((sum, cpu) => {
+    const total = Object.values(cpu.times).reduce((a, value) => a + value, 0);
+    return { total: sum.total + total, idle: sum.idle + cpu.times.idle };
+  }, { total: 0, idle: 0 });
+}
+let previousCpu = cpuTimes();
+function cpuUsagePercent() {
+  const current = cpuTimes();
+  const total = current.total - previousCpu.total;
+  const idle = current.idle - previousCpu.idle;
+  previousCpu = current;
+  return total > 0 ? Math.round((1 - idle / total) * 1000) / 10 : null;
+}
+
+installAuth(app, () => authDatabase);
+
+app.get("/analytics/api/admin/users", { preHandler: adminOnly }, async () => {
+  return await authDatabase.collection("users").find({}, { projection: { passwordHash: 0, salt: 0 } }).sort({ username: 1 }).toArray();
+});
+
+app.post("/analytics/api/admin/users", { preHandler: adminOnly }, async (request, reply) => {
+  const username = String(request.body?.username || "").trim().toLowerCase();
+  const password = String(request.body?.password || "");
+  const role = request.body?.role === "admin" ? "admin" : "viewer";
+  if (!/^[a-z0-9_-]{3,40}$/.test(username) || password.length < 8 || password.length > 256) return reply.code(400).send({ error: "Informe usuário válido e senha provisória com pelo menos 8 caracteres." });
+  if (await authDatabase.collection("users").findOne({ username })) return reply.code(409).send({ error: "Este usuário já existe." });
+  await authDatabase.collection("users").insertOne({ username, ...passwordFields(password), role, active: true, mustChangePassword: true, createdAt: new Date(), createdBy: request.analyticsSession.username });
+  return reply.code(201).send({ created: true, username });
+});
+
+app.patch("/analytics/api/admin/users/:username", { preHandler: adminOnly }, async (request, reply) => {
+  const username = String(request.params.username).toLowerCase();
+  const current = await authDatabase.collection("users").findOne({ username });
+  if (!current) return reply.code(404).send({ error: "Usuário não encontrado." });
+  const active = request.body?.active === undefined ? current.active !== false : Boolean(request.body.active);
+  const role = request.body?.role === "admin" || request.body?.role === "viewer" ? request.body.role : current.role;
+  if (current.role === "admin" && current.active !== false && (!active || role !== "admin")) {
+    const admins = await authDatabase.collection("users").countDocuments({ role: "admin", active: true });
+    if (admins <= 1) return reply.code(400).send({ error: "Não é permitido desativar ou rebaixar o último administrador ativo." });
+  }
+  await authDatabase.collection("users").updateOne({ username }, { $set: { active, role, updatedAt: new Date(), updatedBy: request.analyticsSession.username } });
+  if (!active || role !== "admin" && current.role === "admin") revokeSessions(username);
+  return { updated: true };
+});
+
+app.post("/analytics/api/admin/users/:username/reset-password", { preHandler: adminOnly }, async (request, reply) => {
+  const username = String(request.params.username).toLowerCase();
+  const password = String(request.body?.password || "");
+  if (password.length < 8 || password.length > 256) return reply.code(400).send({ error: "A senha provisória deve ter pelo menos 8 caracteres." });
+  const result = await authDatabase.collection("users").updateOne({ username }, { $set: { ...passwordFields(password), mustChangePassword: true, updatedAt: new Date() } });
+  if (!result.matchedCount) return reply.code(404).send({ error: "Usuário não encontrado." });
+  revokeSessions(username);
+  return { reset: true, mustChangePassword: true };
+});
+
+app.get("/analytics/api/admin/system", { preHandler: adminOnly }, async () => {
+  const totalMem = os.totalmem();
+  const freeMem = os.freemem();
+  let disk = null;
+  try { const stat = statfsSync("/"); disk = { totalBytes: stat.blocks * stat.bsize, freeBytes: stat.bfree * stat.bsize }; } catch {}
+  return {
+    host: os.hostname(), platform: `${os.type()} ${os.release()}`, architecture: os.arch(),
+    cpuCount: os.cpus().length, cpuUsagePercent: cpuUsagePercent(), loadAverage: os.loadavg(),
+    memory: { totalBytes: totalMem, freeBytes: freeMem, usedBytes: totalMem - freeMem }, disk,
+    appUptimeSeconds: Math.floor((Date.now() - startedAt) / 1000), processUptimeSeconds: Math.floor(process.uptime()),
+    nodeVersion: process.version, pid: process.pid
+  };
+});
+
+app.get("/analytics/api/admin/about", { preHandler: adminOnly }, async () => ({
+  application: "GenieACS Analytics", version: "0.5.0", startedAt: new Date(startedAt).toISOString(),
+  nodeVersion: process.version, activeDatabase: database.databaseName, accessMode: "read-only queries"
+}));
+
+app.get("/analytics/api/admin/settings", { preHandler: adminOnly }, async () => {
+  const item = await authDatabase.collection("settings").findOne({ _id: "application" });
+  return item?.value || { siteName: "GenieACS Analytics", refreshSeconds: 60, timezone: "America/Sao_Paulo" };
+});
+
+app.put("/analytics/api/admin/settings", { preHandler: adminOnly }, async (request, reply) => {
+  const refreshSeconds = Number(request.body?.refreshSeconds);
+  const siteName = String(request.body?.siteName || "").trim().slice(0, 80);
+  const timezone = String(request.body?.timezone || "America/Sao_Paulo").slice(0, 60);
+  let validTimezone = true;
+  try { new Intl.DateTimeFormat("pt-BR", { timeZone: timezone }).format(); } catch { validTimezone = false; }
+  if (!siteName || !Number.isInteger(refreshSeconds) || refreshSeconds < 15 || refreshSeconds > 3600 || !validTimezone) return reply.code(400).send({ error: "Configuração inválida." });
+  const value = { siteName, refreshSeconds, timezone };
+  await authDatabase.collection("settings").updateOne({ _id: "application" }, { $set: { value, updatedAt: new Date(), updatedBy: request.analyticsSession.username } }, { upsert: true });
+  return value;
+});
+
+app.get("/analytics/api/admin/connections", { preHandler: adminOnly }, async () => ({
+  connections: await authDatabase.collection("connections").find({}, { projection: { uri: 0 } }).map(publicConnection).toArray(),
+  environmentConfigured: Boolean(process.env.MONGODB_URI), activeDatabase: database.databaseName
+}));
+
+app.post("/analytics/api/admin/connections/test", { preHandler: adminOnly }, async (request, reply) => {
+  const uri = String(request.body?.uri || "");
+  if (!/^mongodb(?:\+srv)?:\/\//i.test(uri) || uri.length > 2048) return reply.code(400).send({ error: "URI MongoDB inválida." });
+  const candidate = new MongoClient(uri, { serverSelectionTimeoutMS: 5000, appName: "genieacs-analytics-connection-test" });
+  try { await candidate.connect(); await candidate.db(String(request.body?.database || "admin")).command({ ping: 1 }); return { ok: true, message: "Conexão estabelecida." }; }
+  catch { return reply.code(503).send({ ok: false, message: "Falha ao conectar. Verifique host, rede, credenciais e acesso ao banco." }); }
+  finally { await candidate.close().catch(() => {}); }
+});
+
+app.post("/analytics/api/admin/connections", { preHandler: adminOnly }, async (request, reply) => {
+  const name = String(request.body?.name || "").trim().slice(0, 80);
+  const uri = String(request.body?.uri || "");
+  const dbName = String(request.body?.database || "").trim().slice(0, 100);
+  if (!name || !dbName || !/^mongodb(?:\+srv)?:\/\//i.test(uri)) return reply.code(400).send({ error: "Nome, database e URI MongoDB são obrigatórios." });
+  try {
+    const secret = encryptValue(uri);
+    const doc = { name, database: dbName, uri: secret, active: false, updatedAt: new Date(), updatedBy: request.analyticsSession.username };
+    const result = await authDatabase.collection("connections").insertOne(doc);
+    return reply.code(201).send(publicConnection({ ...doc, _id: result.insertedId }));
+  } catch (error) { return reply.code(500).send({ error: error.message || "Não foi possível salvar a conexão." }); }
+});
+
+app.put("/analytics/api/admin/connections/:id", { preHandler: adminOnly }, async (request, reply) => {
+  const { ObjectId } = await import("mongodb");
+  if (!ObjectId.isValid(request.params.id)) return reply.code(400).send({ error: "Identificador inválido." });
+  const updates = { updatedAt: new Date(), updatedBy: request.analyticsSession.username };
+  if (request.body?.name) updates.name = String(request.body.name).trim().slice(0, 80);
+  if (request.body?.database) updates.database = String(request.body.database).trim().slice(0, 100);
+  if (request.body?.uri) {
+    const uri = String(request.body.uri);
+    if (uri.length > 2048 || !/^mongodb(?:\+srv)?:\/\//i.test(uri)) return reply.code(400).send({ error: "URI MongoDB inválida." });
+    try { updates.uri = encryptValue(uri); } catch (error) { return reply.code(500).send({ error: error.message }); }
+  }
+  const result = await authDatabase.collection("connections").updateOne({ _id: new ObjectId(request.params.id) }, { $set: updates });
+  return result.matchedCount ? { updated: true } : reply.code(404).send({ error: "Conexão não encontrada." });
+});
+
+app.post("/analytics/api/admin/connections/:id/activate", { preHandler: adminOnly }, async (request, reply) => {
+  const { ObjectId } = await import("mongodb");
+  if (!ObjectId.isValid(request.params.id)) return reply.code(400).send({ error: "Identificador inválido." });
+  const item = await authDatabase.collection("connections").findOne({ _id: new ObjectId(request.params.id) });
+  if (!item) return reply.code(404).send({ error: "Conexão não encontrada." });
+  let uri;
+  try { uri = decryptValue(item.uri); } catch { return reply.code(500).send({ error: "Não foi possível descriptografar a conexão; revise ANALYTICS_CONFIG_KEY." }); }
+  const nextClient = new MongoClient(uri, { serverSelectionTimeoutMS: 5000, appName: "genieacs-analytics" });
+  try { await nextClient.connect(); await nextClient.db(item.database).command({ ping: 1 }); }
+  catch { await nextClient.close().catch(() => {}); return reply.code(503).send({ error: "A conexão não passou no teste e não foi ativada." }); }
+  await authDatabase.collection("connections").updateMany({}, { $set: { active: false } });
+  await authDatabase.collection("connections").updateOne({ _id: item._id }, { $set: { active: true, updatedAt: new Date() } });
+  const previousClient = activeOperationalClient;
+  activeOperationalClient = nextClient;
+  database = nextClient.db(item.database);
+  if (previousClient && previousClient !== client) await previousClient.close().catch(() => {});
+  return { active: true, database: item.database };
+});
+
+app.delete("/analytics/api/admin/connections/:id", { preHandler: adminOnly }, async (request, reply) => {
+  const { ObjectId } = await import("mongodb");
+  if (!ObjectId.isValid(request.params.id)) return reply.code(400).send({ error: "Identificador inválido." });
+  const item = await authDatabase.collection("connections").findOne({ _id: new ObjectId(request.params.id) });
+  if (!item) return reply.code(404).send({ error: "Conexão não encontrada." });
+  if (item.active) return reply.code(400).send({ error: "Ative outra conexão antes de excluir esta." });
+  if (item.source === "environment") return reply.code(400).send({ error: "Conexões definidas no ambiente não podem ser excluídas por aqui." });
+  await authDatabase.collection("connections").deleteOne({ _id: item._id });
+  return { deleted: true };
+});
+
+app.get("/analytics/api/health", async (request, reply) => {
+  try {
+    await database.command({ ping: 1 });
+
+    return {
+      status: "ok",
+      database: "connected",
+      timestamp: new Date().toISOString()
+    };
+  } catch {
+    reply.code(503);
+    return {
+      status: "error",
+      database: "unavailable"
+    };
+  }
+});
+
+app.get("/analytics/api/settings", async () => {
+  const item = await authDatabase.collection("settings").findOne({ _id: "application" });
+  return item?.value || { siteName: "GenieACS Analytics", refreshSeconds: 60, timezone: "America/Sao_Paulo" };
+});
+
+app.get("/analytics/api/overview", async (request, reply) => {
+  try {
+    const [devices, tasks, faults, virtualParameters] =
+      await Promise.all([
+        database.collection("devices").countDocuments({}),
+        database.collection("tasks").countDocuments({}),
+        database.collection("faults").countDocuments({}),
+        database.collection("virtualParameters").countDocuments({})
+      ]);
+
+    return {
+      generatedAt: new Date().toISOString(),
+      inventory: {
+        devices,
+        tasks,
+        faults,
+        virtualParameters
+      }
+    };
+  } catch (error) {
+    request.log.error(error);
+    reply.code(503);
+    return { error: "Não foi possível consultar o inventário" };
+  }
+});
+
+
+app.get("/analytics/api/distribution", async (request, reply) => {
+  try {
+    const pipeline = [
+      {
+        $project: {
+          manufacturer: {
+            $ifNull: [
+              "$_deviceId._Manufacturer",
+              "$InternetGatewayDevice.DeviceInfo.Manufacturer._value"
+            ]
+          },
+          model: {
+            $ifNull: [
+              "$_deviceId._ProductClass",
+              "$InternetGatewayDevice.DeviceInfo.ProductClass._value"
+            ]
+          },
+          firmware: {
+            $ifNull: [
+              "$InternetGatewayDevice.DeviceInfo.SoftwareVersion._value",
+              "$Device.DeviceInfo.SoftwareVersion._value"
+            ]
+          }
+        }
+      },
+      {
+        $facet: {
+          manufacturers: [
+            {
+              $group: {
+                _id: { $ifNull: ["$manufacturer", "Não informado"] },
+                devices: { $sum: 1 }
+              }
+            },
+            { $sort: { devices: -1 } },
+            { $limit: 20 }
+          ],
+          models: [
+            {
+              $group: {
+                _id: {
+                  manufacturer: { $ifNull: ["$manufacturer", "Não informado"] },
+                  model: { $ifNull: ["$model", "Não informado"] }
+                },
+                devices: { $sum: 1 }
+              }
+            },
+            { $sort: { devices: -1 } },
+            { $limit: 30 }
+          ],
+          firmware: [
+            {
+              $group: {
+                _id: { $ifNull: ["$firmware", "Não informado"] },
+                devices: { $sum: 1 }
+              }
+            },
+            { $sort: { devices: -1 } },
+            { $limit: 20 }
+          ]
+        }
+      }
+    ];
+
+    const [result] = await database
+      .collection("devices")
+      .aggregate(pipeline, { maxTimeMS: 30000 })
+      .toArray();
+
+    return {
+      generatedAt: new Date().toISOString(),
+      manufacturers: result.manufacturers,
+      models: result.models,
+      firmware: result.firmware
+    };
+  } catch (error) {
+    request.log.error(error);
+    reply.code(503);
+    return { error: "Não foi possível calcular as distribuições" };
+  }
+});
+
+
+app.get("/analytics/api/data-quality", async (request, reply) => {
+  try {
+    const [result] = await database.collection("devices").aggregate([
+      {
+        $project: {
+          manufacturer: {
+            $ifNull: [
+              "$_deviceId._Manufacturer",
+              "$InternetGatewayDevice.DeviceInfo.Manufacturer._value"
+            ]
+          },
+          model: {
+            $ifNull: [
+              "$_deviceId._ProductClass",
+              "$InternetGatewayDevice.DeviceInfo.ProductClass._value"
+            ]
+          },
+          firmware: {
+            $ifNull: [
+              "$InternetGatewayDevice.DeviceInfo.SoftwareVersion._value",
+              "$Device.DeviceInfo.SoftwareVersion._value"
+            ]
+          },
+          lastInform: "$_lastInform"
+        }
+      },
+      {
+        $group: {
+          _id: null,
+          total: { $sum: 1 },
+          manufacturerIdentified: {
+            $sum: { $cond: [{ $ne: ["$manufacturer", null] }, 1, 0] }
+          },
+          modelIdentified: {
+            $sum: { $cond: [{ $ne: ["$model", null] }, 1, 0] }
+          },
+          firmwareIdentified: {
+            $sum: { $cond: [{ $ne: ["$firmware", null] }, 1, 0] }
+          },
+          lastInformPresent: {
+            $sum: { $cond: [{ $ne: ["$lastInform", null] }, 1, 0] }
+          }
+        }
+      },
+      {
+        $project: {
+          _id: 0,
+          total: 1,
+          manufacturerIdentified: 1,
+          modelIdentified: 1,
+          firmwareIdentified: 1,
+          lastInformPresent: 1,
+          manufacturerMissing: { $subtract: ["$total", "$manufacturerIdentified"] },
+          modelMissing: { $subtract: ["$total", "$modelIdentified"] },
+          firmwareMissing: { $subtract: ["$total", "$firmwareIdentified"] },
+          lastInformMissing: { $subtract: ["$total", "$lastInformPresent"] }
+        }
+      }
+    ], { maxTimeMS: 30000 }).toArray();
+
+    return {
+      generatedAt: new Date().toISOString(),
+      quality: result || {}
+    };
+  } catch (error) {
+    request.log.error(error);
+    reply.code(503);
+    return { error: "Não foi possível avaliar a qualidade do inventário" };
+  }
+});
+
+app.addHook("onClose", async () => {
+  if (activeOperationalClient !== client) await activeOperationalClient.close().catch(() => {});
+  await client.close();
+});
+
+try {
+  await app.register(fastifyStatic, {
+    root: FRONTEND_DIST,
+    prefix: "/analytics/",
+    wildcard: false
+  });
+
+  app.setNotFoundHandler((request, reply) => {
+    if (request.url.startsWith("/analytics/api/")) {
+      return reply.code(404).send({ error: "Rota não encontrada" });
+    }
+    return reply.sendFile("index.html");
+  });
+
+  await client.connect();
+  const authUri = process.env.ANALYTICS_AUTH_URI || `mongodb://${encodeURIComponent(process.env.ANALYTICS_AUTH_USER)}:${encodeURIComponent(process.env.ANALYTICS_AUTH_PASSWORD)}@127.0.0.1:27017/${process.env.ANALYTICS_AUTH_DB}?authSource=${process.env.ANALYTICS_AUTH_DB}`;
+  const authClient = new MongoClient(authUri, { serverSelectionTimeoutMS: 5000, appName: "genieacs-analytics-auth" });
+  await authClient.connect();
+  authDatabase = authClient.db(process.env.ANALYTICS_AUTH_DB);
+  await ensureBootstrapAdmin(authDatabase);
+  await ensureEnvironmentConnections(authDatabase);
+  app.addHook("onClose", async () => { await authClient.close(); });
+  database = client.db("genieacs");
+  const selected = await authDatabase.collection("connections").findOne({ active: true });
+  if (selected) {
+    try {
+      const selectedClient = new MongoClient(decryptValue(selected.uri), { serverSelectionTimeoutMS: 5000, appName: "genieacs-analytics" });
+      await selectedClient.connect();
+      await selectedClient.db(selected.database).command({ ping: 1 });
+      activeOperationalClient = selectedClient;
+      database = selectedClient.db(selected.database);
+    } catch (error) { app.log.error({ err: error }, "Conexão operacional marcada como ativa indisponível; mantendo MONGODB_URI"); }
+  }
+
+  await app.listen({ port: PORT, host: HOST });
+
+  const protocol = process.env.TLS_ENABLED === "false" ? "http" : "https";
+  app.log.info(`Analytics API disponível em ${protocol}://${HOST}:${PORT}`);
+} catch (error) {
+  app.log.error(error);
+  await client.close().catch(() => {});
+  process.exit(1);
+}
