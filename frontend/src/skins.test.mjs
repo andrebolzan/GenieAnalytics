@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readSkin, selectSkin, skinRegistry } from './skins.ts'
@@ -51,21 +52,19 @@ test('renderiza os mesmos dados da frota nas duas hierarquias', async t => {
   const { createElement } = await import('react')
   const { renderToStaticMarkup } = await import('react-dom/server')
   const vite = await createServer({
-    root: new URL('../', import.meta.url).pathname,
-    configFile: false, envFile: false,
-    server: { middlewareMode: true, hmr: false, watch: null },
+    root: fileURLToPath(new URL('../', import.meta.url)),
+    configFile: false, envDir: false,
+    server: { middlewareMode: true, hmr: false, ws: false, watch: null },
     optimizeDeps: { noDiscovery: true },
   })
   t.after(() => vite.close())
-  const { DashboardLayout, SkinPicker } = await vite.ssrLoadModule('/src/SkinLayout.tsx')
+  const { DashboardLayout } = await vite.ssrLoadModule('/src/SkinLayout.tsx')
   const { default: FleetOverview } = await vite.ssrLoadModule('/src/FleetOverview.tsx')
   const rows = [
     { serial: 'QA0001', manufacturer: 'Teste', model: 'M1', status: 'online', tags: ['RMA'] },
     { serial: 'QA0002', manufacturer: 'Teste', model: 'M2', status: 'offline', tags: [] },
   ]
   for (const skin of ['standard', 'noc']) {
-    const picker = renderToStaticMarkup(createElement(SkinPicker, { skin, change() {} }))
-    assert.match(picker, new RegExp('value="' + skin + '" selected'))
     const html = renderToStaticMarkup(createElement(DashboardLayout, {
       skin, inventory: createElement(FleetOverview, { rows, open() {} }),
       telemetry: createElement('h2', null, 'Estabilidade'),
@@ -74,6 +73,7 @@ test('renderiza os mesmos dados da frota nas duas hierarquias', async t => {
     assert.match(html, /M1<meter/)
     assert.match(html, /M2<meter/)
     assert.match(html, /RMA · 1/)
+    assert.doesNotMatch(html, /<select[^>]*aria-label="Skin"/)
     assert.match(html, /Estabilidade/)
     assert.equal(html.indexOf('Estabilidade') < html.indexOf('Parque de CPEs'), skin === 'noc')
   }
