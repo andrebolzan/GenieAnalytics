@@ -1,3 +1,4 @@
+import { registerClientsRoute } from "./clients-route.mjs";
 import { scanSerials, serialSummary } from "./serial-inventory.mjs";
 import { eligibleSerial, readUptime, uptimePaths } from "./uptime.mjs";
 import { trafficProjection, trafficSamples } from "./traffic.mjs";
@@ -1100,24 +1101,7 @@ app.get("/analytics/api/cpes/:id/logins", { preHandler: requireUniqueSerial }, a
   catch (error) { request.log.error(error); return reply.code(503).send({ error: "Não foi possível carregar o histórico de logins." }); }
 });
 
-app.get("/analytics/api/cpes/:id/clients", { preHandler: requireUniqueSerial }, async (request, reply) => {
-  const sn = String(request.params.id || "").trim().slice(0, 160);
-  try {
-    const [hosts, wifi] = await Promise.all([getCpeNeighbors(sn), getCpeWifiClients(sn)]);
-    const byMac = new Map();
-    for (const host of hosts) {
-      const key = String(host.mac || "").toLowerCase();
-      if (!key) continue;
-      byMac.set(key, { ...host, connectionType: /wifi|wireless|802\.11/i.test(String(host.interfaceType || "")) ? "Wi-Fi" : host.interfaceType || "LAN", wifi: false, rssi: null });
-    }
-    for (const client of wifi) {
-      const key = String(client.mac || "").toLowerCase();
-      if (!key) continue;
-      byMac.set(key, { ...(byMac.get(key) || {}), ...client, connectionType: "Wi-Fi", wifi: true });
-    }
-    return { sn, observationWindowMinutes: Math.ceil((cpuSampleIntervalMs() * 2) / 60000), items: [...byMac.values()].sort((a, b) => String(a.hostname || a.mac).localeCompare(String(b.hostname || b.mac), "pt-BR")) };
-  } catch (error) { request.log.error(error); return reply.code(503).send({ error: "Erro ao carregar clientes observados pela CPE." }); }
-});
+registerClientsRoute(app, { requireUniqueSerial, getCpeNeighbors, getCpeWifiClients, cpuSampleIntervalMs });
 
 app.get("/analytics/api/cpes/:id/neighbors", { preHandler: requireUniqueSerial }, async (request, reply) => {
   const sn = String(request.params.id || "").trim().slice(0, 160);
