@@ -1,3 +1,4 @@
+import { stabilityIndex, type StabilityGroup } from './stabilityIndex'
 import SerialWarning from './SerialWarning'
 import { readSkin, selectSkin } from './skins'
 import { DashboardLayout, SkinPicker } from './SkinLayout'
@@ -51,7 +52,7 @@ type Quality = {
 }
 
 type LifecycleSummary = { tracked: number; online: number; abandoned: number; archived: number; new_24h: number; returned_7d: number; abandonmentDays: number; archiveDays: number }
-type CpeStabilitySummary = { uptimeTracked: number; averageUptimeSeconds: number | null; rebootCount7d: number; devicesRebooted7d: number; modelsWithMostReboots: { manufacturer: string; model: string; rebootCount: number; devices: number }[]; sampleIntervalMinutes: number }
+type CpeStabilitySummary = { stabilityByManufacturer?: StabilityGroup[]; uptimeTracked: number; averageUptimeSeconds: number | null; rebootCount7d: number; devicesRebooted7d: number; modelsWithMostReboots: { manufacturer: string; model: string; rebootCount: number; devices: number }[]; sampleIntervalMinutes: number }
 type CpeWifiSummary = { clientsObserved: number; clientsWithRssiDbm: number; averageRssiDbm: number | null; cpesWithWifiClients: number; weakSignalClients: number; observationWindowMinutes: number }
 type FirmwareCompliance = { totalModels: number; configuredModels: number; configuredDevices: number; compliantDevices: number; nonCompliantDevices: number; compliancePercent: number | null; models: { manufacturer: string; model: string; devices: number; versions: { firmware: string; devices: number }[]; recommendedFirmware: string; compliantDevices: number }[] }
 
@@ -92,7 +93,9 @@ function App() {
   const [distribution, setDistribution] = useState<Distribution | null>(null)
   const [quality, setQuality] = useState<Quality | null>(null)
   const [lifecycleSummary, setLifecycleSummary] = useState<LifecycleSummary | null>(null)
+  const [stabilityManufacturer, setStabilityManufacturer] = useState('')
   const [stabilitySummary, setStabilitySummary] = useState<CpeStabilitySummary | null>(null)
+  const stability = stabilityIndex(stabilitySummary?.stabilityByManufacturer, stabilityManufacturer)
   const [wifiSummary, setWifiSummary] = useState<CpeWifiSummary | null>(null)
   const [firmwareCompliance, setFirmwareCompliance] = useState<FirmwareCompliance | null>(null)
   const [systemMetrics, setSystemMetrics] = useState<SystemMetrics | null>(null)
@@ -620,6 +623,20 @@ function App() {
           {fleet && <h2 style={{ gridColumn: "1 / -1" }}>Indicadores globais · {fleet.length} CPEs</h2>}
           <section className="panel stability-panel" aria-label="Estabilidade global do parque de CPEs">
             <PanelHeader title="Estabilidade do parque" subtitle="Uptime reportado e reinicializações detectadas nos últimos 7 dias" />
+            <div className="fleet-stability">
+              <label>Fabricante do índice
+                <select value={stability.manufacturer} onChange={event => setStabilityManufacturer(event.target.value)}>
+                  <option value="">Todos os fabricantes</option>
+                  {stability.options.map(name => <option key={name} value={name}>{name}</option>)}
+                </select>
+              </label>
+              <strong>Índice de estabilidade · Uptime &gt; 24 h</strong>
+              {stability.percent === null ? <span>Sem dados para calcular o índice</span> : <>
+                <span>{stability.percent.toLocaleString('pt-BR', { maximumFractionDigits: 2 })}% · {stability.stable} de {stability.total} CPEs</span>
+                <progress aria-label="Percentual de CPEs com uptime superior a 24 horas" max={100} value={stability.percent} />
+              </>}
+              {stability.total > 0 && <small>{stability.total - stability.tracked} sem amostra recente, incluídas no total do inventário.</small>}
+            </div>
             <div className="stability-kpis">
               <article><span>Uptime médio recente</span><strong>{uptimeFormat(stabilitySummary?.averageUptimeSeconds)}</strong><small>{numberFormat.format(stabilitySummary?.uptimeTracked ?? 0)} CPEs com amostra válida</small></article>
               <article><span>Reinicializações detectadas</span><strong>{numberFormat.format(stabilitySummary?.rebootCount7d ?? 0)}</strong><small>Em {numberFormat.format(stabilitySummary?.devicesRebooted7d ?? 0)} CPEs nos últimos 7 dias</small></article>

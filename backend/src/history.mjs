@@ -431,12 +431,21 @@ export async function getCpeReboots(sn, days = 7) {
 export async function getCpeStabilitySummary() {
   if (!sql) throw new Error("Banco PostgreSQL do Analytics não configurado.");
   const recentWindowMs = cpuSampleIntervalMs() * 3;
-  const [uptimeRows, rebootRows, modelRows] = await Promise.all([
+  const [uptimeRows, rebootRows, modelRows, stabilityByManufacturer] = await Promise.all([
     sql`SELECT count(*)::int AS "uptimeTracked",round(avg(uptime_seconds))::bigint AS "averageUptimeSeconds" FROM cpe_uptime_state WHERE sampled_at >= NOW() - (${recentWindowMs} * INTERVAL '1 millisecond')`,
     sql`SELECT count(*)::int AS "rebootCount7d",count(DISTINCT sn)::int AS "devicesRebooted7d" FROM cpe_reboot_events WHERE detected_at >= NOW() - INTERVAL '7 days'`,
-    sql`SELECT COALESCE(NULLIF(state.manufacturer,''),'Não informado') AS manufacturer,COALESCE(NULLIF(state.model,''),'Modelo não informado') AS model,count(*)::int AS "rebootCount",count(DISTINCT events.sn)::int AS devices FROM cpe_reboot_events events JOIN cpe_current_state state ON state.sn=events.sn WHERE events.detected_at >= NOW() - INTERVAL '7 days' GROUP BY state.manufacturer,state.model ORDER BY count(*) DESC,count(DISTINCT events.sn) DESC,state.manufacturer,state.model LIMIT 10`
+    sql`SELECT COALESCE(NULLIF(state.manufacturer,''),'Não informado') AS manufacturer,COALESCE(NULLIF(state.model,''),'Modelo não informado') AS model,count(*)::int AS "rebootCount",count(DISTINCT events.sn)::int AS devices FROM cpe_reboot_events events JOIN cpe_current_state state ON state.sn=events.sn WHERE events.detected_at >= NOW() - INTERVAL '7 days' GROUP BY state.manufacturer,state.model ORDER BY count(*) DESC,count(DISTINCT events.sn) DESC,state.manufacturer,state.model LIMIT 10`,
+    sql`SELECT COALESCE(NULLIF(trim(c.manufacturer), ''), 'Não informado') AS manufacturer,
+          count(*)::int AS total, count(u.sn)::int AS tracked,
+          count(*) FILTER (WHERE u.uptime_seconds > 86400)::int AS stable
+        FROM cpe_current_state c
+        LEFT JOIN cpe_uptime_state u ON u.sn = c.sn
+          AND u.sampled_at >= NOW() - (${recentWindowMs} * INTERVAL '1 millisecond')
+        WHERE c.in_inventory AND trim(c.sn) <> ''
+        GROUP BY 1 ORDER BY 1`
   ]);
   return {
+    stabilityByManufacturer,
     uptimeTracked: uptimeRows[0]?.uptimeTracked || 0,
     averageUptimeSeconds: uptimeRows[0]?.averageUptimeSeconds == null ? null : Number(uptimeRows[0].averageUptimeSeconds),
     rebootCount7d: rebootRows[0]?.rebootCount7d || 0,

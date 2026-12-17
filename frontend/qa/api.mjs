@@ -18,6 +18,12 @@ export function createApi({generatedAt,devices},mapCanRead=true){
   const signals = wifi.map(c=>c.rssi).filter(Number.isFinite)
   const recent = devices.filter(d=>Date.parse(generatedAt)-Date.parse(d.reboot.detectedAt)<=7*86400000).map(d=>d.cpe)
   const points = devices.map(d=>d.point)
+  const unique = new Map(rows.filter(row => row.serial?.trim()).map(row => [row.serial, row]))
+  const stabilityByManufacturer = Object.entries(Object.groupBy([...unique.values()],
+    row => row.manufacturer?.trim() || 'Não informado')).map(([manufacturer, group]) => {
+    const tracked = group.filter(row => Number.isSafeInteger(row.uptime) && row.uptime >= 0)
+    return {manufacturer, total:group.length, tracked:tracked.length, stable:tracked.filter(row => row.uptime > 86400).length}
+  })
   const total = rows.length
   const inventory = {devices:total,tasks:0,faults:0,virtualParameters:0}
   const summary = new Map(Object.entries({
@@ -30,7 +36,7 @@ export function createApi({generatedAt,devices},mapCanRead=true){
     'inventory/device-facets':{manufacturers:facets},
     'cpes/lifecycle-summary':{tracked:total,online:online.length,abandoned:rows.filter(r=>r.status==='abandonada').length,
       archived:rows.filter(r=>r.status==='arquivada').length,new_24h:0,returned_7d:0,abandonmentDays:7,archiveDays:30},
-    'cpes/stability-summary':{uptimeTracked:total,averageUptimeSeconds:average(rows.map(r=>r.uptime)),
+    'cpes/stability-summary':{stabilityByManufacturer,uptimeTracked:total,averageUptimeSeconds:average(rows.map(r=>r.uptime)),
       rebootCount7d:recent.length,devicesRebooted7d:recent.length,sampleIntervalMinutes:60,
       modelsWithMostReboots:countBy(recent,'model').map(({_id,devices})=>({model:_id,devices,rebootCount:devices,
         manufacturer:recent.find(r=>r.model===_id).manufacturer}))},
