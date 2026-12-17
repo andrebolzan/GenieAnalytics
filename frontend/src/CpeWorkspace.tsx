@@ -1,3 +1,4 @@
+import SerialWarning from './SerialWarning'
 import { useCpeData } from './hooks/useCpeData'
 import { cpeHash } from './cpeRoute'
 import './CpeWorkspace.css'
@@ -305,6 +306,7 @@ export default function CpeWorkspace({ view, role, selectedCpeId, selectedCpeTab
       <div className="cpe-breadcrumbs"><span>Dispositivos</span><ChevronRight size={14} /><strong>Inventário</strong>{selectedManufacturer && <><ChevronRight size={14} /><span>{selectedManufacturer}</span></>}{selectedModel && <><ChevronRight size={14} /><strong>{selectedModel}</strong></>}</div>
       <div className="cpe-title-row"><div><div className="eyebrow">INVENTÁRIO DE CPE</div><h1>Dispositivos</h1><p>Pesquise por número de série e acesse a ficha, o histórico e a telemetria de cada equipamento.</p></div><button className={`cpe-columns-toggle ${columnsOpen ? 'selected' : ''}`} type="button" aria-expanded={columnsOpen} onClick={() => setColumnsOpen(value => !value)}><Settings2 size={16} /> Colunas</button></div>
     </div>
+    <SerialWarning />
     <div className="cpe-browser-toolbar"><form className="cpe-search" onSubmit={event => { event.preventDefault(); setPage(1); setSubmittedSearch(search) }}><Search size={17} /><input aria-label="Buscar CPE por série, fabricante ou modelo" value={search} onChange={event => setSearch(event.target.value)} placeholder="Buscar número de série, fabricante ou modelo" /><button type="submit" disabled={listLoading}>{listLoading ? 'Buscando…' : 'Buscar'}</button></form><div className="cpe-gacs-filters"><label>Fabricante<select value={selectedManufacturer} onChange={event => { onFilterChange(event.target.value, ''); setPage(1) }}><option value="">Todos</option>{facets.map(facet => <option key={facet.name} value={facet.name}>{facet.name}</option>)}</select></label><label>Modelo<select value={selectedModel} disabled={!selectedManufacturer} onChange={event => { onFilterChange(selectedManufacturer, event.target.value); setPage(1) }}><option value="">Todos os modelos</option>{(facets.find(facet => facet.name === selectedManufacturer)?.models || []).map(model => <option key={model.name} value={model.name}>{model.name}</option>)}</select></label></div><span className="cpe-result-count">{listLoading ? 'Consultando GenieACS…' : `${numberFormat.format(list?.items.length ?? 0)} de ${numberFormat.format(list?.total ?? 0)} nesta página`}</span></div>
     <div className="cpe-controls">
       <label>Por página <select value={limit} onChange={e => { setLimit(Number(e.target.value)); setPage(1) }}>

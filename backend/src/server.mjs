@@ -1,3 +1,4 @@
+import { scanSerials, serialSummary } from "./serial-inventory.mjs";
 import { eligibleSerial, readUptime, uptimePaths } from "./uptime.mjs";
 import { trafficProjection, trafficSamples } from "./traffic.mjs";
 import { calculateWifiScore, normalizeWifiClients } from "./wifi-score.mjs";
@@ -634,7 +635,7 @@ function inventoryListRow(kind, document) {
     const mac = value("Device.DeviceInfo.MACAddress._value") || value("InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANIPConnection.1.MACAddress._value") || value("InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.MACAddress._value") || value("Device.Ethernet.Interface.1.MACAddress._value");
     const wanIp = value("InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANIPConnection.1.ExternalIPAddress._value") || value("InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.ExternalIPAddress._value") || "";
     const login = value("InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.Username._value") || "";
-    return { id: serial || id, genieacsId: id, name: serial || id, title: serial || id, subtitle: `${manufacturer} · ${model}`, meta: `${firmware} · Último inform: ${date(document._lastInform) || "não informado"}`, manufacturer, model, serial: serial || "", firmware, hardware: hardware || "", mac: mac || "", wanIp, login, lastInform: date(document._lastInform) };
+    return { id: serial || id, name: serial || id, title: serial || id, subtitle: `${manufacturer} · ${model}`, meta: `${firmware} · Último inform: ${date(document._lastInform) || "não informado"}`, manufacturer, model, serial: serial || "", firmware, hardware: hardware || "", mac: mac || "", wanIp, login, lastInform: date(document._lastInform) };
   }
   if (kind === "tasks") {
     return { id, title: document.name || "Task sem tipo", subtitle: `CPE: ${document.device || "não informada"}`, meta: `Criada: ${date(document.timestamp) || "data não informada"}${document.expiry ? ` · Expira: ${date(document.expiry)}` : ""}` };
@@ -903,21 +904,7 @@ function normalizeNeighbors(fields) {
 async function collectCpeCpuSnapshots() {
   if (!historyAvailable()) return;
   const staleAfterMs = cpuSampleIntervalMs() * 2;
-  const duplicateRows = await database.collection("devices").aggregate([
-    { $match: { "_deviceId._SerialNumber": { $type: "string", $ne: "" } } },
-    { $group: { _id: "$_deviceId._SerialNumber", count: { $sum: 1 } } },
-    { $match: { count: { $gt: 1 } } },
-    { $count: "duplicates" }
-  ], { maxTimeMS: 30000 }).toArray();
-  const duplicateCount = duplicateRows[0]?.duplicates || 0;
-  const missingSerial = await database.collection("devices").countDocuments({ $or: [
-    { "_deviceId._SerialNumber": { $exists: false } }, { "_deviceId._SerialNumber": null }, { "_deviceId._SerialNumber": "" }
-  ] }, { maxTimeMS: 30000 });
-  const duplicateSerials = new Set((await database.collection("devices").aggregate([
-    { $match: { "_deviceId._SerialNumber": { $type: "string", $ne: "" } } },
-    { $group: { _id: "$_deviceId._SerialNumber", count: { $sum: 1 } } },
-    { $match: { count: { $gt: 1 } } }, { $project: { _id: 1 } }
-  ], { maxTimeMS: 30000 }).toArray()).map(item => item._id));
+  const { summary: { missing: missingSerial, groups: duplicateCount }, duplicates: duplicateSerials } = await scanSerials(database, app.log);
   const cursor = database.collection("devices").find({ "_deviceId._SerialNumber": { $type: "string", $ne: "" } }, { projection: { ...CPE_DETAIL_PROJECTION, ...trafficProjection } })
     .sort({ _id: 1 }).batchSize(200).maxTimeMS(120000);
   let scanned = 0, sampled = 0, snapshots = 0, skippedSerial = 0;
@@ -1040,7 +1027,19 @@ app.get("/analytics/api/cpes/:id/diagnostic", async (request, reply) => {
   }
 });
 
-app.get("/analytics/api/cpes/:id/history", async (request, reply) => {
+async function requireUniqueSerial(request, reply) {
+  const sn = request.params.id.trim().slice(0, 160);
+  if (!sn) return reply.code(400).send({ error: "SN ausente." });
+  try {
+    const count = await database.collection("devices").countDocuments({ "_deviceId._SerialNumber": sn }, { limit: 2, maxTimeMS: 5000 });
+    if (count > 1) return reply.code(409).send({ error: "SN duplicado no inventário." });
+    if (!count) return reply.code(404).send({ error: "SN não encontrado no inventário." });
+  } catch {
+    return reply.code(503).send({ error: "Não foi possível validar o SN." });
+  }
+}
+
+app.get("/analytics/api/cpes/:id/history", { preHandler: requireUniqueSerial }, async (request, reply) => {
   const sn = String(request.params.id || "").trim().slice(0, 160);
   try {
     return { sn, events: await getCpeLifecycle(sn) };
@@ -1095,13 +1094,13 @@ app.get("/analytics/api/cpes/:id/traffic", async (request, reply) => {
   }
 });
 
-app.get("/analytics/api/cpes/:id/logins", async (request, reply) => {
+app.get("/analytics/api/cpes/:id/logins", { preHandler: requireUniqueSerial }, async (request, reply) => {
   const sn = String(request.params.id || "").trim().slice(0, 160);
   try { return { sn, items: await getCpeLoginHistory(sn) }; }
   catch (error) { request.log.error(error); return reply.code(503).send({ error: "Não foi possível carregar o histórico de logins." }); }
 });
 
-app.get("/analytics/api/cpes/:id/clients", async (request, reply) => {
+app.get("/analytics/api/cpes/:id/clients", { preHandler: requireUniqueSerial }, async (request, reply) => {
   const sn = String(request.params.id || "").trim().slice(0, 160);
   try {
     const [hosts, wifi] = await Promise.all([getCpeNeighbors(sn), getCpeWifiClients(sn)]);
@@ -1120,19 +1119,19 @@ app.get("/analytics/api/cpes/:id/clients", async (request, reply) => {
   } catch (error) { request.log.error(error); return reply.code(503).send({ error: "Erro ao carregar clientes observados pela CPE." }); }
 });
 
-app.get("/analytics/api/cpes/:id/neighbors", async (request, reply) => {
+app.get("/analytics/api/cpes/:id/neighbors", { preHandler: requireUniqueSerial }, async (request, reply) => {
   const sn = String(request.params.id || "").trim().slice(0, 160);
   try { return { sn, items: await getCpeNeighbors(sn) }; }
   catch (error) { request.log.error(error); return reply.code(503).send({ error: "Não foi possível carregar vizinhos da CPE." }); }
 });
 
-app.get("/analytics/api/cpes/:id/wifi", async (request, reply) => {
+app.get("/analytics/api/cpes/:id/wifi", { preHandler: requireUniqueSerial }, async (request, reply) => {
   const sn = String(request.params.id || "").trim().slice(0, 160);
   try { return { sn, items: await getCpeWifiClients(sn) }; }
   catch (error) { request.log.error(error); return reply.code(503).send({ error: "Erro ao carregar clientes Wi-Fi." }); }
 });
 
-app.get("/analytics/api/cpes/:id/wifi-analysis", async (request, reply) => {
+app.get("/analytics/api/cpes/:id/wifi-analysis", { preHandler: requireUniqueSerial }, async (request, reply) => {
   const sn = String(request.params.id || "").trim().slice(0, 160);
   try {
     const [channels, survey] = await Promise.all([getCpeWifiChannelHistory(sn), getCpeWifiSiteSurvey(sn)]);
@@ -1254,6 +1253,14 @@ app.get("/analytics/api/inventory/device-facets", async (request, reply) => {
   }
 });
 
+app.get("/analytics/api/inventory/devices/serial-summary", async (request, reply) => {
+  try {
+    return await serialSummary(database, request.log);
+  } catch {
+    return reply.code(503).send({ error: "Diagnóstico de SN indisponível." });
+  }
+});
+
 app.get("/analytics/api/inventory/:kind", async (request, reply) => {
   const kind = String(request.params.kind || "");
   const config = inventoryListConfig[kind];
@@ -1279,7 +1286,7 @@ app.get("/analytics/api/inventory/:kind", async (request, reply) => {
   try {
     const collection = database.collection(config.collection);
     if (kind === "devices") {
-      const serialMatch = { "_deviceId._SerialNumber": { $type: "string", $ne: "" } };
+      const serialMatch = { "_deviceId._SerialNumber": { $type: "string", $regex: /\S/ } };
       const match = Object.keys(filter).length ? { $and: [filter, serialMatch] } : serialMatch;
       const grouping = [
         { $group: { _id: "$_deviceId._SerialNumber", count: { $sum: 1 }, device: { $first: "$$ROOT" } } },
@@ -1287,11 +1294,11 @@ app.get("/analytics/api/inventory/:kind", async (request, reply) => {
       ];
       const [documents, countRows] = await Promise.all([
         collection.aggregate([
-          { $match: match }, ...grouping,
+          { $match: match }, { $project: config.projection }, ...grouping,
           { $sort: { "device._lastInform": -1, _id: 1 } }, { $skip: (page - 1) * limit }, { $limit: limit },
-          { $replaceRoot: { newRoot: "$device" } }, { $project: config.projection }
+          { $replaceRoot: { newRoot: "$device" } }
         ], { maxTimeMS: 30000 }).toArray(),
-        collection.aggregate([{ $match: match }, ...grouping, { $count: "total" }], { maxTimeMS: 30000 }).toArray()
+        collection.aggregate([{ $match: match }, { $group: { _id: "$_deviceId._SerialNumber", count: { $sum: 1 } } }, { $match: { count: 1 } }, { $count: "total" }], { maxTimeMS: 30000 }).toArray()
       ]);
       const total = countRows[0]?.total || 0;
       return { kind, page, limit, total, pages: Math.ceil(total / limit), search, generatedAt: new Date().toISOString(), items: documents.map(document => inventoryListRow(kind, document)) };

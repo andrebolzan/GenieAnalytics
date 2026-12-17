@@ -1,3 +1,4 @@
+import SerialWarning from './SerialWarning'
 import { readSkin, selectSkin } from './skins'
 import { DashboardLayout, SkinPicker } from './SkinLayout'
 import { cpeHash, readCpeContext, parseAnalyticsHash, type MainPage, type InventoryKind } from './cpeRoute'
@@ -748,6 +749,7 @@ function App() {
             {([['devices', 'CPEs'], ['tasks', 'Tasks'], ['faults', 'Faults'], ['virtualParameters', 'Virtual Parameters']] as const).map(([kind, label]) => <button key={kind} type="button" className={inventoryDialog.kind === kind ? 'active' : ''} onClick={() => openInventoryList(kind, `Lista de ${label}`)}>{label}</button>)}
           </nav>
           <section className="panel inventory-page-panel">
+            {inventoryDialog.kind === 'devices' && <SerialWarning />}
             <form className="inventory-search" onSubmit={event => { event.preventDefault(); void loadInventoryList(inventoryDialog.kind, 1, inventorySearch) }}>
               <Search size={17} /><input value={inventorySearch} onChange={event => setInventorySearch(event.target.value)} placeholder={inventoryDialog.kind === 'devices' ? 'Buscar por ID, fabricante ou modelo' : 'Buscar na lista'} aria-label="Buscar na lista" />
               <button type="submit" disabled={inventoryLoading}>Buscar</button>
