@@ -1,6 +1,6 @@
 {
   "name": "genieacs-analytics-backend",
-  "version": "0.7.0",
+  "version": "0.8.0-preview",
   "private": true,
   "type": "module",
   "scripts": {
@@ -9,6 +9,7 @@
   "dependencies": {
     "@fastify/static": "^11.0.0",
     "fastify": "^5.2.0",
-    "mongodb": "^7.10.0"
+    "mongodb": "^7.10.0",
+    "postgres": "file:vendor/postgres"
   }
 }

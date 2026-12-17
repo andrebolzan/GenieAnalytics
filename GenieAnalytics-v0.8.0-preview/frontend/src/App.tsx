@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import ReactECharts from 'echarts-for-react'
 import {
-  Activity, AlertTriangle, Boxes, CheckCircle2, ChevronRight,
-  CircleHelp, Cpu, Database, Gauge, LayoutDashboard, RefreshCw,
-  Search, Server, Settings2, ShieldCheck, UserRound, X, Wifi, Zap
+  Activity, AlertTriangle, CheckCircle2, ChevronRight,
+  CircleHelp, Database, LayoutDashboard, RefreshCw,
+  Search, Server, Settings2, ShieldCheck, UserRound, X, Wifi, Zap, MapPinned, Router
 } from 'lucide-react'
 import type { EChartsOption } from 'echarts'
 import './App.css'
 import AuthPage from './AuthPage'
 import AdminPanel from './AdminPanel'
+import CpeWorkspace from './CpeWorkspace'
 
 type Overview = {
   inventory: {
@@ -58,6 +59,7 @@ type SystemMetrics = {
 }
 
 type InventoryKind = 'devices' | 'tasks' | 'faults' | 'virtualParameters'
+type MainPage = 'dashboard' | 'cpes' | 'map'
 type InventoryList = {
   kind: InventoryKind
   page: number
@@ -100,6 +102,9 @@ function App() {
   const [profileError, setProfileError] = useState('')
   const [profileMessage, setProfileMessage] = useState('')
   const [savingProfile, setSavingProfile] = useState(false)
+  const [activePage, setActivePage] = useState<MainPage>('dashboard')
+  const [selectedCpeId, setSelectedCpeId] = useState('')
+  const [mapFocusId, setMapFocusId] = useState('')
   const [theme, setTheme] = useState<'current' | 'netbox' | 'gacs'>(() => {
     try {
       const saved = localStorage.getItem('genieacs-analytics-theme')
@@ -429,21 +434,15 @@ function App() {
 
         <div className="side-label">MONITORAMENTO</div>
         <nav className="side-nav">
-          <a className="nav-item active" href="#overview">
-            <LayoutDashboard size={17} /> Visão geral
-          </a>
-          <a className="nav-item" href="#manufacturers">
-            <Boxes size={17} /> Fabricantes e modelos
-          </a>
-          <a className="nav-item" href="#firmware">
-            <Cpu size={17} /> Firmware
-          </a>
-          <a className="nav-item" href="#quality">
-            <ShieldCheck size={17} /> Qualidade dos dados
-          </a>
-          <a className="nav-item" href="#server-guide">
-            <Gauge size={17} /> Indicadores do servidor
-          </a>
+          <button className={`nav-item ${activePage === 'dashboard' ? 'active' : ''}`} onClick={() => setActivePage('dashboard')}>
+            <LayoutDashboard size={17} /> Painel CPE
+          </button>
+          <button className={`nav-item ${activePage === 'cpes' ? 'active' : ''}`} onClick={() => { setSelectedCpeId(''); setActivePage('cpes') }}>
+            <Router size={17} /> CPEs
+          </button>
+          <button className={`nav-item ${activePage === 'map' ? 'active' : ''}`} onClick={() => setActivePage('map')}>
+            <MapPinned size={17} /> Mapa
+          </button>
         </nav>
 
         <div className="side-label secondary-label">SISTEMA</div>
@@ -465,7 +464,7 @@ function App() {
               <small>MongoDB · read-only</small>
             </div>
           </div>
-          <div className="version">{appName} · v0.7.0</div>
+          <div className="version">{appName} · v0.8.0-preview</div>
           <button className="logout-button" onClick={() => void logout()}>
             Sair
           </button>
@@ -474,7 +473,7 @@ function App() {
 
       <main className="main-content">
         <header className="topbar">
-          <div className="breadcrumb">Analytics <ChevronRight size={14} /> <strong>Visão geral</strong></div>
+          <div className="breadcrumb">Analytics <ChevronRight size={14} /> <strong>{activePage === 'dashboard' ? 'Painel CPE' : activePage === 'cpes' ? selectedCpeId ? 'Detalhe da CPE' : 'CPEs' : 'Mapa'}</strong></div>
           <div className="topbar-right">
             <button className="theme-switch" type="button" onClick={() => setTheme(value => value === 'current' ? 'netbox' : value === 'netbox' ? 'gacs' : 'current')} title="Alternar tema visual">Tema: {theme === 'current' ? 'Atual' : theme === 'netbox' ? 'NetBox' : 'GACS'}</button>
             <span className="live-status"><span /> SISTEMA ONLINE</span>
@@ -485,12 +484,12 @@ function App() {
           </div>
         </header>
 
-        <section className="page-content" id="overview">
+        {activePage === 'dashboard' && <section className="page-content" id="overview">
           <div className="page-heading">
             <div>
               <div className="eyebrow">CENTRAL DE INTELIGÊNCIA</div>
               <h1>Visão geral</h1>
-              <p>Inventário e análise da infraestrutura de acesso.</p>
+              <p>Análise do ambiente e do ciclo de vida das CPEs.</p>
             </div>
             <div className="update-info">
               <span>ÚLTIMA ATUALIZAÇÃO</span>
@@ -590,7 +589,17 @@ function App() {
             <div><ShieldCheck size={15} /> Modo de consulta somente leitura</div>
             <span>{appName} · Dados consultados diretamente do MongoDB</span>
           </footer>
-        </section>
+        </section>}
+
+        {(activePage === 'cpes' || activePage === 'map') && <CpeWorkspace
+          view={activePage}
+          role={role}
+          selectedCpeId={selectedCpeId}
+          mapFocusId={mapFocusId}
+          onSelectCpe={setSelectedCpeId}
+          onOpenMap={id => { setMapFocusId(id || ''); setActivePage('map') }}
+          onOpenCpe={id => { setSelectedCpeId(id); setActivePage('cpes') }}
+        />}
 
         {profileOpen && (
           <div className="profile-overlay" onMouseDown={e => {

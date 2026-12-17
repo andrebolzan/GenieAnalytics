@@ -1,0 +1,70 @@
+services:
+  mongo:
+    image: mongo:7
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: root
+      MONGO_INITDB_ROOT_PASSWORD: local_root_only
+      MONGO_INITDB_DATABASE: genieacs_dev
+    ports:
+      - "127.0.0.1:27019:27017"
+    volumes:
+      - mongo_data:/data/db
+      - ./docker/init-mongo.js:/docker-entrypoint-initdb.d/10-init-mongo.js:ro
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  history-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: genieanalytics_history_dev
+      POSTGRES_USER: analytics_history
+      POSTGRES_PASSWORD: local_history_only
+    ports:
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - history_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U analytics_history -d genieanalytics_history_dev"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  analytics:
+    build:
+      context: .
+      network: host
+    depends_on:
+      mongo:
+        condition: service_healthy
+      history-db:
+        condition: service_healthy
+    environment:
+      APP_MODE: development
+      PORT: 3080
+      HOST: 0.0.0.0
+      TLS_ENABLED: "false"
+      COOKIE_SECURE: "false"
+      FRONTEND_DIST: /opt/app/frontend/dist
+      MONGODB_URI: mongodb://analytics_ro:local_read_only@mongo:27017/genieacs_dev?authSource=genieacs_dev
+      MONGODB_URI_2: mongodb://analytics_ro:local_read_only@mongo:27017/genieacs_secondary_dev?authSource=genieacs_secondary_dev
+      MONGODB_DATABASE: genieacs_dev
+      MONGODB_DATABASE_2: genieacs_secondary_dev
+      ANALYTICS_AUTH_URI: mongodb://analytics_control:local_control_only@mongo:27017/genieAnalytics_dev?authSource=genieAnalytics_dev
+      ANALYTICS_AUTH_USER: analytics_control
+      ANALYTICS_AUTH_PASSWORD: local_control_only
+      ANALYTICS_AUTH_DB: genieAnalytics_dev
+      ANALYTICS_HISTORY_URL: postgres://analytics_history:local_history_only@history-db:5432/genieanalytics_history_dev
+      ANALYTICS_INITIAL_ADMIN_PASSWORD: Local-Admin@2026
+      ANALYTICS_CONFIG_KEY: local_only_change_for_real_deployments
+      ANALYTICS_CPE_SAMPLE_INTERVAL_MS: "3000000"
+      ANALYTICS_CPE_SAMPLE_RETENTION_DAYS: "30"
+    ports:
+      - "127.0.0.1:3080:3080"
+    restart: unless-stopped
+
+volumes:
+  mongo_data:
+  history_data:
