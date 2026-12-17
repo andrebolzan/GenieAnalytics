@@ -276,9 +276,7 @@ export default function CpeWorkspace({ view, role, selectedCpeId, selectedCpeTab
         <DetailValue label="MAC reportado" value={detail.mac} />
         <DetailValue label="Uptime reportado" value={detail.uptime} />
         <DetailValue label="Último Inform" value={timeFormat(detail.lastInform)} />
-        <DetailValue label="Wi-Fi Score" value={scoreText(detail.wifiScore?.total, detail.wifiScore?.status)} />
-        <DetailValue label="Sinal dos clientes (60%)" value={scoreText(detail.wifiScore?.signal)} />
-        <DetailValue label="Canal · Site Survey (40%)" value={scoreText(detail.wifiScore?.channel)} />
+        <WifiScorePanel score={detail.wifiScore} />
         <details className="wifi-score-info">
           <summary>Cobertura e cálculo da nota</summary>
           {detail.wifiScore?.coverage && <p>
@@ -296,7 +294,7 @@ export default function CpeWorkspace({ view, role, selectedCpeId, selectedCpeTab
         </select>{!hasTemperature && 'Temperatura não reportada'} · {chartSamples.length} amostras</label>
         {detail.cpu || chartSamples.length ? <>{chartSamples.length ? <ReactECharts notMerge option={cpuOption} style={{ height: 320, width: '100%' }} /> : <div className="cpe-empty">O parâmetro de CPU foi encontrado, mas ainda não há amostra com timestamp para o gráfico.</div>}<p className="cpe-chart-note">Amostragem a cada {sampleIntervalMinutes} minutos; retenção de {retentionDays} dias. Caminho observado: {detail.cpu?.path || 'Não informado'}. O valor depende do que o modelo reporta.</p></> : <div className="cpe-empty">Sem dado de CPU para desenhar o gráfico. O sistema não estima nem inventa valores.</div>}
       </section> : detailTab === 'traffic' ? <TrafficView data={tabData} loading={tabLoading} />
-        : detailTab === 'wifi-analysis' ? <WifiAnalysisView key={selectedCpeId} sn={selectedCpeId} /> : detailTab === 'reboots' ? <RebootsView data={tabData} loading={tabLoading} /> : detailTab === 'timeline' ? <TimelineView data={tabData} loading={tabLoading} /> : detailTab === 'clients' || detailTab === 'wifi' ? <ClientsView key={detailTab} data={detailTab === 'wifi' && tabData?.items ? { ...tabData, items: tabData.items.map((item: object) => ({ ...item, wifi: true, connectionType: 'Wi-Fi' })) } : tabData} loading={tabLoading} /> : detailTab === 'configuration' ? <ConfigurationView data={tabData} loading={tabLoading} /> : detailTab === 'diagnostic' ? <DiagnosticView data={tabData} loading={tabLoading} /> : <section className="panel cpe-cpu-panel"><h2>{({ history: 'Histórico de Ciclo de Vida', logins: 'Logins associados ao SN', neighbors: 'Vizinhos reportados', wifi: 'Clientes Wi-Fi reportados' } as Record<string, string>)[detailTab]}</h2>{tabLoading ? <div className="cpe-empty">Carregando…</div> : <SafeData value={detailTab === 'history' && !tabData?.error ? tabData?.events : tabData?.items || tabData} />}</section>}
+        : detailTab === 'wifi-analysis' ? <WifiAnalysisView key={selectedCpeId} sn={selectedCpeId} /> : detailTab === 'reboots' ? <RebootsView data={tabData} loading={tabLoading} /> : detailTab === 'timeline' ? <TimelineView key={selectedCpeId} data={tabData} loading={tabLoading} /> : detailTab === 'clients' || detailTab === 'wifi' ? <ClientsView key={detailTab} data={detailTab === 'wifi' && tabData?.items ? { ...tabData, items: tabData.items.map((item: object) => ({ ...item, wifi: true, connectionType: 'Wi-Fi' })) } : tabData} loading={tabLoading} /> : detailTab === 'configuration' ? <ConfigurationView data={tabData} loading={tabLoading} /> : detailTab === 'diagnostic' ? <DiagnosticView data={tabData} loading={tabLoading} /> : <section className="panel cpe-cpu-panel"><h2>{({ history: 'Histórico de Ciclo de Vida', logins: 'Logins associados ao SN', neighbors: 'Vizinhos reportados', wifi: 'Clientes Wi-Fi reportados' } as Record<string, string>)[detailTab]}</h2>{tabLoading ? <div className="cpe-empty">Carregando…</div> : <SafeData value={detailTab === 'history' && !tabData?.error ? tabData?.events : tabData?.items || tabData} />}</section>}
       </div></div>
     </>}
   </section>
@@ -523,12 +521,34 @@ function RebootsView({ data, loading }: { data: RebootsData | null; loading: boo
   </section>
 }
 
-type TimelineRecord = { occurredAt: string; eventType: string; category: string; details?: Record<string, unknown> | null }
+function WifiScorePanel({ score }: { score: CpeDetails['wifiScore'] }) {
+  const metrics = [
+    { label: 'Wi-Fi Score', value: score?.total, status: score?.status },
+    { label: 'Sinal dos clientes · 60%', value: score?.signal },
+    { label: 'Canal · 40%', value: score?.channel },
+  ]
+  return <section className="wifi-metrics" aria-label="Qualidade do Wi-Fi">
+    {metrics.map(({ label, value, status }) => <div key={label}>
+      <span>{label}</span>
+      <strong>{scoreText(value, status)}</strong>
+      {value != null && status !== 'unavailable' && <meter aria-label={label} min={0} max={100} value={value} />}
+    </div>)}
+    {score?.total == null && <p>{!score ? 'A CPE não informou dados para o cálculo.' :
+      [score.signal == null && 'Sem sinal RSSI válido de clientes associados.',
+       score.channel == null && 'Sem dados de redes vizinhas na banda do canal avaliado.'].filter(Boolean).join(' ')}</p>}
+  </section>
+}
+
+const categories = {
+  lifecycle: 'Ciclo de vida', configuration: 'Configuração', wifi: 'Wi-Fi', telemetry: 'Reinicializações'
+}
+type Category = keyof typeof categories
+type TimelineRecord = { occurredAt: string; eventType: string; category: Category; details?: Record<string, unknown> | null }
 type TimelineData = { error?: string; periodDays?: number; items?: TimelineRecord[] }
 
 const timelineTitles: Record<string, string> = {
   first_seen: 'Primeira aparição', mac_changed: 'MAC alterado', firmware_changed: 'Firmware alterado',
-  login_changed: 'Login alterado', went_offline: 'CPE ficou offline', returned: 'CPE retornou à comunicação',
+  login_changed: 'Login alterado', went_offline: 'CPE ficou offline', returned: 'Retorno da CPE',
   abandoned: 'CPE marcada como abandonada', archived: 'CPE arquivada', missing_from_inventory: 'CPE ausente do inventário',
   parameter_changed: 'Parâmetro alterado', wifi_channel_changed: 'Configuração de canal Wi-Fi alterada',
   reboot_detected: 'Reinicialização detectada'
@@ -542,17 +562,49 @@ function timelineDetail(item: TimelineRecord) {
   if (item.eventType === 'reboot_detected') return `Uptime caiu de ${uptimeLabel(show(details.previousUptimeSeconds))} para ${uptimeLabel(show(details.uptimeSeconds))}${details.parameterPath ? ` · ${show(details.parameterPath)}` : ''}`
   if (details.from !== undefined || details.to !== undefined) return `De ${show(details.from)} para ${show(details.to)}`
   if (details.days !== undefined) return `Limite observado: ${show(details.days)} dias`
+  if (item.eventType === 'returned') return details.source === 'inventory' ? 'A CPE voltou ao inventário.' : 'O GenieACS recebeu um novo Inform.'
+  if (item.eventType === 'missing_from_inventory') return 'A última leitura completa do inventário não encontrou este SN.'
   if (item.eventType === 'first_seen') return 'A CPE passou a ser acompanhada pelo Analytics.'
   return Object.entries(details).map(([key, value]) => `${key}: ${show(value)}`).join(' · ') || 'Sem detalhe adicional reportado.'
 }
 
 function TimelineView({ data, loading }: { data: TimelineData | null; loading: boolean }) {
-  if (loading) return <div className="panel cpe-empty">Montando eventos de ciclo de vida e diagnóstico…</div>
-  if (data?.error) return <div className="error-banner">{data.error}</div>
-  const items = data?.items || []
+  const [category, setCategory] = useState<Category | 'all'>('all')
+  const [limit, setLimit] = useState(30)
+  if (loading || !data) return <div className="panel cpe-empty">Carregando eventos…</div>
+  if (data.error) return <div className="error-banner">{data.error}</div>
+  if (!Array.isArray(data.items)) return <div className="error-banner">Resposta de eventos inválida.</div>
+  const items = data.items
+  const visible = category === 'all' ? items : items.filter(item => item.category === category)
+  const days = data.periodDays ?? 7
+  const filters = { all: 'Todos', ...categories }
   return <section className="panel cpe-cpu-panel diagnostic-timeline-panel">
-    <header className="cpe-panel-heading"><div><h2>Linha do tempo da CPE</h2><p>Eventos de ciclo de vida, alterações técnicas, canal Wi-Fi e reinicializações.</p></div><strong>{data?.periodDays ?? 7}<small> dias</small></strong></header>
-    {!items.length ? <div className="cpe-empty">Sem eventos observados nos últimos {data?.periodDays ?? 7} dias.</div> : <ol className="diagnostic-timeline">{items.map((item, index) => <li key={`${item.eventType}-${item.occurredAt}-${index}`}><span className={`timeline-category timeline-${item.category}`}>{item.category === 'lifecycle' ? 'CICLO DE VIDA' : item.category === 'configuration' ? 'CONFIGURAÇÃO' : item.category === 'wifi' ? 'WI-FI' : 'TELEMETRIA'}</span><div><time dateTime={item.occurredAt}>{timeFormat(item.occurredAt)}</time><strong>{timelineTitles[item.eventType] || item.eventType}</strong><p>{timelineDetail(item)}</p></div></li>)}</ol>}
+    <header className="cpe-panel-heading">
+      <div><h2>Linha do tempo da CPE</h2><p>Últimos {days} dias · eventos mais recentes primeiro</p></div>
+    </header>
+    {items.length === 0 ? <div className="cpe-empty">Sem eventos observados nos últimos {days} dias.</div> : <>
+      <div className="event-filters" role="group" aria-label="Filtrar eventos">
+        {(Object.keys(filters) as (keyof typeof filters)[]).map(key => {
+          const count = key === 'all' ? items.length : items.filter(item => item.category === key).length
+          return <button key={key} type="button" aria-pressed={category === key} disabled={!count}
+            onClick={() => { setCategory(key); setLimit(30) }}>{filters[key]} <b>{count}</b></button>
+        })}
+      </div>
+      {items.length === 1000 && <small>Consulta limitada aos 1.000 eventos mais recentes.</small>}
+      <ol className="diagnostic-timeline">
+        {visible.slice(0, limit).map((item, index) => <li key={`${item.eventType}-${item.occurredAt}-${index}`}>
+          <span className="timeline-category">{categories[item.category] ?? 'Outro'}</span>
+          <div>
+            <time dateTime={item.occurredAt}>{timeFormat(item.occurredAt)}</time>
+            <strong>{timelineTitles[item.eventType] || item.eventType}</strong>
+            <p>{timelineDetail(item)}</p>
+          </div>
+        </li>)}
+      </ol>
+      {limit < visible.length && <button type="button" className="secondary-action" onClick={() => setLimit(limit + 30)}>
+        Mostrar mais eventos ({limit} de {visible.length})
+      </button>}
+    </>}
   </section>
 }
 

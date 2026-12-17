@@ -36,3 +36,40 @@
 .cpe-workspace .cpe-detail-content .cpe-table tr { display: table-row; }
 .cpe-workspace .cpe-detail-content .cpe-table td { display: table-cell; padding: 8px; }
 .cpe-workspace .cpe-detail-content .cpe-table td::before { display: none; }
+
+.design-reset .wifi-metrics {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
+  gap: 16px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  background: #121212;
+}
+.wifi-metrics > div { display: grid; align-content: start; gap: 7px; }
+.wifi-metrics span, .wifi-metrics p { color: var(--muted); font-size: 12px; }
+.wifi-metrics p { margin: 0; grid-column: 1 / -1; }
+.wifi-metrics strong { font-size: 16px; font-variant-numeric: tabular-nums; }
+.wifi-metrics meter { width: 100%; height: 10px; }
+.wifi-metrics meter::-webkit-meter-bar { background: #303030; border: none; border-radius: 0; }
+.wifi-metrics meter::-webkit-meter-optimum-value { background: #00c853; }
+.wifi-metrics meter::-moz-meter-bar { background: #00c853; }
+.event-filters { display: flex; flex-wrap: wrap; gap: 6px; }
+.event-filters button {
+  padding: 8px 10px;
+  color: #fff;
+  background: #121212;
+  border: 1px solid var(--line);
+  border-radius: 2px;
+  font-size: 12px;
+}
+.event-filters button:disabled { color: #888; cursor: default; }
+.event-filters button[aria-pressed=true], .event-filters button:enabled:hover {
+  border-color: #00c853;
+  color: #00c853;
+}
+.event-filters b { margin-left: 6px; font-variant-numeric: tabular-nums; }
+.app-shell.design-reset .timeline-category { font-size: 11px; border-radius: 2px; color: #00c853; }
+.app-shell.design-reset .diagnostic-timeline li strong { font-size: 14px; }
+.app-shell.design-reset .diagnostic-timeline li p,
+.app-shell.design-reset .diagnostic-timeline li time { font-size: 12px; }
