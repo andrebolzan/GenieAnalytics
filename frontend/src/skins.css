@@ -1,0 +1,82 @@
+.app-shell[data-skin] .topbar {
+  height: auto;
+  min-height: 58px;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-block: 8px;
+}
+.app-shell[data-skin] .topbar-right { flex-wrap: wrap; min-width: 0; }
+.app-shell[data-skin] .skin-picker {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 6px 3px 10px;
+  border-radius: 8px;
+  background: #102231;
+  color: #eef7ff;
+  font-size: 13px;
+}
+.app-shell[data-skin] .skin-picker select {
+  font: inherit;
+  min-height: 32px;
+  background: #102231;
+  color: #eef7ff;
+  border: 1px solid #92b9ce;
+  border-radius: 5px;
+}
+.app-shell[data-skin] :focus-visible {
+  outline: 3px solid #ffdf76;
+  outline-offset: 2px;
+  box-shadow: 0 0 0 2px #07111c;
+  scroll-margin-block: 10rem;
+}
+.app-shell[data-skin="standard"] .skin-telemetry { display: contents; }
+.app-shell[data-skin="noc"] .skin-telemetry {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 29rem), 1fr));
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.app-shell[data-skin="noc"] .skin-telemetry > .panel {
+  min-width: 0;
+  padding: 14px;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.app-shell[data-skin="noc"] .wifi-park-kpis {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
+}
+.app-shell[data-skin="noc"] .cpe-table :is(td, th) { padding-block: 5px; }
+.app-shell[data-skin="noc"] .cpe-detail-tabs button {
+  color: #eef7ff;
+  background: #102231;
+  min-height: 34px;
+  padding: 6px 10px;
+}
+.app-shell[data-skin="noc"] .cpe-detail-tabs button.selected {
+  color: #102231;
+  background: #97e7ff;
+  font-weight: bold;
+}
+@media (min-width: 1100px) {
+  .app-shell[data-skin="noc"] .cpe-detail-layout {
+    display: grid;
+    grid-template-columns: 14rem minmax(0, 1fr);
+    gap: 12px;
+  }
+  .app-shell[data-skin="noc"] :is(.cpe-detail-tabs, .cpe-detail-tab-group) {
+    position: static;
+    display: grid;
+    gap: 4px;
+  }
+  .app-shell[data-skin="noc"] .cpe-detail-tab-group > span {
+    display: block;
+    padding: 6px;
+    color: #c3ddeb;
+    background: #102231;
+  }
+  .app-shell[data-skin="noc"] .cpe-detail-grid {
+    grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+    gap: 8px;
+  }
+}

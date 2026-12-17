@@ -1,0 +1,245 @@
+.auth-screen {
+  min-height: 100vh;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  overflow: hidden;
+  padding: 28px 20px;
+  box-sizing: border-box;
+  background: #0b0912;
+  color: #f4efff;
+}
+
+.auth-glow {
+  position: absolute;
+  width: 420px;
+  height: 420px;
+  border-radius: 50%;
+  filter: blur(110px);
+  pointer-events: none;
+  opacity: .17;
+}
+
+.auth-glow-one {
+  background: #8b45ff;
+  top: -210px;
+  left: -130px;
+}
+
+.auth-glow-two {
+  background: #5425b5;
+  bottom: -250px;
+  right: -100px;
+}
+
+.auth-card {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  max-width: 440px;
+  padding: 42px;
+  box-sizing: border-box;
+  border: 1px solid #30243f;
+  border-radius: 19px;
+  background: linear-gradient(145deg, #191422, #100e18 75%);
+  box-shadow: 0 25px 90px #0009, 0 0 45px #8b5cf610;
+}
+
+.auth-logo {
+  width: 54px;
+  height: 54px;
+  display: grid;
+  place-items: center;
+  margin-bottom: 15px;
+  color: #d2baff;
+  border: 1px solid #8151cb80;
+  border-radius: 15px;
+  background: #8b5cf626;
+  box-shadow: 0 0 25px #8b5cf625;
+}
+
+.auth-brand {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.auth-brand strong {
+  font-size: 23px;
+  letter-spacing: -.7px;
+  color: #fff;
+}
+
+.auth-brand span {
+  color: #ae87f2;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 3px;
+}
+
+.auth-divider {
+  height: 1px;
+  background: linear-gradient(90deg, #8c5bd866, #ffffff08);
+  margin: 27px 0 30px;
+}
+
+.auth-eyebrow {
+  color: #ae87f2;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 2px;
+}
+
+.auth-heading h1 {
+  margin: 10px 0 9px;
+  color: #fff;
+  font-size: 27px;
+  letter-spacing: -.8px;
+}
+
+.auth-heading p {
+  color: #9c94aa;
+  font-size: 13px;
+  line-height: 1.7;
+  margin: 0;
+}
+
+.auth-form {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  margin-top: 29px;
+}
+
+.auth-form label {
+  color: #c7bdd8;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 1.2px;
+}
+
+.auth-input-wrap {
+  height: 51px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 14px;
+  border: 1px solid #3b304b;
+  border-radius: 9px;
+  background: #0d0b13;
+  color: #9d7bd1;
+}
+
+.auth-input-wrap:focus-within {
+  border-color: #9865e8;
+  box-shadow: 0 0 0 3px #9865e820;
+}
+
+.auth-input-wrap input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: #fff;
+  font-size: 13px;
+}
+
+.auth-input-wrap input::placeholder {
+  color: #665e72;
+}
+
+.auth-visibility {
+  display: grid;
+  place-items: center;
+  padding: 5px;
+  border: 0;
+  background: transparent;
+  color: #82768f;
+  cursor: pointer;
+}
+
+.auth-visibility:hover {
+  color: #d1b9ff;
+}
+
+.auth-submit {
+  height: 50px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 9px;
+  border: 1px solid #a47aef;
+  border-radius: 9px;
+  background: linear-gradient(100deg, #7443c2, #925be3);
+  color: white;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.auth-submit:hover:not(:disabled) {
+  filter: brightness(1.15);
+}
+
+.auth-submit:disabled {
+  opacity: .55;
+  cursor: not-allowed;
+}
+
+.auth-error {
+  padding: 11px 12px;
+  border: 1px solid #a8435966;
+  border-radius: 7px;
+  background: #a52d3b18;
+  color: #ff9ba8;
+  font-size: 11px;
+}
+
+.auth-security {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 27px;
+  color: #8e829e;
+  font-size: 10px;
+}
+
+.auth-security svg {
+  color: #a986e8;
+}
+
+.auth-footer {
+  position: absolute;
+  bottom: 20px;
+  z-index: 1;
+  color: #62596f;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 1.4px;
+  text-align: center;
+}
+
+.auth-footer span {
+  padding: 0 7px;
+  color: #a47aef;
+}
+
+@media (max-width: 520px) {
+  .auth-card {
+    padding: 30px 24px;
+  }
+
+  .auth-heading h1 {
+    font-size: 24px;
+  }
+
+  .auth-footer {
+    font-size: 8px;
+  }
+}
