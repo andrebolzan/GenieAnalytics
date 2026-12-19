@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>GenieACS e Analytics · Arquitetura de dados</title>
+<style>
+:root{color-scheme:dark;--ink:#f0f5fc;--muted:#b0c2d7;--a:#61e4bf;--b:#bca8ff;--line:#2b3b50}
+*{box-sizing:border-box}
+body{margin:0;background:#0a1019;color:var(--ink);font:16px/1.55 system-ui,sans-serif}
+main{max-width:1150px;margin:auto;padding:28px 24px 60px}
+nav,footer,.row{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+nav,footer{font-size:14px}a{color:#9acbff;text-underline-offset:4px}
+nav a, .row a{text-decoration:none}a:hover{text-decoration:underline}
+h1{font-size:clamp(28px,4vw,43px);letter-spacing:-.04em;line-height:1.15;margin:28px 0 10px}
+h2{font-size:21px;margin:26px 0 10px}p{color:var(--muted);margin:5px 0 12px}strong{color:var(--ink)}
+.intro{max-width:920px;font-size:17px}
+figure{margin:22px 0 0;border:1px solid var(--line);border-radius:16px;background:#101926;overflow:hidden}
+.scroll{overflow:auto}svg{display:block;width:100%;min-width:880px}
+svg text{fill:#c2d2e4;font:15px system-ui}
+svg .name{fill:var(--ink);font-size:18px;font-weight:700}
+svg .cap,.eyebrow{font-size:12px;letter-spacing:1.6px;font-weight:750}
+.mint,.mint .cap{color:var(--a);fill:var(--a)}.purple,.purple .cap{color:var(--b);fill:var(--b)}
+svg rect{fill:#192638;stroke:#3d526b}svg .mainbox{stroke:currentColor;fill:#142b30}
+.purple .mainbox{fill:#242540}
+.flow{fill:none;stroke:currentColor;stroke-width:2;marker-end:url(#green)}
+.purple .flow{marker-end:url(#violet)}
+svg .action{font-size:14px;fill:currentColor;font-weight:600}
+svg a:hover rect,svg a:focus rect{stroke:white;stroke-width:2}
+figcaption{border-top:1px solid var(--line);padding:12px 20px;font-size:14px;color:var(--muted)}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 24px}
+article{border-top:1px solid var(--line);padding:13px 0;scroll-margin-top:12px}
+article:target{background:#18283a;outline:7px solid #18283a}
+h3{font-size:17px;margin:0 0 5px}code{color:#cddfff;overflow-wrap:anywhere;font-size:.92em}
+.note{border-left:3px solid var(--b);background:#171e30;padding:15px 20px;margin:22px 0}
+.note p{margin:4px 0}
+table{border-collapse:collapse;width:100%;text-align:left;white-space:nowrap}th,td{padding:12px 16px;border-bottom:1px solid var(--line)}
+th{color:var(--muted);font-size:14px}footer{border-top:1px solid var(--line);padding-top:20px;margin-top:30px}
+@media(max-width:760px){main{padding:18px 15px}.grid{grid-template-columns:1fr}.scroll svg{min-width:930px}figcaption:before{content:"Deslize para ver o diagrama completo. "}}
+@media print{body{print-color-adjust:exact}nav{display:none}main{padding:0}svg{min-width:0}article,figure,table{break-inside:avoid}}
+</style>
+</head>
+<body><main>
+<nav><span class="eyebrow">GENIEACS &nbsp; / &nbsp; ANALYTICS</span><a href="#coletor">Entenda a coleta ↓</a></nav>
+<h1>Da CPE ao histórico do Analytics</h1>
+<p class="intro">O GenieACS recebe informações dos equipamentos e atualiza o <strong>MongoDB</strong>. O Analytics consulta essa base em modo de leitura, compara os dados por número de série e grava o histórico no <strong>PostgreSQL</strong>.</p>
+<figure>
+<div class="scroll" tabindex="0" aria-label="Fluxo dos dados com rolagem horizontal">
+<svg viewBox="0 0 1100 538" role="group" aria-labelledby="title desc">
+<title id="title">Comunicação entre equipamentos, GenieACS e Analytics</title>
+<desc id="desc">O equipamento inicia a sessão CWMP com Inform. O GenieACS mantém dados no MongoDB. O backend do Analytics lê o MongoDB, grava e consulta o PostgreSQL e responde ao painel via API.</desc>
+<defs>
+<marker id="green" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto"><path d="M0 0L6 3L0 6Z" fill="#61e4bf"/></marker>
+<marker id="violet" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto"><path d="M0 0L6 3L0 6Z" fill="#bca8ff"/></marker>
+</defs>
+<g class="mint">
+<text class="cap" x="28" y="31">01  /  GENIEACS · GESTÃO DOS EQUIPAMENTOS</text>
+<g class="flow"><path d="M147 126V185"/><path d="M267 225H422"/><path d="M675 225H829"/><path d="M685 126V150H890V185"/><path d="M951 126V185"/></g>
+<text class="action" x="160" y="159">Arquivo</text>
+<text class="action" text-anchor="middle" x="345" y="214">Inform</text>
+<text class="action" text-anchor="middle" x="752" y="214">Atualiza</text>
+<a href="#fs"><rect x="28" y="52" width="239" height="74" rx="10"/><text class="name" x="46" y="81">FS · 7567</text><text x="46" y="106">Firmware e arquivos</text></a>
+<a href="#nbi"><rect x="565" y="52" width="240" height="74" rx="10"/><text class="name" x="583" y="81">NBI · 7557</text><text x="583" y="106">API para integrações</text></a>
+<a href="#ui"><rect x="833" y="52" width="239" height="74" rx="10"/><text class="name" x="851" y="81">UI · 3000</text><text x="851" y="106">Painel do GenieACS</text></a>
+<a href="#inform"><rect x="28" y="189" width="239" height="91" rx="10"/><text class="name" x="46" y="222">CPE do assinante</text><text x="46" y="250">ONT, modem ou roteador</text></a>
+<a href="#inform"><rect class="mainbox" x="426" y="189" width="249" height="91" rx="10"/><text class="name" x="444" y="222">CWMP · 7547</text><text x="444" y="250">Sessão TR-069</text></a>
+<a href="#mongo"><rect class="mainbox" x="833" y="189" width="239" height="91" rx="10"/><text class="name" x="851" y="222">MongoDB · 27017</text><text x="851" y="250">Dados operacionais</text></a>
+</g>
+<path d="M0 313H1100" stroke="#344660" stroke-dasharray="5 5"/>
+<g class="purple">
+<text class="cap" x="28" y="349">02  /  ANALYTICS · COLETA E HISTÓRICO</text>
+<g class="flow"><path d="M951 280V336H550V383"/><path d="M675 428H829"/><path d="M833 470H679"/><path d="M426 442H271"/></g>
+<text class="action" x="614" y="361">Dados do MongoDB · somente leitura</text>
+<text class="action" x="752" y="417" text-anchor="middle">Grava</text>
+<text class="action" x="752" y="492" text-anchor="middle">Consulta</text>
+<text class="action" x="346" y="430" text-anchor="middle">JSON</text>
+<a href="#painel"><rect x="28" y="387" width="239" height="119" rx="10"/><text class="name" x="46" y="421">Painel Analytics</text><text x="46" y="449">Frontend via Nginx</text><text x="46" y="477">Consultas e relatórios</text></a>
+<a href="#coletor"><rect class="mainbox" x="426" y="387" width="249" height="119" rx="10"/><text class="name" x="444" y="421">Backend · Node.js</text><text x="444" y="449">Coletor por número de série</text><text x="444" y="477">API Fastify · 3080 interna</text></a>
+<a href="#pg"><rect class="mainbox" x="833" y="387" width="239" height="119" rx="10"/><text class="name" x="851" y="421">PostgreSQL · 5432</text><text x="851" y="449">Histórico e mudanças</text><text x="851" y="477">Usuários e permissões</text></a>
+</g>
+</svg></div>
+<figcaption>As setas mostram o caminho dos dados. Clique nos blocos para ver detalhes. As portas do GenieACS são as padrão de referência. O desenho não indica uma conexão ativa com produção.</figcaption>
+</figure>
+<div class="note"><strong>O Inform e a coleta têm ritmos independentes.</strong>
+<p>O equipamento inicia uma sessão conforme seus eventos e sua configuração. Por padrão, o Analytics agenda a primeira coleta 10 segundos após iniciar o coletor e repete a cada <strong>50 minutos</strong>. Ele usa o que já está no MongoDB, sem solicitar uma nova sessão à CPE.</p></div>
+<h2 class="mint">Como o GenieACS recebe e administra os dados</h2>
+<div class="grid">
+<article id="inform"><h3>CWMP e Inform</h3><p>O serviço <code>genieacs-cwmp</code> atende o protocolo TR-069. A CPE abre a sessão com a mensagem <code>Inform</code>, que identifica o equipamento, informa eventos e envia alguns parâmetros. Na mesma sessão, o servidor pode consultar outros parâmetros ou executar tarefas.</p></article>
+<article id="fs"><h3>FS · servidor de arquivos</h3><p>O <code>genieacs-fs</code> disponibiliza arquivos para download. Por exemplo, o GenieACS pode instruir a CPE via CWMP a baixar um firmware. O equipamento busca o arquivo no endereço fornecido.</p></article>
+<article id="nbi"><h3>NBI · API do GenieACS</h3><p>O <code>genieacs-nbi</code> permite que sistemas externos consultem dispositivos e criem tarefas. A coleta deste Analytics usa o driver do MongoDB diretamente e dispensa chamadas à NBI.</p></article>
+<article id="ui"><h3>UI · interface administrativa</h3><p>O <code>genieacs-ui</code> é o painel dos operadores para consultar dispositivos, gerenciar configurações e acompanhar falhas. O painel Analytics tem API, usuários e permissões próprios.</p></article>
+</div>
+<h2 class="purple">O que o Analytics lê e o que grava</h2>
+<div class="grid">
+<article id="mongo"><h3>MongoDB · origem operacional</h3><p>Na coleção <code>devices</code>, o backend lê o serial, o último Inform e os parâmetros disponíveis, como firmware, IP WAN e Wi-Fi. Há também consultas a <code>tasks</code> e <code>faults</code>. A conta de leitura do GenieACS é separada do controle legado do Analytics.</p></article>
+<article id="coletor"><h3>Coletor · comparação por serial</h3><p>O backend usa <code>_deviceId._SerialNumber</code> como chave. Ignora seriais ausentes ou duplicados, seleciona campos e compara o estado observado com a última versão salva. O horário da leitura pode ser posterior ao horário do dado na CPE.</p></article>
+<article id="pg"><h3>PostgreSQL · memória do Analytics</h3><p><code>cpe_current_state</code> guarda o último estado por serial. <code>cpe_snapshots</code> registra as coletas e <code>cpe_changes</code> guarda as diferenças. Outras tabelas registram CPU, tráfego, eventos, usuários e regras de acesso.</p></article>
+<article id="painel"><h3>API e painel · consulta do operador</h3><p>O navegador solicita <code>/analytics/api/</code> pelo Nginx. A API consulta a origem operacional ou o histórico conforme a tela e devolve JSON. O navegador não precisa de credenciais dos bancos.</p></article>
+</div>
+<div class="note"><strong>Exemplo de uma mudança de firmware</strong><p>Na última coleta, o serial fictício <code>ONT-042</code> estava na versão 1.2. Quando o GenieACS registra 1.3, a próxima coleta detecta a diferença, atualiza o estado e registra a mudança de 1.2 para 1.3. Uma alteração que ocorra e seja revertida entre coletas pode passar despercebida.</p></div>
+<footer><span>Documentação do GenieACS</span><a href="https://docs.genieacs.com/en/latest/installation-guide.html">Serviços</a><a href="https://docs.genieacs.com/en/latest/environment-variables.html">Portas e configuração</a><a href="https://docs.genieacs.com/en/latest/api-reference.html">API NBI</a></footer>
+</main></body></html>

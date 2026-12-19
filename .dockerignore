@@ -1,0 +1,13 @@
+**
+!frontend/
+!frontend/src/**
+!frontend/index.html
+!frontend/package*.json
+!frontend/tsconfig*.json
+!frontend/vite.config.ts
+!backend/
+!backend/src/**
+!backend/vendor/**
+!backend/package*.json
+!deploy/nginx/default.conf
+!arquitetura.html

@@ -1,8 +1,8 @@
 :root {
-  font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont,
+  font-family: system-ui, -apple-system, BlinkMacSystemFont,
     "Segoe UI", sans-serif;
-  color: #e9e5f2;
-  background: #100e18;
+  color: #ffffff;
+  background: #0a0a0a;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
@@ -28,13 +28,13 @@ body {
 button, input, select, textarea { font: inherit; }
 
 button:focus-visible, a:focus-visible {
-  outline: 2px solid #a78bfa;
+  outline: 2px solid #00c853;
   outline-offset: 3px;
 }
 
 ::selection {
   color: #fff;
-  background: #7546bd;
+  background: #00c853;
 }
 
 #root {

@@ -1,7 +1,7 @@
 /* Design Reset: structural presentation only. Data and API behavior stay in App/CpeWorkspace. */
 .design-reset {
-  --page: #0c0b12; --surface: #14121c; --surface-raised: #191722; --line: #292635;
-  --ink: #f1eef8; --muted: #9893a7; --accent: #ad8cff;
+  --page: #0a0a0a; --surface: #121212; --surface-raised: #181818; --line: #242424;
+  --ink: #ffffff; --muted: #888888; --accent: #00c853;
   background: var(--page); color: var(--ink);
 }
 .design-reset .sidebar { background: var(--surface); border-color: var(--line); }
@@ -773,4 +773,175 @@
   .design-reset .reboot-summary-grid { grid-template-columns:1fr; }
   .design-reset .reboot-timeline li { grid-template-columns:30px minmax(0,1fr); }
   .design-reset .reboot-timeline li>small { grid-column:2; }
+}
+
+@media (max-width: 900px) {
+  .design-reset .cpe-browser-layout { grid-template-columns: minmax(0, 1fr); }
+  .design-reset .cpe-facet-nav { position: static; max-height: 260px; overflow: auto; }
+}
+
+.cpe-traffic { overflow: auto; max-height: 60vh; max-width: 100%; }
+.cpe-traffic table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+.cpe-traffic :is(th, td) { text-align: left; padding: .65rem; white-space: nowrap; border-bottom: 1px solid color-mix(in srgb, currentColor 15%, transparent); }
+.cpe-traffic td:nth-child(3) { white-space: normal; overflow-wrap: anywhere; min-width: 13rem; }
+
+.cpe-detail-grid .wifi-score-info {
+  grid-column: 1 / -1;
+  min-width: 0;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.wifi-score-info summary { cursor: pointer; font-weight: 600; }
+.wifi-score-info p { margin: .5rem 0 0; }
+
+.design-reset .fleet-stability { display:grid; gap:8px; min-width:0; font-size:13px; }
+.design-reset .fleet-stability label { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
+.design-reset .fleet-stability select { max-width:100%; padding:5px; color:inherit; background:var(--surface-raised); border:1px solid var(--line); border-radius:6px; }
+.design-reset .fleet-stability progress { width:100%; accent-color:var(--accent); }
+.design-reset .fleet-stability small { color:var(--muted); }
+
+/* K2 dark minimal: one product skin, full-width CPE inventory. */
+.app-shell.design-reset {
+  --page: #0a0a0a;
+  --surface: #121212;
+  --surface-raised: #181818;
+  --line: #242424;
+  --ink: #ffffff;
+  --muted: #888888;
+  --accent: #00c853;
+  color: var(--ink);
+  background: var(--page);
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+.app-shell.design-reset .main-content,
+.app-shell.design-reset .page-content { background: var(--page); color: var(--ink); }
+.app-shell.design-reset .page-content { width: 100%; max-width: none; }
+.app-shell.design-reset .sidebar { background: var(--surface); border-color: var(--line); box-shadow: none; }
+.app-shell.design-reset .brand-icon { color: var(--accent); background: var(--surface); border: 1px solid var(--accent); border-radius: 2px; box-shadow: none; }
+.app-shell.design-reset .brand strong,
+.app-shell.design-reset .page-heading h1,
+.app-shell.design-reset .panel-header h2,
+.app-shell.design-reset .stat-value { color: var(--ink); }
+.app-shell.design-reset .brand span,
+.app-shell.design-reset .eyebrow,
+.app-shell.design-reset .section-caption i { color: var(--accent); background: var(--accent); }
+.app-shell.design-reset .side-label,
+.app-shell.design-reset .version,
+.app-shell.design-reset .breadcrumb,
+.app-shell.design-reset .page-heading p,
+.app-shell.design-reset .stat-label,
+.app-shell.design-reset .stat-detail { color: var(--muted); }
+.app-shell.design-reset .nav-item { border-radius: 2px; color: var(--muted); box-shadow: none; }
+.app-shell.design-reset .nav-item:hover { color: var(--ink); background: var(--surface-raised); }
+.app-shell.design-reset .nav-item.active { color: var(--accent); background: var(--surface-raised); border-color: var(--line); border-left: 2px solid var(--accent); box-shadow: none; }
+.app-shell.design-reset .nav-item.active svg { color: var(--accent); }
+.app-shell.design-reset .topbar { position: sticky; top: 0; z-index: 5; background: var(--surface); border-color: var(--line); backdrop-filter: none; box-shadow: none; }
+.app-shell.design-reset .breadcrumb strong,
+.app-shell.design-reset .connection-card strong { color: var(--ink); }
+.app-shell.design-reset .connection-card { background: var(--surface-raised); border-color: var(--line); box-shadow: none; }
+.app-shell.design-reset .connection-dot,
+.app-shell.design-reset .live-status > span { background: var(--accent); box-shadow: none; }
+.app-shell.design-reset .live-status { color: var(--accent); }
+.app-shell.design-reset .panel,
+.app-shell.design-reset .stat-card,
+.app-shell.design-reset .cpe-identity,
+.app-shell.design-reset .cpe-detail-value,
+.app-shell.design-reset .cpe-table-panel,
+.app-shell.design-reset .cpe-cpu-panel,
+.app-shell.design-reset .cpe-facet-nav,
+.app-shell.design-reset .cpe-columns-editor,
+.app-shell.design-reset .cpe-map-frame,
+.app-shell.design-reset .map-point-list,
+.app-shell.design-reset .map-registration,
+.app-shell.design-reset .inventory-dialog,
+.app-shell.design-reset .profile-modal,
+.app-shell.design-reset .admin-dialog {
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 2px;
+  box-shadow: none;
+}
+.app-shell.design-reset .gaos-kpi-grid .stat-card,
+.app-shell.design-reset .gaos-lifecycle,
+.app-shell.design-reset .gaos-lifecycle .lifecycle-metric,
+.app-shell.design-reset .dashboard-page > .page-heading {
+  background: var(--surface);
+  border-color: var(--line);
+  border-radius: 2px;
+  box-shadow: none;
+}
+.app-shell.design-reset .gaos-kpi-grid .stat-card:hover { transform: none; border-color: var(--accent); box-shadow: none; }
+.app-shell.design-reset .gaos-kpi-grid .stat-icon { color: var(--accent); background: var(--surface-raised); border-color: var(--line); }
+.app-shell.design-reset .gaos-kpi-grid .stat-value,
+.app-shell.design-reset .gaos-lifecycle .lifecycle-metric > strong { color: var(--accent); text-shadow: none; }
+.app-shell.design-reset .gaos-lifecycle .lifecycle-metric > span,
+.app-shell.design-reset .gaos-lifecycle .lifecycle-metric > small,
+.app-shell.design-reset .lifecycle-summary-note { color: var(--muted); }
+.app-shell.design-reset .donut-center strong { color: var(--accent); text-shadow: none; }
+.app-shell.design-reset .donut-center span,
+.app-shell.design-reset .quality-ring span,
+.app-shell.design-reset .quality-description p,
+.app-shell.design-reset .quality-row-head { color: var(--muted); }
+.app-shell.design-reset .quality-ring { background: radial-gradient(circle at center, var(--surface) 58%, transparent 60%), conic-gradient(var(--accent) 0% 100%, var(--line) 100%); box-shadow: none; }
+.app-shell.design-reset .quality-ring strong { color: var(--accent); }
+.app-shell.design-reset .cpe-safe-data article { background: var(--surface); border-color: var(--line); border-radius: 2px; box-shadow: none; }
+.app-shell.design-reset .cpe-safe-data article strong { color: var(--accent); border-color: var(--line); }
+.app-shell.design-reset .inventory-type-nav,
+.app-shell.design-reset .inventory-page-panel { background: var(--surface); border-color: var(--line); border-radius: 2px; box-shadow: none; }
+.app-shell.design-reset .inventory-type-nav button.active { color: var(--accent); background: var(--surface-raised); box-shadow: inset 0 -2px var(--accent); }
+.app-shell.design-reset .cpe-identity { background: var(--surface); }
+.app-shell.design-reset .cpe-identity p { color: var(--muted); }
+.app-shell.design-reset .refresh-button,
+.app-shell.design-reset .cpe-search button,
+.app-shell.design-reset .cpe-columns-save,
+.app-shell.design-reset .map-save-button,
+.app-shell.design-reset .map-add-location {
+  color: #000000;
+  background: var(--accent);
+  border: 1px solid var(--accent);
+  border-radius: 2px;
+  box-shadow: none;
+}
+.app-shell.design-reset :is(input, select, textarea) { color: var(--ink); background: #0d0d0d; border-color: var(--line); border-radius: 2px; }
+.app-shell.design-reset :is(button, a):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; box-shadow: none; }
+.app-shell.design-reset .cpe-heading-link:hover,
+.app-shell.design-reset .cpe-name-link,
+.app-shell.design-reset .cpe-name-link:hover,
+.app-shell.design-reset .cpe-active-filters .clear-filters { color: var(--accent); }
+.app-shell.design-reset .cpe-browser-layout { width: 100%; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.app-shell.design-reset .cpe-facet-nav { position: static; display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); align-self: stretch; max-height: 220px; overflow: auto; }
+.app-shell.design-reset .cpe-facet-nav > header { position: sticky; top: 0; grid-column: 1 / -1; background: var(--surface); border-color: var(--line); }
+.app-shell.design-reset .cpe-facet-manufacturer,
+.app-shell.design-reset .cpe-facet-models button { color: var(--ink); border-radius: 2px; }
+.app-shell.design-reset .cpe-facet-manufacturer:hover,
+.app-shell.design-reset .cpe-facet-manufacturer.selected,
+.app-shell.design-reset .cpe-facet-models button:hover,
+.app-shell.design-reset .cpe-facet-models button.selected { color: var(--accent); background: var(--surface-raised); }
+.app-shell.design-reset .cpe-facet-manufacturer small,
+.app-shell.design-reset .cpe-facet-models small,
+.app-shell.design-reset .cpe-facet-error { color: var(--muted); }
+.app-shell.design-reset .cpe-facet-models { border-color: var(--line); }
+.app-shell.design-reset .cpe-table-panel,
+.app-shell.design-reset .cpe-table-scroll,
+.app-shell.design-reset .cpe-table { width: 100%; min-width: 0; }
+.app-shell.design-reset .cpe-table th { color: var(--muted); background: var(--surface-raised); border-color: var(--line); }
+.app-shell.design-reset .cpe-table td { color: var(--ink); border-color: var(--line); }
+.app-shell.design-reset .cpe-table tbody tr:hover { background: var(--surface-raised); }
+.app-shell.design-reset .cpe-table th button { color: var(--muted); }
+.app-shell.design-reset .cpe-table th[aria-sort] button { color: var(--accent); }
+.app-shell.design-reset .cpe-detail-tabs { border-color: var(--line); border-radius: 2px; background: var(--surface); box-shadow: none; }
+.app-shell.design-reset .cpe-detail-tabs button { color: var(--muted); border-radius: 2px; }
+.app-shell.design-reset .cpe-detail-tabs button.selected { color: var(--accent); background: var(--surface-raised); box-shadow: inset 0 -2px var(--accent); }
+.app-shell.design-reset .cpe-identity-facts span { background: var(--surface-raised); border-color: var(--line); border-radius: 2px; }
+.app-shell.design-reset .cpe-identity-facts small,
+.app-shell.design-reset .cpe-identity-facts strong,
+.app-shell.design-reset .cpe-detail-value span { color: var(--muted); }
+.app-shell.design-reset .cpe-detail-value strong { color: var(--ink); }
+
+@media (max-width: 650px) {
+  .app-shell.design-reset .cpe-browser-layout { grid-template-columns: minmax(0, 1fr); }
+  .app-shell.design-reset .cpe-facet-nav { max-height: 180px; }
+  .app-shell.design-reset .cpe-table { min-width: 880px; }
 }

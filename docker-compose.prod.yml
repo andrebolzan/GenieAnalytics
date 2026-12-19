@@ -1,64 +1,54 @@
-# GenieACS Analytics - Produção (PROD)
-# Este arquivo é otimizado para conexão com um GenieACS REAL e um banco de dados persistente.
-
 services:
   history-db:
     image: postgres:16-alpine
-    restart: always
+    restart: unless-stopped
     environment:
-      POSTGRES_DB: ${POSTGRES_DB:-genieanalytics_history}
-      POSTGRES_USER: ${POSTGRES_USER:-analytics_history}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
-    ports:
-      - "5432:5432"
+      POSTGRES_DB: genieanalytics_history
+      POSTGRES_USER: analytics_history
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Informe uma senha hexadecimal no .env}
     volumes:
       - history_data:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U analytics_history -d genieanalytics_history"]
       interval: 10s
       timeout: 5s
-      retries: 5
+      retries: 10
 
   analytics:
-    image: genieacs-analytics-api:v0.9.0-preview
     build:
       context: .
       dockerfile: backend/Dockerfile
-    restart: always
+    restart: unless-stopped
     depends_on:
       history-db:
         condition: service_healthy
     environment:
       APP_MODE: production
       PORT: 3080
-      HOST: 0.0.0.0
       TLS_ENABLED: "false"
       COOKIE_SECURE: "true"
       SERVE_FRONTEND: "false"
-      MONGODB_URI: ${MONGODB_URI}
+      MONGODB_URI: ${MONGODB_URI:?Informe a URI de leitura do GenieACS}
       MONGODB_DATABASE: ${MONGODB_DATABASE:-genieacs}
-      ANALYTICS_HISTORY_URL: postgres://analytics_history:${POSTGRES_PASSWORD}@history-db:5432/genieanalytics_history
-      ANALYTICS_CONFIG_KEY: ${ANALYTICS_CONFIG_KEY}
-    expose:
-      - "3080"
+      ANALYTICS_HISTORY_URL: postgres://analytics_history:${POSTGRES_PASSWORD:?Defina POSTGRES_PASSWORD}@history-db:5432/genieanalytics_history
+      ANALYTICS_CONFIG_KEY: ${ANALYTICS_CONFIG_KEY:?Defina a chave de configuração}
+      ANALYTICS_INITIAL_ADMIN_PASSWORD: ${ANALYTICS_INITIAL_ADMIN_PASSWORD:?Defina a senha inicial do administrador}
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3080/analytics/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
+      interval: 15s
+      timeout: 5s
+      retries: 10
 
   frontend:
-    image: genieacs-analytics-frontend:v0.9.0-preview
     build:
       context: .
       dockerfile: frontend/Dockerfile
-    restart: always
+    restart: unless-stopped
     depends_on:
       analytics:
         condition: service_healthy
     ports:
-      - "80:80"
-      - "443:443"
+      - "127.0.0.1:8080:80"
 
 volumes:
   history_data:

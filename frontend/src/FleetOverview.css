@@ -1,0 +1,52 @@
+.fleet {
+  --outline: color-mix(in srgb, var(--muted) 45%, var(--surface));
+  font-size: 16px;
+  color: var(--ink);
+  margin-bottom: 20px;
+}
+.fleet-controls { display:flex; flex-wrap:wrap; gap:8px; margin:14px 0 }
+.fleet :is(button,select,article) {
+  background:var(--surface);
+  border:1px solid var(--outline);
+  border-radius:10px;
+  color:inherit;
+  font:inherit;
+  padding:10px 14px;
+  min-width:0;
+}
+.fleet :is(button,select,summary) { cursor:pointer }
+.fleet button:disabled { opacity:.55; cursor:default }
+.fleet button:is(:hover:enabled,[aria-pressed=true]) {
+  background:var(--surface-raised);
+  border-color:var(--tone,var(--accent));
+  box-shadow:inset 0 0 0 1px var(--tone,var(--accent));
+}
+.fleet button[aria-pressed=true] { color:var(--tone,var(--accent)); text-decoration:underline }
+.fleet :focus-visible { outline:3px solid var(--accent); outline-offset:2px }
+.fleet-states,.fleet-charts { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:14px }
+.fleet-states button { border-top:4px solid var(--tone); text-align:left; padding:16px; font-weight:600 }
+.fleet [data-state=online] { --tone:#51dfac }
+.fleet [data-state=offline] { --tone:#ff8585 }
+.fleet [data-state=abandonada] { --tone:#ffc26b }
+.fleet [data-state=arquivada] { --tone:#b3bddd }
+.fleet-states strong { display:block; font-size:38px; color:var(--tone); margin:6px 0 }
+.fleet small { font-size:14px; color:var(--muted); font-weight:400 }
+.fleet-charts { grid-template-columns:1fr 1.15fr }
+.fleet article { padding:20px; overflow-wrap:anywhere }
+.fleet h2 { font-size:20px; margin:24px 0 10px }
+.fleet article h2:first-child { margin-top:0 }
+.fleet .fleet-bar { display:grid; grid-template-columns:1fr auto; gap:8px; width:100%; text-align:left; margin-bottom:6px }
+.fleet-bar meter { grid-column:1/-1 }
+.fleet meter { width:100%; min-width:0; height:16px; border:0; background:none }
+.fleet meter::-webkit-meter-bar { background:var(--line); border:none }
+.fleet meter::-webkit-meter-optimum-value { background:var(--accent) }
+.fleet meter::-moz-meter-bar { background:var(--accent) }
+.fleet details { border-top:1px solid var(--outline); margin-top:12px }
+.fleet summary { color:var(--accent); padding:10px 0; font-weight:600 }
+.fleet-model { display:grid; grid-template-columns:1fr 1fr 3ch; align-items:center; gap:10px; padding:4px 0 }
+@media(max-width:1050px) {
+  .fleet-states { grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px }
+  .fleet-charts { grid-template-columns:100% }
+  .fleet-states button,.fleet article { padding:10px }
+  .fleet-controls > * { flex:auto; max-width:100% }
+}
