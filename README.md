@@ -4,7 +4,19 @@ Monitoramento, análise de ambiente e gestão do ciclo de vida de CPEs para prov
 
 **GenieACS Analytics** trabalha em conjunto com o GenieACS (CWMP/TR-069). Transforma o inventário dos equipamentos em indicadores para a equipe de suporte e para a gestão do parque. Ao investigar uma reclamação, o técnico pode comparar o sinal Wi-Fi, as mudanças de configuração e as reinicializações da mesma CPE pelo número de série.
 
-**v0.11.0-preview** · [Diagrama interativo](arquitetura.html) · [Instalação](#instalação-com-docker-compose) · [Roadmap](#roadmap-de-evolução) · [Galeria](#experiência-visual)
+**v0.21.0-preview** · [Diagrama interativo](arquitetura.html) · [Instalação](#instalação-com-docker-compose) · [Roadmap](#roadmap-de-evolução) · [Galeria](#experiência-visual)
+
+## Versão 0.21 em validação
+
+Consulte o [guia visual e dicionário](UIREG.html), o [fluxo dos dados](docs/DADOS.md), as [rotas da API](docs/API.md) e o [esquema PostgreSQL](docs/ESQUEMA.md).
+
+- [Mapa de IDs e arquivamento](docs/ARQUIVADOS.md) com perfis de dispositivos definidos na conta, ficha congelada e inventário separado.
+- [Importação de endereços por CSV e IXC](docs/ENDERECOS.md), prévia por lote e proteção de ajustes manuais. Confirme os campos de instalação e o serviço de CEP antes de usar.
+- Mapa compartilhado com Leaflet, histórico de canais, observações de redes vizinhas, alterações DNS por 90 dias e diagnóstico de reinicializações.
+
+Antes de atualizar, faça backup e ensaie a restauração em uma cópia isolada. A inicialização atualiza o esquema do PostgreSQL. Em Administração → Usuários, atribua explicitamente o perfil de dispositivos Redes ou Gerência às contas autorizadas. O arquivamento manual não tem opção de desfazer pela interface.
+
+O backend e o frontend principal devem ser atualizados juntos. Mantenha a pasta map-ui ao lado de frontend. O artigo e a galeria abaixo registram também as etapas anteriores do projeto.
 
 ## 🌟 Diferenciais da versão v0.9.0-preview
 
@@ -109,6 +121,7 @@ Aguarde a API ficar saudável. Acesse `/analytics/` pelo seu domínio HTTPS e al
 | v0.8 | Telemetria de CPU e histórico de 30 dias. |
 | v0.9 | WiFi Analyzer e ciclo de vida das CPEs. |
 | v0.11 preview | Linha do tempo, clientes LAN e Wi-Fi, mudanças de configuração e indicadores de estabilidade. |
+| v0.21 preview | Identificadores, arquivo de dispositivos, endereços, diagnóstico e histórico Wi-Fi. |
 | v1.0 planejada | Avaliar cache Redis, ampliar a descoberta de vizinhos via LLDP e automatizar a instalação. |
 
 Antes de uma implantação em escala, valide a migração dos dados legados em ambiente isolado, as permissões do mapa e o tempo de coleta para o tamanho do seu parque.

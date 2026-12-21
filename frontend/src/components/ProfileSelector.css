@@ -1,0 +1,67 @@
+.profile-selector-container {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.profile-pills {
+  display: flex;
+  align-items: center;
+  background: #141414;
+  border: 1px solid #242424;
+  border-radius: 999px;
+  padding: 3px;
+  gap: 3px;
+}
+
+.profile-pill {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: transparent;
+  border: none;
+  border-radius: 999px;
+  color: #888888;
+  font-size: 12px;
+  font-weight: 500;
+  padding: 6px 14px;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.profile-pill:hover {
+  color: #ffffff;
+  background: #1f1f1f;
+}
+
+.profile-pill.active {
+  background: #00c853;
+  color: #000000;
+  font-weight: 600;
+  box-shadow: 0 2px 8px rgba(0, 200, 83, 0.25);
+}
+
+.raw-data-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: #141414;
+  border: 1px solid #242424;
+  border-radius: 999px;
+  color: #888888;
+  font-size: 11px;
+  padding: 6px 12px;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.raw-data-toggle:hover {
+  color: #ffffff;
+  border-color: #333333;
+}
+
+.raw-data-toggle.active {
+  background: #1a271e;
+  border-color: #00c853;
+  color: #00c853;
+}

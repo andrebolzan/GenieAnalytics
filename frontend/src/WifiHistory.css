@@ -1,0 +1,13 @@
+.radio-history { margin-top: 20px; border-top: 1px solid #364454; padding: 16px 0; min-width: 0 }
+.radio-toolbar { display:flex; align-items:center; gap:12px; flex-wrap:wrap }
+.radio-toolbar h3 { margin:0 auto 0 0; font-size:16px }
+.radio-history p, .radio-toolbar label { font-size:13px; line-height:1.5; opacity:.88 }
+.radio-toolbar input, .radio-toolbar select, .radio-history button { border:1px solid #435467; border-radius:6px; background:#16202a; color:#eef6ff; font:inherit; padding:7px 10px; max-width:100% }
+.radio-toolbar select, .radio-history button { cursor:pointer }
+.radio-summary {display:grid;gap:10px;margin:18px 0}
+.radio-summary>div {display:grid;grid-template-columns:minmax(140px,1fr) 3fr minmax(102px,auto);gap:12px;align-items:center;font-size:13px}
+.radio-summary progress {width:100%;height:10px;accent-color:#38ceac}
+.radio-summary span {text-align:right;font-variant-numeric:tabular-nums}
+.radio-history .cpe-table-scroll {overflow:auto;max-height:420px}
+.radio-history .cpe-table td {white-space:nowrap}
+@media(max-width:620px){.radio-summary>div{grid-template-columns:1fr auto}.radio-summary progress{grid-row:2;grid-column:1/-1}.radio-toolbar h3{width:100%}}

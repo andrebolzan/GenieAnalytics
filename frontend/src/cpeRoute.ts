@@ -19,11 +19,13 @@ export function cpeHash(id: string, tab: string, manufacturer: string, model: st
 }
 
 export type InventoryKind = 'devices' | 'tasks' | 'faults' | 'virtualParameters'
-export type MainPage = 'dashboard' | 'cpes' | 'map' | 'inventory' | 'reports'
+export type MainPage = 'dashboard' | 'cpes' | 'map' | 'inventory' | 'reports' | 'atendimento' | 'analista'
 const cpeTabs = new Set(['overview', 'cpu', 'traffic', 'wifi-analysis', 'reboots', 'timeline', 'clients', 'diagnostic', 'history', 'configuration', 'logins', 'neighbors', 'wifi'])
 
 export function parseAnalyticsHash(hash: string) {
   const parts = hash.split('?')[0].replace(/^#\/?/, '').split('/').filter(Boolean)
+  if (parts[0] === 'atendimento') return { page: 'cpes' as MainPage, cpeId: '', cpeTab: 'overview', inventoryKind: null as InventoryKind | null }
+  if (parts[0] === 'analista') return { page: 'cpes' as MainPage, cpeId: '', cpeTab: 'overview', inventoryKind: null as InventoryKind | null }
   if (parts[0] === 'cpe' && parts[1]) {
     let id = parts[1]
     try { id = decodeURIComponent(id) } catch { /* hash inválido cai no identificador literal */ }

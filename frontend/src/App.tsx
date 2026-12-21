@@ -18,6 +18,8 @@ import AuthPage from './AuthPage'
 import AdminPanel from './AdminPanel'
 import CpeWorkspace from './CpeWorkspace'
 import ReportsWorkspace from './ReportsWorkspace'
+import type { UserProfileMode } from './types/profile'
+import ProfileSelector from './components/ProfileSelector'
 
 type Overview = {
   inventory: {
@@ -133,6 +135,40 @@ function App() {
   }
   const [theme] = useState<'current' | 'netbox' | 'gacs'>('current')
 
+  const [activeProfile, setActiveProfile] = useState<UserProfileMode>(() => {
+    try {
+      const saved = localStorage.getItem('genieanalytics.profile') as UserProfileMode
+      if (saved === 'supervisao' || saved === 'analista' || saved === 'atendimento') return saved
+    } catch {}
+    return 'supervisao'
+  })
+
+  const [showRawData, setShowRawData] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('genieanalytics.showRaw') === 'true'
+    } catch {
+      return false
+    }
+  })
+
+  const handleProfileChange = (newProfile: UserProfileMode) => {
+    setActiveProfile(newProfile)
+    try {
+      localStorage.setItem('genieanalytics.profile', newProfile)
+    } catch {}
+    if (newProfile === 'supervisao') setActivePage('dashboard')
+    if (newProfile === 'analista') openManufacturerCpes('')
+    if (newProfile === 'atendimento') openManufacturerCpes('')
+  }
+
+  const handleToggleRawData = () => {
+    const next = !showRawData
+    setShowRawData(next)
+    try {
+      localStorage.setItem('genieanalytics.showRaw', String(next))
+    } catch {}
+  }
+
   useEffect(() => {
     const syncFromLocation = () => {
       const route = parseAnalyticsHash(window.location.hash)
@@ -149,7 +185,9 @@ function App() {
 
   useEffect(() => {
     let hash = '#dashboard'
-    if (activePage === 'cpes' || activePage === 'map') {
+    if (activePage === 'atendimento') hash = '#/atendimento'
+    else if (activePage === 'analista') hash = '#/analista'
+    else if (activePage === 'cpes' || activePage === 'map') {
       hash = cpeHash(selectedCpeId, selectedCpeTab, context.manufacturer, context.model, activePage === 'map' ? context.focus : undefined)
     }
     else if (activePage === 'reports') hash = '#/reports'
@@ -483,25 +521,42 @@ function App() {
           </div>
         </div>
 
-          <div className="side-label">MONITORAMENTO</div>
-          <nav className="side-nav gaos-navigation">
-            <button className={`nav-item ${activePage === 'dashboard' ? 'active' : ''}`} onClick={() => setActivePage('dashboard')}><LayoutDashboard size={17} /> Painel CPE</button>
-            <button className={`nav-item ${activePage === 'cpes' ? 'active' : ''}`} onClick={() => openManufacturerCpes('')}><Router size={17} /> CPEs</button>
-            <button className={`nav-item ${activePage === 'inventory' && inventoryDialog?.kind === 'tasks' ? 'active' : ''}`} onClick={() => openInventoryList('tasks', 'Lista de Tasks')}><Server size={17} /> Tasks</button>
-            <button className={`nav-item ${activePage === 'map' ? 'active' : ''}`} onClick={() => openMap()}><MapPinned size={17} /> Mapa</button>
-            <button className={`nav-item ${activePage === 'reports' ? 'active' : ''}`} onClick={() => setActivePage('reports')}><FileBarChart2 size={17} /> Relatórios</button>
-          </nav>
-          <div className="side-label secondary-label">SISTEMA</div>
-          <a className="nav-item profile-link" href="/analytics/arquitetura.html" target="_blank" rel="noopener">Arquitetura ↗</a>
-          {role === 'admin' && <button className="nav-item profile-link" onClick={() => setAdminOpen(true)}><Database size={17} /> MongoDB</button>}
-          <button className="nav-item profile-link" onClick={() => { setProfileOpen(true); setProfileError(''); setProfileMessage('') }}><UserRound size={17} /> Perfil</button>
-          {role === 'admin' && <button className="nav-item profile-link" onClick={() => setAdminOpen(true)}><Settings2 size={17} /> Administração</button>}
+        <div className="side-label">PERFIL: {activeProfile === 'supervisao' ? 'SUPERVISÃO' : activeProfile === 'analista' ? 'ANALISTA DE REDE' : 'ATENDIMENTO'}</div>
+        <nav className="side-nav">
+          {activeProfile === 'supervisao' && <>
+            <button className={`nav-item ${activePage === 'dashboard' ? 'active' : ''}`} onClick={() => setActivePage('dashboard')}><LayoutDashboard size={16} /> Painel Executivo</button>
+            <button className={`nav-item ${activePage === 'cpes' ? 'active' : ''}`} onClick={() => openManufacturerCpes('')}><Router size={16} /> Dispositivos</button>
+            <button className={`nav-item ${activePage === 'map' ? 'active' : ''}`} onClick={() => openMap()}><MapPinned size={16} /> Mapa</button>
+            <button className={`nav-item ${activePage === 'reports' ? 'active' : ''}`} onClick={() => setActivePage('reports')}><FileBarChart2 size={16} /> Relatórios</button>
+          </>}
+
+          {activeProfile === 'analista' && <>
+            <button className={`nav-item ${activePage === 'cpes' ? 'active' : ''}`} onClick={() => openManufacturerCpes('')}><Router size={16} /> Dispositivos Turbo</button>
+            <button className={`nav-item ${activePage === 'dashboard' ? 'active' : ''}`} onClick={() => setActivePage('dashboard')}><LayoutDashboard size={16} /> Painel Geral</button>
+            <button className={`nav-item ${activePage === 'map' ? 'active' : ''}`} onClick={() => openMap()}><MapPinned size={16} /> Mapa</button>
+            <button className={`nav-item ${activePage === 'reports' ? 'active' : ''}`} onClick={() => setActivePage('reports')}><FileBarChart2 size={16} /> Relatórios</button>
+            {showRawData && <>
+              <div className="side-label secondary-label">DADOS BRUTOS (MONGO / ACS)</div>
+              <button className={`nav-item ${activePage === 'inventory' && inventoryDialog?.kind === 'tasks' ? 'active' : ''}`} onClick={() => openInventoryList('tasks', 'Lista de Tasks')}><Server size={16} /> Tasks</button>
+              <button className={`nav-item ${activePage === 'inventory' && inventoryDialog?.kind === 'faults' ? 'active' : ''}`} onClick={() => openInventoryList('faults', 'Lista de Faults')}><AlertTriangle size={16} /> Faults</button>
+              <button className={`nav-item ${activePage === 'inventory' && inventoryDialog?.kind === 'virtualParameters' ? 'active' : ''}`} onClick={() => openInventoryList('virtualParameters', 'Virtual Parameters')}><Database size={16} /> Virtual Parameters</button>
+            </>}
+          </>}
+
+          {activeProfile === 'atendimento' && <>
+            <button className={`nav-item ${activePage === 'cpes' ? 'active' : ''}`} onClick={() => openManufacturerCpes('')}><Search size={16} /> Buscar Assinante</button>
+            <button className={`nav-item ${activePage === 'map' ? 'active' : ''}`} onClick={() => openMap()}><MapPinned size={16} /> Mapa de Clientes</button>
+          </>}
+          {role === 'admin' && <button className="nav-item" onClick={() => setAdminOpen(true)}><Settings2 size={16} /> Administração</button>}
+          <button className="nav-item" onClick={() => setProfileOpen(true)}><UserRound size={16} /> Minha conta</button>
+        </nav>
+
         <div className="sidebar-bottom">
           <div className="connection-card">
             <span className="connection-dot" />
             <div>
-              <strong>Inventário GenieACS</strong>
-              <small>MongoDB · somente leitura</small>
+              <strong>{overview?.inventory?.devices ?? '—'} CPEs no inventário</strong>
+              <small>GenieACS Analytics</small>
             </div>
           </div>
           <button className="logout-button" onClick={() => void logout()}>
@@ -513,9 +568,15 @@ function App() {
       <main className="main-content">
         <header className="topbar">
           <div className="breadcrumb">
-            Analytics <ChevronRight size={14} /> <strong>{activePage === 'dashboard' ? 'Painel Executivo' : activePage === 'cpes' ? selectedCpeId ? 'Detalhe da CPE' : 'Dispositivos' : activePage === 'reports' ? 'Relatórios' : 'Mapa'}</strong>
+            Analytics <ChevronRight size={14} /> <strong>{activePage === 'dashboard' ? 'Painel Executivo' : activePage === 'atendimento' ? 'Atendimento' : activePage === 'analista' ? 'Engenharia de Redes' : activePage === 'cpes' ? selectedCpeId ? 'Detalhe da CPE' : 'Dispositivos' : activePage === 'reports' ? 'Relatórios' : 'Mapa'}</strong>
           </div>
           <div className="topbar-right">
+            <ProfileSelector
+              currentProfile={activeProfile}
+              onProfileChange={handleProfileChange}
+              showRawData={showRawData}
+              onToggleRawData={handleToggleRawData}
+            />
             <span className="live-status"><span /> ONLINE</span>
             <button className="refresh-button" onClick={() => activePage === 'inventory' && inventoryDialog ? void loadInventoryList(inventoryDialog.kind, inventoryList?.page ?? 1, inventorySearch) : void loadDashboard()} disabled={loading || inventoryLoading}>
               <RefreshCw size={15} className={loading || inventoryLoading ? 'spin' : ''} />
@@ -693,6 +754,7 @@ function App() {
 
         {(activePage === 'cpes' || activePage === 'map') && <CpeWorkspace
           key={listRevision}
+          technical={activeProfile!=='atendimento'}
           view={activePage}
           role={role}
           filters={context}
@@ -776,7 +838,7 @@ function App() {
           </div>
         )}
         {adminOpen && <AdminPanel onClose={() => {
-          setAdminOpen(false)
+          setAdminOpen(false); setListRevision(n=>n+1)
           fetch('/analytics/api/settings', { credentials: 'same-origin' }).then(r => r.ok ? r.json() : null).then(s => {
             if (s?.refreshSeconds) setRefreshSeconds(s.refreshSeconds)
             if (s?.siteName) setAppName(s.siteName)

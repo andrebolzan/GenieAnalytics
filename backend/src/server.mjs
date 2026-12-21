@@ -1,3 +1,7 @@
+import {registerDeviceArchive,archiveSerials,withInventoryLock} from './device-archive.mjs'
+import { registerAddressImports } from './address-import.mjs'
+import { postgresClient } from './history.mjs'
+import { cpuPaths, readCpu, reasonPaths, normalizeWifiChannels, normalizeSiteSurvey } from "./telemetry.mjs";
 import { registerClientsRoute } from "./clients-route.mjs";
 import { scanSerials, serialSummary } from "./serial-inventory.mjs";
 import { eligibleSerial, readUptime, uptimePaths } from "./uptime.mjs";
@@ -21,7 +25,7 @@ const app = Fastify({ logger: true, ...httpsOptions });
 
 
 import { installAuth, revokeSessions } from "./auth.mjs";
-import { getTraffic, recordTraffic, captureCpeSnapshot, checkCpeAbandonmentAndArchiving, closeHistoryStore, compareCpeSnapshot, cpuSampleIntervalMs, cpuSampleRetentionDays, cpeDiffRetentionDays, deleteSavedReport, getCpeChanges, getCpeCurrentState, getCpeFirmwareInventory, getCpeLifecycle, getCpeLifecycleSummary, getCpeListProfile, getCpeLocations, getCpeLoginHistory, getCpeNeighbors, getCpeReboots, getCpeSnapshots, getCpeStabilitySummary, getCpeTimeline, getCpeWifiChannelHistory, getCpeWifiClients, getCpeWifiSiteSurvey, getCpeWifiSummary, getCpuSamples, historyAvailable, initHistoryStore, listSavedReports, markCpesMissingFromInventory, pingHistoryStore, purgeOldHistoryData, recordCpuSample, sanitizeSnapshotFields, saveCpeListProfile, saveCpeLocation, saveReport } from "./history.mjs";
+import { getTraffic, recordTraffic, captureCpeSnapshot, checkCpeAbandonmentAndArchiving, closeHistoryStore, compareCpeSnapshot, dnsRetentionDays, cpuSampleIntervalMs, cpuSampleRetentionDays, cpeDiffRetentionDays, deleteSavedReport, getCpeChanges, getCpeCurrentState, getCpeFirmwareInventory, getCpeLifecycle, getCpeLifecycleSummary, getCpeListProfile, getCpeLocations, getCpeLoginHistory, getCpeNeighbors, getCpeReboots, getCpeSnapshots, getCpeStabilitySummary, getCpeTimeline, getCpeWifiChannelHistory, getCpeWifiClients, getCpeWifiSiteSurvey, getCpeWifiSummary, getCpuSamples, historyAvailable, initHistoryStore, listSavedReports, markCpesMissingFromInventory, pingHistoryStore, purgeOldHistoryData, recordCpuSample, sanitizeSnapshotFields, saveCpeListProfile, saveCpeLocation, saveReport } from "./history.mjs";
 import { activateMongoConnection, activeMongoConnection, controlMigrationComplete, createAppUser, deleteMongoConnection, getAppSetting, getMapAclRows, getMongoConnection, getUserResourceAcl, initializeControlStore, insertMongoConnection, listAppUsers, listMongoConnections, resetAppUserPassword, saveAppSetting, saveUserResourceAcl, updateAppUser, updateAppUserPassword, updateMongoConnection } from "./control.mjs";
 
 const PORT = Number(process.env.PORT || 3080);
@@ -116,6 +120,23 @@ function cpuUsagePercent() {
 
 installAuth(app);
 
+async function activeFilter(){
+  const excluded=historyAvailable()?await archiveSerials(postgresClient()):[]
+  return excluded.length?{'_deviceId._SerialNumber':{$nin:excluded}}:{}
+}
+
+registerDeviceArchive(app,{
+  sql:postgresClient,adminOnly,db:()=>database,withLock:withInventoryLock,
+  async inventoryRow(sn){
+    const collection=database.collection('devices')
+    const docs=await collection.find({'_deviceId._SerialNumber':sn},{projection:inventoryListConfig.devices.projection,maxTimeMS:15000}).limit(2).toArray()
+    if(docs.length!==1)return null
+    const [metrics]=await inventoryMetrics(collection,docs,INVENTORY_RADIOS,safeCpeDetails,CPE_ONLINE_MINUTES)
+    return {genieacsId:String(docs[0]._id),item:{...inventoryListRow('devices',docs[0]),...metrics}}
+  }
+})
+
+
 app.get("/analytics/api/admin/users", { preHandler: adminOnly }, async () => {
   return await listAppUsers();
 });
@@ -179,7 +200,7 @@ app.get("/analytics/api/system-metrics", async () => {
 });
 
 app.get("/analytics/api/admin/about", { preHandler: adminOnly }, async () => ({
-  application: "GenieACS Analytics", version: "0.9.0-preview", startedAt: new Date(startedAt).toISOString(),
+  application: "GenieACS Analytics", version: "0.21.0-preview", startedAt: new Date(startedAt).toISOString(),
   nodeVersion: process.version, activeDatabase: database.databaseName, runtimeMode: APP_MODE,
   historyStore: "PostgreSQL",
   developmentDataTools: false, accessMode: "read-only queries"
@@ -344,7 +365,7 @@ app.get("/analytics/api/overview", async (request, reply) => {
   try {
     const [devices, tasks, faults, virtualParameters] =
       await Promise.all([
-        database.collection("devices").countDocuments({}),
+        database.collection("devices").countDocuments(await activeFilter()),
         database.collection("tasks").countDocuments({}),
         database.collection("faults").countDocuments({}),
         database.collection("virtualParameters").countDocuments({})
@@ -522,6 +543,7 @@ async function queryReportRows(definition, maxRows = definition.limit) {
   let documents;
   if (catalog.uniqueSerial) {
     documents = await database.collection(config.collection).aggregate([
+      { $match: await activeFilter() },
       { $match: filter }, { $group: { _id: "$_deviceId._SerialNumber", count: { $sum: 1 }, device: { $first: "$$ROOT" } } },
       { $match: { count: 1 } }, { $sort: { "device._lastInform": -1, _id: 1 } }, { $limit: maxRows },
       { $replaceRoot: { newRoot: "$device" } }, { $project: catalog.projection }
@@ -654,39 +676,11 @@ function leafValues(document) {
   return result;
 }
 
-function numericMetric(entries, pattern) {
-  for (const entry of entries) {
-    if (!pattern.test(entry.path)) continue;
-    if (entry.value == null || String(entry.value).trim() === "") continue;
-    const value = Number(entry.value);
-    if (Number.isFinite(value) && value >= 0 && value <= 100) {
-      const parsedTimestamp = entry.timestamp ? new Date(entry.timestamp) : null;
-      return { path: entry.path, value, timestamp: parsedTimestamp && !Number.isNaN(parsedTimestamp.getTime()) ? parsedTimestamp.toISOString() : null };
-    }
-  }
-  return null;
-}
-
-const CPU_PARAMETER_PATHS = [
-  "Device.DeviceInfo.ProcessStatus.CPUUsage",
-  "InternetGatewayDevice.DeviceInfo.ProcessStatus.CPUUsage",
-  "Device.DeviceInfo.ProcessStatus.CPUUsagePercentage",
-  "InternetGatewayDevice.DeviceInfo.ProcessStatus.CPUUsagePercentage",
-  "Device.DeviceInfo.ProcessStatus.CPUUtilization",
-  "InternetGatewayDevice.DeviceInfo.ProcessStatus.CPUUtilization",
-  "Device.DeviceInfo.CPUUsage",
-  "InternetGatewayDevice.DeviceInfo.CPUUsage",
-  "Device.DeviceInfo.ProcessorLoad",
-  "InternetGatewayDevice.DeviceInfo.ProcessorLoad",
-  "Device.DeviceInfo.ProcessorUsage",
-  "InternetGatewayDevice.DeviceInfo.ProcessorUsage"
-];
-
 const CPE_SAFE_PARAMETER_PATHS = new Set([
   ...uptimePaths,
   "InternetGatewayDevice.DeviceInfo.Manufacturer","InternetGatewayDevice.DeviceInfo.ProductClass","InternetGatewayDevice.DeviceInfo.SerialNumber","InternetGatewayDevice.DeviceInfo.SoftwareVersion","InternetGatewayDevice.DeviceInfo.HardwareVersion",
   "Device.DeviceInfo.Manufacturer","Device.DeviceInfo.ProductClass","Device.DeviceInfo.SerialNumber","Device.DeviceInfo.SoftwareVersion","Device.DeviceInfo.HardwareVersion","Device.DeviceInfo.MACAddress",
-  ...CPU_PARAMETER_PATHS,
+  ...cpuPaths,
   "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANIPConnection.1.ExternalIPAddress","InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANIPConnection.1.MACAddress","InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANIPConnection.1.DNSServers","InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANIPConnection.1.DNSServer1","InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANIPConnection.1.DNSServer2",
   "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.ExternalIPAddress","InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.MACAddress","InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.Username","InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.ConnectionStatus","InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.DNSServers","InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.DNSServer1","InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.DNSServer2",
   "Device.PPP.Interface.1.Username","Device.PPP.Interface.1.ConnectionStatus","Device.PPP.Interface.1.IPCP.IPCPAddress","Device.PPP.Interface.1.LowerLayers",
@@ -773,12 +767,14 @@ for (let ap = 1; ap <= 4; ap++) {
 const INVENTORY_RADIOS = radioProjection(CPE_SAFE_PARAMETER_PATHS);
 const CPE_DETAIL_PROJECTION = { _id: 1, _lastInform: 1, "_deviceId._Manufacturer": 1, "_deviceId._ProductClass": 1, "_deviceId._SerialNumber": 1, "_deviceId._OUI": 1 };
 for (const path of CPE_SAFE_PARAMETER_PATHS) CPE_DETAIL_PROJECTION[`${path}._value`] = 1;
-for (const path of CPU_PARAMETER_PATHS) CPE_DETAIL_PROJECTION[`${path}._timestamp`] = 1;
+for (const path of reasonPaths) CPE_DETAIL_PROJECTION[`${path}._value`] = 1;
+for (const path of [...cpuPaths, ...reasonPaths]) CPE_DETAIL_PROJECTION[`${path}._timestamp`] = 1;
 
-function safeCpeDetails(document) {
-  const values = leafValues(document).filter(item => CPE_SAFE_PARAMETER_PATHS.has(item.path));
+function safeCpeDetails(document, collector = false) {
+  const entries = leafValues(document);
+  const values = entries.filter(item => CPE_SAFE_PARAMETER_PATHS.has(item.path));
   const find = (pattern) => values.find(item => pattern.test(item.path))?.value ?? null;
-  const cpu = numericMetric(values, /(?:^|\.)(?:CPUUsage|CPUUsagePercentage|CPUUtilization|ProcessorLoad|ProcessorUsage)(?:\.|$)/i);
+  const { cpu, cpuStatus } = readCpu(values, Date.now(), cpuSampleIntervalMs());
   const serial = document._deviceId?._SerialNumber || find(/(?:^|\.)(?:SerialNumber|Serial)(?:\.|$)/i);
   const manufacturer = document._deviceId?._Manufacturer || find(/(?:^|\.)(?:Manufacturer)(?:\.|$)/i);
   const model = document._deviceId?._ProductClass || find(/(?:^|\.)(?:ProductClass|ModelName)(?:\.|$)/i);
@@ -828,50 +824,9 @@ function safeCpeDetails(document) {
     dns: dnsValues.map(item => ({ path: item.path, value: item.value })),
     ...readUptime(values),
     lastInform: document._lastInform ? new Date(document._lastInform).toISOString() : null,
-    cpu, fields: safeFields, wifiClients, neighbors, wifiChannels, wifiSiteSurvey
+    ...(collector === true ? { reasons: entries.filter(item => reasonPaths.includes(item.path)) } : {}),
+    cpu, cpuStatus, fields: safeFields, wifiClients, neighbors, wifiChannels, wifiSiteSurvey
   };
-}
-
-function normalizeWifiChannels(fields) {
-  const channels = new Map();
-  for (const [path, value] of Object.entries(fields)) {
-    const radioMatch = path.match(/^CPE\.Device\.WiFi\.Radio\.(\d+)\.(Channel|OperatingChannelBandwidth|AutoChannelEnable)$/);
-    if (radioMatch) {
-      const [, index, field] = radioMatch;
-      if (!channels.has(index)) channels.set(index, { radioIndex: parseInt(index, 10), channel: 0, bandwidth: null, isAuto: null, isDfs: false });
-      const item = channels.get(index);
-      if (field === "Channel") item.channel = /^\d+$/.test(String(value).trim()) ? Number(value) : 0;
-      if (field === "OperatingChannelBandwidth") item.bandwidth = parseInt(String(value).replace(/\D/g, ""), 10);
-      if (field === "AutoChannelEnable") item.isAuto = value === true || value === 1 || ["1", "true", "enabled"].includes(String(value).toLowerCase());
-      if (item.channel >= 52 && item.channel <= 144) item.isDfs = true;
-    }
-    const igdMatch = path.match(/^CPE\.InternetGatewayDevice\.LANDevice\.1\.WLANConfiguration\.(\d+)\.(Channel|AutoChannelEnable)$/);
-    if (igdMatch) {
-      const [, index, field] = igdMatch;
-      if (!channels.has("igd" + index)) channels.set("igd" + index, { radioIndex: 100 + parseInt(index, 10), channel: 0, bandwidth: null, isAuto: null, isDfs: false });
-      const item = channels.get("igd" + index);
-      if (field === "Channel") item.channel = /^\d+$/.test(String(value).trim()) ? Number(value) : 0;
-      if (field === "AutoChannelEnable") item.isAuto = value === true || value === 1 || ["1", "true", "enabled"].includes(String(value).toLowerCase());
-    }
-  }
-  return [...channels.values()].filter(item => Number.isSafeInteger(item.channel) && item.channel > 0);
-}
-
-function normalizeSiteSurvey(fields) {
-  const samples = new Map();
-  for (const [path, value] of Object.entries(fields)) {
-    const match = path.match(/^CPE\.Device\.WiFi\.NeighboringWiFiDiagnostic\.Result\.(\d+)\.(SSID|BSSID|Channel|SignalStrength|OperatingChannelBandwidth)$/);
-    if (!match) continue;
-    const [, index, field] = match;
-    if (!samples.has(index)) samples.set(index, { ssid: "", bssid: "", channel: 0, rssi: 0, bandwidth: null });
-    const item = samples.get(index);
-    if (field === "SSID") item.ssid = String(value);
-    if (field === "BSSID") item.bssid = typeof value === "string" ? value.trim() : "";
-    if (field === "Channel") item.channel = /^\d+$/.test(String(value).trim()) ? Number(value) : 0;
-    if (field === "SignalStrength") item.rssi = parseInt(value, 10);
-    if (field === "OperatingChannelBandwidth") item.bandwidth = parseInt(String(value).replace(/\D/g, ""), 10);
-  }
-  return [...samples.values()].filter(item => item.bssid && Number.isSafeInteger(item.channel) && item.channel > 0);
 }
 
 function normalizeNeighbors(fields) {
@@ -892,18 +847,20 @@ function normalizeNeighbors(fields) {
   return [...neighbors.values()].filter(item => item.mac);
 }
 
-async function collectCpeCpuSnapshots() {
+function collectCpeCpuSnapshots() { return withInventoryLock(runCollector) }
+async function runCollector() {
   if (!historyAvailable()) return;
   const staleAfterMs = cpuSampleIntervalMs() * 2;
   const { summary: { missing: missingSerial, groups: duplicateCount }, duplicates: duplicateSerials } = await scanSerials(database, app.log);
-  const cursor = database.collection("devices").find({ "_deviceId._SerialNumber": { $type: "string", $ne: "" } }, { projection: { ...CPE_DETAIL_PROJECTION, ...trafficProjection } })
+  const cursor = database.collection("devices").find({ $and:[await activeFilter(),{ "_deviceId._SerialNumber": { $type: "string", $ne: "" } }] }, { projection: { ...CPE_DETAIL_PROJECTION, ...trafficProjection } })
     .sort({ _id: 1 }).batchSize(200).maxTimeMS(120000);
+  const cpuSkipped = { missing: 0, invalid: 0, undated: 0, stale: 0 };
   let scanned = 0, sampled = 0, snapshots = 0, skippedSerial = 0;
   const seenSns = new Set();
   for await (const document of cursor) {
     scanned++;
     if (!eligibleSerial(document._deviceId?._SerialNumber, duplicateSerials, seenSns)) { skippedSerial++; continue; }
-    const detail = safeCpeDetails(document);
+    const detail = safeCpeDetails(document, true);
     seenSns.add(detail.serial);
     const lastInformMs = detail.lastInform ? new Date(detail.lastInform).getTime() : NaN;
     const online = Number.isFinite(lastInformMs) ? Date.now() - lastInformMs <= CPE_ONLINE_MINUTES * 60000 : null;
@@ -911,21 +868,22 @@ async function collectCpeCpuSnapshots() {
       sn: detail.serial, genieacsId: detail.genieacsId, manufacturer: detail.manufacturer, model: detail.model,
       firmware: detail.firmware, hardware: detail.hardware, mac: detail.mac,
       login: detail.login, wanIp: detail.wanIp, lastInform: detail.lastInform, online, uptime: detail.uptimeMetric,
-      fields: detail.fields, wifiClients: detail.wifiClients, neighbors: detail.neighbors,
+      reasons: detail.reasons, fields: detail.fields, wifiClients: detail.wifiClients, neighbors: detail.neighbors,
       wifiChannels: detail.wifiChannels, wifiSiteSurvey: detail.wifiSiteSurvey
     });
     snapshots++;
     await recordTraffic(detail.serial, trafficSamples(document, Date.now(), staleAfterMs), detail.uptimeMetric);
-    if (!detail.cpu?.timestamp) continue;
-    const parameterTime = new Date(detail.cpu.timestamp);
-    if (Number.isNaN(parameterTime.getTime()) || Date.now() - parameterTime.getTime() > staleAfterMs) continue;
+    if (detail.cpuStatus !== "ready") {
+      cpuSkipped[detail.cpuStatus]++;
+      continue;
+    }
     await recordCpuSample(detail.serial, detail.cpu);
     sampled++;
   }
   const missingFromInventory = await markCpesMissingFromInventory(seenSns, duplicateSerials);
   const lifecycle = await checkCpeAbandonmentAndArchiving();
   await purgeOldHistoryData();
-  app.log.info({ scanned, snapshots, sampled, missingSerial, duplicateSerials: duplicateCount, skippedSerial, missingFromInventory, abandoned: lifecycle.abandoned, archived: lifecycle.archived, intervalMinutes: Math.round(cpuSampleIntervalMs() / 60000), onlineMinutes: CPE_ONLINE_MINUTES }, "Snapshot somente leitura das CPEs concluído");
+  app.log.info({ scanned, snapshots, sampled, cpuSkipped, missingSerial, duplicateSerials: duplicateCount, skippedSerial, missingFromInventory, abandoned: lifecycle.abandoned, archived: lifecycle.archived, intervalMinutes: Math.round(cpuSampleIntervalMs() / 60000), onlineMinutes: CPE_ONLINE_MINUTES }, "Snapshot somente leitura das CPEs concluído");
 }
 
 async function findUniqueCpeBySn(sn) {
@@ -946,7 +904,7 @@ app.get("/analytics/api/cpes/:id", async (request, reply) => {
     const samples = historyAvailable() ? await getCpuSamples(sn, 720) : [];
     const stored = historyAvailable() ? await getCpeCurrentState(sn) : null;
     return {
-      cpe: { ...cpe, ...stored, wifiScore: calculateWifiScore(cpe), id: sn, serial: sn },
+      cpe: { ...cpe, ...stored, genieacsId: undefined, wifiScore: calculateWifiScore(cpe), id: sn, serial: sn },
       cpuHistory: (samples || []).map(sample => ({
         timestamp: new Date(sample.collectedAt).toISOString(), value: Number(sample.value), path: sample.parameterPath,
         ram: sample.ram, temperature: sample.temperature, rxDbm: sample.rxDbm, rssi: sample.rssi,
@@ -967,7 +925,7 @@ app.get("/analytics/api/cpes/:id/diff", async (request, reply) => {
     if (result.duplicate) return reply.code(409).send({ error: "SN duplicado no inventário." });
     if (!result.document) return reply.code(404).send({ error: "CPE não encontrada por SN." });
     const current = safeCpeDetails(result.document);
-    return { sn, ...await compareCpeSnapshot(sn, current.fields), retentionDays: cpeDiffRetentionDays(), generatedAt: new Date().toISOString() };
+    return { sn, ...await compareCpeSnapshot(sn, current.fields), retentionDays: cpeDiffRetentionDays(), dnsRetentionDays, generatedAt: new Date().toISOString() };
   } catch (error) {
     request.log.error(error);
     return reply.code(503).send({ error: "Não foi possível comparar o estado atual com o snapshot." });
@@ -981,14 +939,15 @@ app.get("/analytics/api/cpes/:id/configuration", async (request, reply) => {
     if (result.duplicate) return reply.code(409).send({ error: "SN duplicado no inventário." });
     if (!result.document) return reply.code(404).send({ error: "CPE não encontrada por SN." });
     const current = safeCpeDetails(result.document);
-    const [changes, snapshots, comparison] = await Promise.all([
-      getCpeChanges(sn), getCpeSnapshots(sn, 1), compareCpeSnapshot(sn, current.fields)
+    const [changes, snapshots, comparison, dnsChanges] = await Promise.all([
+      getCpeChanges(sn), getCpeSnapshots(sn, 1), compareCpeSnapshot(sn, current.fields), getCpeChanges(sn, 501, true)
     ]);
     return {
       sn, fields: sanitizeSnapshotFields(current.fields), changes,
+      dnsChanges: dnsChanges.slice(0, 500), dnsTruncated: dnsChanges.length > 500,
       currentDiff: comparison.changes,
       latestSnapshotAt: snapshots[0]?.capturedAt || null,
-      retentionDays: cpeDiffRetentionDays(), generatedAt: new Date().toISOString()
+      retentionDays: cpeDiffRetentionDays(), dnsRetentionDays, generatedAt: new Date().toISOString()
     };
   } catch (error) {
     request.log.error(error);
@@ -1111,10 +1070,16 @@ app.get("/analytics/api/cpes/:id/wifi-analysis", { preHandler: requireUniqueSeri
   const sn = String(request.params.id || "").trim().slice(0, 160);
   try {
     const [channels, survey] = await Promise.all([getCpeWifiChannelHistory(sn), getCpeWifiSiteSurvey(sn)]);
-    return { sn, channels, survey };
+    return { sn, channels, survey: survey.slice(0, 15000), surveyTruncated: survey.length > 15000,
+      generatedAt: new Date().toISOString(), surveyDays: 7 };
   } catch (error) { request.log.error(error); return reply.code(503).send({ error: "Erro ao carregar análise de rádio." }); }
 });
 
+
+registerAddressImports(app, {
+  adminOnly, database: () => database, sql: postgresClient, getLocations: getCpeLocations,
+  paths: ['VirtualParameters.vLoginPPPoE', ...[...CPE_SAFE_PARAMETER_PATHS].filter(path => /(?:WANPPPConnection|PPP\.Interface)\.\d+\.Username$/.test(path))]
+})
 
 app.get("/analytics/api/cpes/map/points", { preHandler: mapReadAccess }, async (request, reply) => {
   try {
@@ -1122,6 +1087,7 @@ app.get("/analytics/api/cpes/map/points", { preHandler: mapReadAccess }, async (
     const locations = await getCpeLocations();
     const locationBySn = new Map((locations || []).map(location => [location.sn, location]));
     const devices = await database.collection("devices").aggregate([
+      { $match: await activeFilter() },
       { $match: { "_deviceId._SerialNumber": { $type: "string", $ne: "" } } },
       { $group: { _id: "$_deviceId._SerialNumber", count: { $sum: 1 }, device: { $first: "$$ROOT" } } },
       { $match: { count: 1 } }, { $replaceRoot: { newRoot: "$device" } },
@@ -1133,12 +1099,13 @@ app.get("/analytics/api/cpes/map/points", { preHandler: mapReadAccess }, async (
       return {
         id: sn, label: sn,
         manufacturer: device._deviceId?._Manufacturer || null, model: device._deviceId?._ProductClass || null,
-        latitude: location ? Number(location.latitude) : null, longitude: location ? Number(location.longitude) : null,
+        latitude: location?.latitude ?? null, longitude: location?.longitude ?? null,
+        locationSource: location?.source ?? null, estimated: location?.estimated ?? false,
         cep: location?.cep || "", street: location?.street || "", complement: location?.complement || "",
         neighborhood: location?.neighborhood || "", city: location?.city || "", state: location?.state || ""
       };
     });
-    return { points: cpes.filter(cpe => cpe.latitude !== null && cpe.longitude !== null), cpes, generatedAt: new Date().toISOString() };
+    return { addressImport: true, points: cpes.filter(cpe => cpe.latitude !== null && cpe.longitude !== null), cpes, generatedAt: new Date().toISOString() };
   } catch (error) {
     request.log.error(error);
     return reply.code(503).send({ error: "Não foi possível carregar os pontos do mapa." });
@@ -1150,15 +1117,20 @@ app.post("/analytics/api/cpes/:id/location", { preHandler: mapWriteAccess }, asy
   const body = request.body || {};
   const cep = String(body.cep || "").replace(/\D/g, "");
   const state = String(body.state || "").trim().toUpperCase();
-  const latitude = Number(body.latitude), longitude = Number(body.longitude);
-  if (!sn || !/^\d{8}$/.test(cep) || !/^[A-Z]{2}$/.test(state) || !Number.isFinite(latitude) || Math.abs(latitude) > 90 || !Number.isFinite(longitude) || Math.abs(longitude) > 180) {
-    return reply.code(400).send({ error: "Informe CPE, CEP válido, UF e coordenadas dentro dos limites." });
+  const coord = value => value == null || (typeof value === "string" && !value.trim()) ? null :
+    typeof value === "number" || typeof value === "string" ? Number(value) : NaN;
+  const latitude = coord(body.latitude), longitude = coord(body.longitude);
+  if (!sn || !/^\d{8}$/.test(cep) || (state && !/^[A-Z]{2}$/.test(state)) ||
+      ((latitude !== null || longitude !== null) && (!Number.isFinite(latitude) || Math.abs(latitude) > 90 || !Number.isFinite(longitude) || Math.abs(longitude) > 180))) {
+    return reply.code(400).send({ error: "Confira CPE, CEP e UF. Informe ambas as coordenadas válidas ou deixe as duas vazias." });
   }
   if (!historyAvailable()) return reply.code(503).send({ error: "Banco de histórico não configurado." });
   try {
     const match = await findUniqueCpeBySn(sn);
     if (match.duplicate) return reply.code(409).send({ error: "SN duplicado no inventário." });
     if (!match.document) return reply.code(404).send({ error: "CPE não encontrada por SN." });
+    await withInventoryLock(async()=>{
+    if((await postgresClient()`SELECT sn FROM cpe_archives WHERE sn=${sn}`).length)throw Error('CPE arquivada')
     await saveCpeLocation(sn, {
       cep,
       street: String(body.street || "").slice(0, 160),
@@ -1167,6 +1139,7 @@ app.post("/analytics/api/cpes/:id/location", { preHandler: mapWriteAccess }, asy
       city: String(body.city || "").slice(0, 120),
       state, latitude, longitude
     }, request.analyticsSession.username);
+    })
     return { saved: true, sn };
   } catch (error) {
     request.log.error(error);
@@ -1209,6 +1182,7 @@ app.put("/analytics/api/profile/cpe-list", async (request, reply) => {
 app.get("/analytics/api/inventory/device-facets", async (request, reply) => {
   try {
     const facets = await database.collection("devices").aggregate([
+      { $match: await activeFilter() },
       { $match: { "_deviceId._SerialNumber": { $type: "string", $ne: "" } } },
       { $group: { _id: "$_deviceId._SerialNumber", count: { $sum: 1 }, device: { $first: "$$ROOT" } } },
       { $match: { count: 1 } },
@@ -1263,7 +1237,7 @@ app.get("/analytics/api/inventory/:kind", async (request, reply) => {
     const collection = database.collection(config.collection);
     if (kind === "devices") {
       const [{ documents, countRows }] = await collection.aggregate(
-        devicePagePipeline(config.projection, filter, page, limit), { maxTimeMS: 30000 }
+        [{$match:await activeFilter()},...devicePagePipeline(config.projection, filter, page, limit)], { maxTimeMS: 30000 }
       ).toArray();
       const total = countRows[0]?.total || 0;
       const metrics = await inventoryMetrics(collection, documents, INVENTORY_RADIOS, safeCpeDetails, CPE_ONLINE_MINUTES);
@@ -1361,7 +1335,7 @@ app.get("/analytics/api/distribution", async (request, reply) => {
 
     const [result] = await database
       .collection("devices")
-      .aggregate(pipeline, { maxTimeMS: 30000 })
+      .aggregate([{$match:await activeFilter()},...pipeline], { maxTimeMS: 30000 })
       .toArray();
 
     return {
@@ -1385,6 +1359,7 @@ app.get("/analytics/api/manufacturers/:manufacturer/models", async (request, rep
 
   try {
     const [result] = await database.collection("devices").aggregate([
+      { $match: await activeFilter() },
       {
         $project: {
           manufacturer: { $ifNull: ["$_deviceId._Manufacturer", "$InternetGatewayDevice.DeviceInfo.Manufacturer._value"] },
@@ -1436,6 +1411,7 @@ app.get("/analytics/api/manufacturers/:manufacturer/models", async (request, rep
 app.get("/analytics/api/data-quality", async (request, reply) => {
   try {
     const [result] = await database.collection("devices").aggregate([
+      { $match: await activeFilter() },
       { $match: { "_deviceId._SerialNumber": { $type: "string", $ne: "" } } },
       { $group: { _id: "$_deviceId._SerialNumber", count: { $sum: 1 }, device: { $first: "$$ROOT" } } },
       { $match: { count: 1 } },

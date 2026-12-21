@@ -1,3 +1,4 @@
+import { reportedReason } from "./telemetry.mjs";
 import { canSampleUptime, rebootDrop } from "./uptime.mjs";
 import { trafficRates } from "./traffic.mjs";
 import { validRssi, wifiRows } from "./wifi-score.mjs";
@@ -5,6 +6,7 @@ import postgres from "postgres";
 
 const INTERVAL_MS = Number(process.env.ANALYTICS_CPE_SAMPLE_INTERVAL_MS || 50 * 60 * 1000);
 const RETENTION_DAYS = Number(process.env.ANALYTICS_CPE_SAMPLE_RETENTION_DAYS || 30);
+export const dnsRetentionDays = 90;
 const DIFF_RETENTION_DAYS = Number(process.env.ANALYTICS_CPE_DIFF_RETENTION_DAYS || 7);
 let sql;
 
@@ -39,11 +41,20 @@ export async function initHistoryStore() {
       neighborhood TEXT NOT NULL DEFAULT '',
       city TEXT NOT NULL DEFAULT '',
       state CHAR(2) NOT NULL DEFAULT '',
-      latitude DOUBLE PRECISION NOT NULL CHECK (latitude >= -90 AND latitude <= 90),
-      longitude DOUBLE PRECISION NOT NULL CHECK (longitude >= -180 AND longitude <= 180),
+      latitude DOUBLE PRECISION CHECK (latitude >= -90 AND latitude <= 90),
+      longitude DOUBLE PRECISION CHECK (longitude >= -180 AND longitude <= 180),
       updated_by TEXT NOT NULL,
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )`;
+  await sql`ALTER TABLE cpe_locations ADD COLUMN IF NOT EXISTS source TEXT NOT NULL DEFAULT 'legacy'`;
+  await sql`ALTER TABLE cpe_locations ADD COLUMN IF NOT EXISTS import_login TEXT`;
+  await sql`ALTER TABLE cpe_locations ADD COLUMN IF NOT EXISTS estimated BOOLEAN NOT NULL DEFAULT FALSE`;
+  await sql`ALTER TABLE cpe_locations ALTER COLUMN latitude DROP NOT NULL, ALTER COLUMN longitude DROP NOT NULL`;
+  await sql`DO $$ BEGIN
+    IF NOT EXISTS (SELECT FROM pg_constraint WHERE conrelid='cpe_locations'::regclass AND conname='location_pair') THEN
+      ALTER TABLE cpe_locations ADD CONSTRAINT location_pair CHECK ((latitude IS NULL) = (longitude IS NULL));
+    END IF;
+  END $$`;
   await sql`
     CREATE TABLE IF NOT EXISTS cpe_list_profiles (
       username TEXT PRIMARY KEY,
@@ -56,6 +67,8 @@ export async function initHistoryStore() {
     PRIMARY KEY(sn, sampled_at, network, source, direction))`;
   await sql`CREATE INDEX IF NOT EXISTS cpe_traffic_age ON cpe_traffic_samples(sampled_at)`;
   await sql`CREATE TABLE IF NOT EXISTS app_users (username TEXT PRIMARY KEY,salt TEXT NOT NULL,password_hash TEXT NOT NULL,role TEXT NOT NULL CHECK (role IN ('admin','viewer')),active BOOLEAN NOT NULL DEFAULT TRUE,must_change_password BOOLEAN NOT NULL DEFAULT TRUE,created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),created_by TEXT,updated_at TIMESTAMPTZ,updated_by TEXT,password_changed_at TIMESTAMPTZ)`;
+  await sql`ALTER TABLE app_users ADD COLUMN IF NOT EXISTS device_profile TEXT NOT NULL DEFAULT 'atendimento' CHECK (device_profile IN ('atendimento','redes','gerencia'))`;
+  await sql`CREATE TABLE IF NOT EXISTS cpe_archives (sn TEXT PRIMARY KEY,archived_by TEXT NOT NULL,archived_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),inventory JSONB NOT NULL,views JSONB NOT NULL)`;
   await sql`CREATE TABLE IF NOT EXISTS app_settings (setting_key TEXT PRIMARY KEY,value JSONB NOT NULL,updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),updated_by TEXT)`;
   await sql`CREATE TABLE IF NOT EXISTS mongo_connections (id TEXT PRIMARY KEY,name TEXT NOT NULL,database_name TEXT NOT NULL,uri_encrypted JSONB NOT NULL,source TEXT NOT NULL DEFAULT 'saved',env_key TEXT UNIQUE,active BOOLEAN NOT NULL DEFAULT FALSE,created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),updated_at TIMESTAMPTZ,updated_by TEXT)`;
   await sql`CREATE TABLE IF NOT EXISTS app_migrations (migration_key TEXT PRIMARY KEY,applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),details JSONB NOT NULL DEFAULT '{}'::jsonb)`;
@@ -72,6 +85,7 @@ export async function initHistoryStore() {
   await sql`CREATE INDEX IF NOT EXISTS cpe_lifecycle_sn_time_idx ON cpe_lifecycle_events (sn,occurred_at DESC)`;
   await sql`CREATE TABLE IF NOT EXISTS cpe_uptime_state (sn TEXT PRIMARY KEY,uptime_seconds BIGINT NOT NULL CHECK (uptime_seconds >= 0),parameter_path TEXT NOT NULL,sampled_at TIMESTAMPTZ NOT NULL)`;
   await sql`CREATE TABLE IF NOT EXISTS cpe_reboot_events (id BIGSERIAL PRIMARY KEY,sn TEXT NOT NULL,detected_at TIMESTAMPTZ NOT NULL,previous_uptime_seconds BIGINT NOT NULL,uptime_seconds BIGINT NOT NULL,dropped_seconds BIGINT NOT NULL,parameter_path TEXT NOT NULL)`;
+  await sql`ALTER TABLE cpe_reboot_events ADD COLUMN IF NOT EXISTS reported_reason TEXT`;
   await sql`CREATE INDEX IF NOT EXISTS cpe_reboot_events_sn_time_idx ON cpe_reboot_events (sn,detected_at DESC)`;
   await sql`CREATE INDEX IF NOT EXISTS cpe_reboot_events_time_idx ON cpe_reboot_events (detected_at DESC)`;
   await sql`CREATE TABLE IF NOT EXISTS cpe_login_history (id BIGSERIAL PRIMARY KEY,sn TEXT NOT NULL,login_type TEXT NOT NULL,login_value TEXT NOT NULL,source_path TEXT NOT NULL,first_seen TIMESTAMPTZ NOT NULL DEFAULT NOW(),last_seen TIMESTAMPTZ NOT NULL DEFAULT NOW(),UNIQUE(sn,login_type,login_value))`;
@@ -85,6 +99,7 @@ export async function initHistoryStore() {
   await sql`CREATE INDEX IF NOT EXISTS cpe_wifi_clients_sn_time_idx ON cpe_wifi_clients (sn,last_seen DESC)`;
   await sql`CREATE INDEX IF NOT EXISTS cpe_wifi_clients_last_seen_idx ON cpe_wifi_clients (last_seen DESC)`;
   await sql`CREATE TABLE IF NOT EXISTS cpe_wifi_channel_history (id BIGSERIAL PRIMARY KEY,sn TEXT NOT NULL,radio_index INTEGER NOT NULL,channel INTEGER NOT NULL,bandwidth INTEGER,is_auto BOOLEAN,is_dfs BOOLEAN,changed_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`;
+  await sql`ALTER TABLE cpe_wifi_channel_history ADD COLUMN IF NOT EXISTS last_seen TIMESTAMPTZ`;
   await sql`CREATE INDEX IF NOT EXISTS cpe_wifi_channel_history_sn_idx ON cpe_wifi_channel_history (sn,changed_at DESC)`;
   await sql`CREATE TABLE IF NOT EXISTS cpe_wifi_site_survey_samples (id BIGSERIAL PRIMARY KEY,sn TEXT NOT NULL,ssid TEXT,bssid TEXT NOT NULL,channel INTEGER NOT NULL,bandwidth INTEGER,rssi INTEGER NOT NULL,collected_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`;
   await sql`CREATE INDEX IF NOT EXISTS cpe_wifi_site_survey_sn_time_idx ON cpe_wifi_site_survey_samples (sn,collected_at DESC)`;
@@ -122,9 +137,9 @@ export async function getCpuSamples(deviceId, hours = 720) {
 export async function saveCpeLocation(deviceId, fields, username) {
   if (!sql) throw new Error("Banco PostgreSQL do Analytics não configurado.");
   await sql`
-    INSERT INTO cpe_locations (device_id,cep,street,complement,neighborhood,city,state,latitude,longitude,updated_by,updated_at)
-    VALUES (${deviceId},${fields.cep},${fields.street},${fields.complement},${fields.neighborhood},${fields.city},${fields.state},${fields.latitude},${fields.longitude},${username},NOW())
-    ON CONFLICT (device_id) DO UPDATE SET cep=EXCLUDED.cep,street=EXCLUDED.street,complement=EXCLUDED.complement,
+    INSERT INTO cpe_locations (source,device_id,cep,street,complement,neighborhood,city,state,latitude,longitude,updated_by,updated_at)
+    VALUES ('manual',${deviceId},${fields.cep},${fields.street},${fields.complement},${fields.neighborhood},${fields.city},${fields.state},${fields.latitude},${fields.longitude},${username},NOW())
+    ON CONFLICT (device_id) DO UPDATE SET source='manual',estimated=FALSE,cep=EXCLUDED.cep,street=EXCLUDED.street,complement=EXCLUDED.complement,
       neighborhood=EXCLUDED.neighborhood,city=EXCLUDED.city,state=EXCLUDED.state,latitude=EXCLUDED.latitude,
       longitude=EXCLUDED.longitude,updated_by=EXCLUDED.updated_by,updated_at=NOW()`;
 }
@@ -132,7 +147,7 @@ export async function saveCpeLocation(deviceId, fields, username) {
 export async function getCpeLocations() {
   if (!sql) return null;
   return await sql`
-    SELECT device_id AS sn,cep,street,complement,neighborhood,city,state,latitude,longitude,updated_at AS "updatedAt"
+    SELECT device_id AS sn,source,import_login AS "importLogin",estimated,updated_at::text AS revision,cep,street,complement,neighborhood,city,state,latitude,longitude,updated_at AS "updatedAt"
     FROM cpe_locations ORDER BY city,street,device_id`;
 }
 
@@ -173,6 +188,8 @@ const volatileSnapshotSegment = /^(?:logs?|events?|transfercomplete|import|expor
 const volatileSnapshotLeaf = /(?:status|state|uptime|lastinform|timestamp|lastchange|signalstrength|x_rssi|cpuusage|cpuload|processorload|memoryusage|bytes|packets|errors|discards|retransmissions|counter|lease|active)$/i;
 function isSnapshotPathAllowed(path) {
   if (typeof path !== "string" || forbiddenSnapshotPath.test(path)) return false;
+  // "Client" costuma indicar dados voláteis, exceto nesta folha TR-181.
+  if (/^DNS\.Device\.DNS\.Client\.Server\.\d+\.DNSServer$/i.test(path)) return true;
   const segments = path.split(".");
   return !segments.some(segment => volatileSnapshotSegment.test(segment)) && !volatileSnapshotLeaf.test(segments.at(-1) || "");
 }
@@ -187,17 +204,18 @@ export function sanitizeSnapshotFields(fields) {
 
 async function sanitizeLegacyConfigurationHistory() {
   const migrationKey = "cpe-snapshot-safe-fields-v1";
+  const dnsLeaf = String.raw`^DNS[.]Device[.]DNS[.]Client[.]Server[.][0-9]+[.]DNSServer$`;
   if ((await sql`SELECT 1 FROM app_migrations WHERE migration_key=${migrationKey}`).length) return;
-  const [snapshotCount] = await sql`SELECT count(*)::int AS count FROM cpe_snapshots s WHERE EXISTS (SELECT 1 FROM jsonb_object_keys(s.fields) AS keys(field_path) WHERE keys.field_path ~* ${rejectedHistoryPathSql})`;
-  const [currentStateCount] = await sql`SELECT count(*)::int AS count FROM cpe_current_state s WHERE EXISTS (SELECT 1 FROM jsonb_object_keys(s.current_fields) AS keys(field_path) WHERE keys.field_path ~* ${rejectedHistoryPathSql})`;
-  const [changeCount] = await sql`SELECT count(*)::int AS count FROM cpe_changes WHERE field_path ~* ${rejectedHistoryPathSql}`;
-  await sql`UPDATE cpe_snapshots AS s SET fields=COALESCE((SELECT jsonb_object_agg(entry.key,entry.value) FROM jsonb_each(s.fields) AS entry(key,value) WHERE entry.key !~* ${rejectedHistoryPathSql}),'{}'::jsonb) WHERE EXISTS (SELECT 1 FROM jsonb_object_keys(s.fields) AS keys(field_path) WHERE keys.field_path ~* ${rejectedHistoryPathSql})`;
-  await sql`UPDATE cpe_current_state AS s SET current_fields=COALESCE((SELECT jsonb_object_agg(entry.key,entry.value) FROM jsonb_each(s.current_fields) AS entry(key,value) WHERE entry.key !~* ${rejectedHistoryPathSql}),'{}'::jsonb) WHERE EXISTS (SELECT 1 FROM jsonb_object_keys(s.current_fields) AS keys(field_path) WHERE keys.field_path ~* ${rejectedHistoryPathSql})`;
-  await sql`DELETE FROM cpe_changes WHERE field_path ~* ${rejectedHistoryPathSql}`;
+  const [snapshotCount] = await sql`SELECT count(*)::int AS count FROM cpe_snapshots s WHERE EXISTS (SELECT 1 FROM jsonb_object_keys(s.fields) AS keys(field_path) WHERE keys.field_path ~* ${rejectedHistoryPathSql} AND keys.field_path !~* ${dnsLeaf})`;
+  const [currentStateCount] = await sql`SELECT count(*)::int AS count FROM cpe_current_state s WHERE EXISTS (SELECT 1 FROM jsonb_object_keys(s.current_fields) AS keys(field_path) WHERE keys.field_path ~* ${rejectedHistoryPathSql} AND keys.field_path !~* ${dnsLeaf})`;
+  const [changeCount] = await sql`SELECT count(*)::int AS count FROM cpe_changes WHERE field_path ~* ${rejectedHistoryPathSql} AND field_path !~* ${dnsLeaf}`;
+  await sql`UPDATE cpe_snapshots AS s SET fields=COALESCE((SELECT jsonb_object_agg(entry.key,entry.value) FROM jsonb_each(s.fields) AS entry(key,value) WHERE entry.key !~* ${rejectedHistoryPathSql} OR entry.key ~* ${dnsLeaf}),'{}'::jsonb) WHERE EXISTS (SELECT 1 FROM jsonb_object_keys(s.fields) AS keys(field_path) WHERE keys.field_path ~* ${rejectedHistoryPathSql} AND keys.field_path !~* ${dnsLeaf})`;
+  await sql`UPDATE cpe_current_state AS s SET current_fields=COALESCE((SELECT jsonb_object_agg(entry.key,entry.value) FROM jsonb_each(s.current_fields) AS entry(key,value) WHERE entry.key !~* ${rejectedHistoryPathSql} OR entry.key ~* ${dnsLeaf}),'{}'::jsonb) WHERE EXISTS (SELECT 1 FROM jsonb_object_keys(s.current_fields) AS keys(field_path) WHERE keys.field_path ~* ${rejectedHistoryPathSql} AND keys.field_path !~* ${dnsLeaf})`;
+  await sql`DELETE FROM cpe_changes WHERE field_path ~* ${rejectedHistoryPathSql} AND field_path !~* ${dnsLeaf}`;
   await sql`INSERT INTO app_migrations (migration_key,details) VALUES (${migrationKey},${sql.json({ sanitizedSnapshots: snapshotCount.count, sanitizedCurrentStates: currentStateCount.count, removedChanges: changeCount.count })}) ON CONFLICT (migration_key) DO NOTHING`;
 }
 
-export async function captureCpeSnapshot({ sn, genieacsId, manufacturer, model, firmware, hardware, mac, login, wanIp, lastInform, online, uptime = null, fields, wifiClients = [], neighbors = [], wifiChannels = [], wifiSiteSurvey = [] }) {
+export async function captureCpeSnapshot({ sn, genieacsId, manufacturer, model, firmware, hardware, mac, login, wanIp, lastInform, online, uptime = null, reasons = [], fields, wifiClients = [], neighbors = [], wifiChannels = [], wifiSiteSurvey = [] }) {
   if (!sql) throw new Error("Banco PostgreSQL do Analytics não configurado.");
   const safeFields = sanitizeSnapshotFields(fields);
   const observedAt = new Date();
@@ -233,8 +251,8 @@ export async function captureCpeSnapshot({ sn, genieacsId, manufacturer, model, 
       const lastUptime = uptimeRows[0];
       const droppedSeconds = rebootDrop(lastUptime, uptime, observedAt, cpuSampleIntervalMs() * 3);
       if (droppedSeconds !== null) {
-        await tx`INSERT INTO cpe_reboot_events (sn,detected_at,previous_uptime_seconds,uptime_seconds,dropped_seconds,parameter_path)
-          VALUES (${sn},${observedAt},${Number(lastUptime.uptimeSeconds)},${uptimeSeconds},${droppedSeconds},${uptime.path})`;
+        await tx`INSERT INTO cpe_reboot_events (sn,detected_at,previous_uptime_seconds,uptime_seconds,dropped_seconds,parameter_path,reported_reason)
+          VALUES (${sn},${observedAt},${Number(lastUptime.uptimeSeconds)},${uptimeSeconds},${droppedSeconds},${uptime.path},${reportedReason(reasons, lastUptime.sampledAt, observedAt)})`;
       }
       await tx`INSERT INTO cpe_uptime_state (sn,uptime_seconds,parameter_path,sampled_at)
         VALUES (${sn},${uptimeSeconds},${uptime.path},${observedAt})
@@ -264,12 +282,21 @@ export async function captureCpeSnapshot({ sn, genieacsId, manufacturer, model, 
         VALUES (${sn},${item.source},${item.mac},${item.ip || null},${item.hostname || null},${item.interfaceType || null},${observedAt},${observedAt})
         ON CONFLICT (sn,source,neighbor_mac) DO UPDATE SET ip_address=EXCLUDED.ip_address,hostname=EXCLUDED.hostname,interface_type=EXCLUDED.interface_type,last_seen=EXCLUDED.last_seen`;
     }
+    // Uma CPE offline pode manter os mesmos parâmetros no Mongo por dias.
+    if (online === false) return;
     for (const channel of wifiRows(wifiChannels)) {
       if (!Number.isInteger(channel.radioIndex) || !Number.isInteger(channel.channel) || channel.channel <= 0) continue;
-      const prev = await tx`SELECT id,channel,bandwidth FROM cpe_wifi_channel_history WHERE sn=${sn} AND radio_index=${channel.radioIndex} ORDER BY changed_at DESC LIMIT 1`;
-      if (!prev[0] || prev[0].channel !== channel.channel || prev[0].bandwidth !== channel.bandwidth) {
-        await tx`INSERT INTO cpe_wifi_channel_history (sn,radio_index,channel,bandwidth,is_auto,is_dfs,changed_at)
-          VALUES (${sn},${channel.radioIndex},${channel.channel},${channel.bandwidth ?? null},${channel.isAuto ?? null},${channel.isDfs ?? null},${observedAt})`;
+      const [prev] = await tx`SELECT id,channel,bandwidth,is_auto,COALESCE(last_seen,changed_at) AS seen
+        FROM cpe_wifi_channel_history WHERE sn=${sn} AND radio_index=${channel.radioIndex}
+        ORDER BY changed_at DESC,id DESC LIMIT 1`;
+      // Uma lacuna longa interrompe o intervalo. Não supor uso enquanto a CPE estava ausente.
+      if (prev && prev.channel === channel.channel && prev.bandwidth === (channel.bandwidth ?? null)
+          && prev.is_auto === (channel.isAuto ?? null)
+          && observedAt >= new Date(prev.seen) && observedAt - new Date(prev.seen) <= 2 * cpuSampleIntervalMs()) {
+        await tx`UPDATE cpe_wifi_channel_history SET last_seen=${observedAt} WHERE id=${prev.id}`;
+      } else {
+        await tx`INSERT INTO cpe_wifi_channel_history (sn,radio_index,channel,bandwidth,is_auto,is_dfs,changed_at,last_seen)
+          VALUES (${sn},${channel.radioIndex},${channel.channel},${channel.bandwidth ?? null},${channel.isAuto ?? null},${channel.isDfs ?? null},${observedAt},${observedAt})`;
       }
     }
     for (const sample of wifiRows(wifiSiteSurvey)) {
@@ -286,7 +313,7 @@ export async function markCpesMissingFromInventory(seenSns, duplicateSns) {
   const duplicates = duplicateSns.size ? sql.array([...duplicateSns]) : sql`ARRAY[]::text[]`;
   const rows = await sql`WITH missing AS (
       UPDATE cpe_current_state SET online=FALSE,in_inventory=FALSE
-      WHERE in_inventory=TRUE AND NOT (sn=ANY(${seen})) AND NOT (sn=ANY(${duplicates})) RETURNING sn
+      WHERE sn NOT IN (SELECT sn FROM cpe_archives) AND in_inventory=TRUE AND NOT (sn=ANY(${seen})) AND NOT (sn=ANY(${duplicates})) RETURNING sn
     )
     INSERT INTO cpe_lifecycle_events (sn,event_type,occurred_at,details)
     SELECT sn,'missing_from_inventory',NOW(),${sql.json({ source: "complete_genieacs_inventory_scan" })} FROM missing
@@ -300,9 +327,9 @@ export async function purgeOldHistoryData() {
   const diffRetention = cpeDiffRetentionDays();
   await sql`DELETE FROM cpe_traffic_samples WHERE sampled_at < NOW() - (${retention} * INTERVAL '1 day')`;
   await sql`DELETE FROM cpe_cpu_samples WHERE collected_at < NOW() - (${retention} * INTERVAL '1 day')`;
-  await sql`DELETE FROM cpe_reboot_events WHERE detected_at < NOW() - (30 * INTERVAL '1 day')`;
+  await sql`DELETE FROM cpe_reboot_events WHERE sn NOT IN (SELECT sn FROM cpe_archives) AND detected_at < NOW() - (30 * INTERVAL '1 day')`;
   await sql`DELETE FROM cpe_wifi_site_survey_samples WHERE collected_at < NOW() - (7 * INTERVAL '1 day')`;
-  await sql`DELETE FROM cpe_changes WHERE changed_at < NOW() - (${diffRetention} * INTERVAL '1 day')`;
+  await sql`DELETE FROM cpe_changes WHERE changed_at < NOW() - ((CASE WHEN category = 'dns' THEN ${dnsRetentionDays}::int ELSE ${diffRetention}::int END) * INTERVAL '1 day')`;
   await sql`DELETE FROM cpe_snapshots WHERE captured_at < NOW() - (${diffRetention} * INTERVAL '1 day')`;
 }
 
@@ -314,7 +341,7 @@ export async function checkCpeAbandonmentAndArchiving() {
   const abandonedRows = await sql`
     WITH to_abandon AS (
       SELECT sn FROM cpe_current_state
-      WHERE COALESCE(last_inform,observed_at) < NOW() - (${abandonmentDays} * INTERVAL '1 day')
+      WHERE sn NOT IN (SELECT sn FROM cpe_archives) AND COALESCE(last_inform,observed_at) < NOW() - (${abandonmentDays} * INTERVAL '1 day')
       AND (in_inventory=FALSE OR online=FALSE)
       AND NOT EXISTS (
         SELECT 1 FROM cpe_lifecycle_events abandoned
@@ -329,7 +356,7 @@ export async function checkCpeAbandonmentAndArchiving() {
   const archivedRows = await sql`
     WITH to_archive AS (
       SELECT sn FROM cpe_current_state
-      WHERE in_inventory=FALSE AND observed_at < NOW() - (${archivingDays} * INTERVAL '1 day')
+      WHERE sn NOT IN (SELECT sn FROM cpe_archives) AND in_inventory=FALSE AND observed_at < NOW() - (${archivingDays} * INTERVAL '1 day')
       AND NOT EXISTS (
         SELECT 1 FROM cpe_lifecycle_events
         WHERE sn=cpe_current_state.sn AND event_type='archived'
@@ -350,11 +377,11 @@ export async function getCpeLifecycleSummary() {
     count(*) FILTER (WHERE in_inventory=TRUE AND online=TRUE)::int AS online,
     count(*) FILTER (WHERE COALESCE(last_inform,observed_at) < NOW() - INTERVAL '7 days' AND (in_inventory=FALSE OR online=FALSE) AND NOT (in_inventory=FALSE AND observed_at < NOW() - INTERVAL '30 days'))::int AS abandoned,
     count(*) FILTER (WHERE in_inventory=FALSE AND observed_at < NOW() - INTERVAL '30 days')::int AS archived
-    FROM cpe_current_state`;
+    FROM cpe_current_state WHERE sn NOT IN (SELECT sn FROM cpe_archives)`;
   const [events] = await sql`SELECT
     count(DISTINCT sn) FILTER (WHERE event_type='first_seen' AND occurred_at >= NOW() - INTERVAL '24 hours')::int AS new_24h,
     count(DISTINCT sn) FILTER (WHERE event_type='returned' AND occurred_at >= NOW() - INTERVAL '7 days')::int AS returned_7d
-    FROM cpe_lifecycle_events`;
+    FROM cpe_lifecycle_events WHERE sn NOT IN (SELECT sn FROM cpe_archives)`;
   return { ...state, ...events, abandonmentDays: 7, archiveDays: 30 };
 }
 
@@ -364,9 +391,12 @@ export async function getCpeCurrentState(sn) {
   return rows[0] ? { ...rows[0], fields: sanitizeSnapshotFields(rows[0].fields) } : null;
 }
 
-export async function getCpeChanges(sn, limit = 500) {
+export async function getCpeChanges(sn, limit = 500, dnsOnly = false) {
   const safeLimit = Math.min(2000, Math.max(1, Number(limit) || 500));
-  const rows = await sql`SELECT field_path AS "fieldPath",category,old_value AS "oldValue",new_value AS "newValue",changed_at AS "changedAt" FROM cpe_changes WHERE sn=${sn} AND changed_at >= NOW() - (${cpeDiffRetentionDays()} * INTERVAL '1 day') ORDER BY changed_at DESC LIMIT ${safeLimit}`;
+  const rows = await sql`SELECT field_path AS "fieldPath",category,old_value AS "oldValue",new_value AS "newValue",changed_at AS "changedAt" FROM cpe_changes WHERE sn=${sn}
+    AND (NOT ${dnsOnly}::boolean OR category='dns')
+    AND changed_at >= NOW() - ((CASE WHEN category='dns' THEN ${dnsRetentionDays}::int ELSE ${cpeDiffRetentionDays()}::int END) * INTERVAL '1 day')
+    ORDER BY changed_at DESC,id DESC LIMIT ${safeLimit}`;
   return rows.filter(row => isSnapshotPathAllowed(row.fieldPath));
 }
 
@@ -392,7 +422,7 @@ export async function getCpeLifecycle(sn, limit = 200) {
     FROM cpe_lifecycle_events WHERE sn=${sn}
     UNION ALL
     SELECT 'reboot_detected', detected_at,
-      jsonb_build_object('previousUptimeSeconds',previous_uptime_seconds,'uptimeSeconds',uptime_seconds)
+      jsonb_build_object('reason',reported_reason,'previousUptimeSeconds',previous_uptime_seconds,'uptimeSeconds',uptime_seconds)
     FROM cpe_reboot_events WHERE sn=${sn}
     ORDER BY "occurredAt" DESC LIMIT ${safeLimit}`;
 }
@@ -412,7 +442,7 @@ export async function getCpeTimeline(sn, days = 7) {
     FROM cpe_wifi_channel_history WHERE sn=${sn} AND changed_at >= NOW() - (${safeDays} * INTERVAL '1 day')
     UNION ALL
     SELECT detected_at AS "occurredAt",'reboot_detected' AS "eventType",'telemetry' AS category,
-      jsonb_build_object('previousUptimeSeconds',previous_uptime_seconds,'uptimeSeconds',uptime_seconds,'droppedSeconds',dropped_seconds,'parameterPath',parameter_path) AS details
+      jsonb_build_object('reason',reported_reason,'previousUptimeSeconds',previous_uptime_seconds,'uptimeSeconds',uptime_seconds,'droppedSeconds',dropped_seconds,'parameterPath',parameter_path) AS details
     FROM cpe_reboot_events WHERE sn=${sn} AND detected_at >= NOW() - (${safeDays} * INTERVAL '1 day')
     ORDER BY "occurredAt" DESC LIMIT 1000`;
   return { periodDays: safeDays, items };
@@ -423,7 +453,7 @@ export async function getCpeReboots(sn, days = 7) {
   const safeDays = Math.min(30, Math.max(1, Number.parseInt(String(days), 10) || 7));
   const [countRows, items, stateRows] = await Promise.all([
     sql`SELECT count(*)::int AS count FROM cpe_reboot_events WHERE sn=${sn} AND detected_at >= NOW() - (${safeDays} * INTERVAL '1 day')`,
-    sql`SELECT detected_at AS "detectedAt",previous_uptime_seconds AS "previousUptimeSeconds",uptime_seconds AS "uptimeSeconds",dropped_seconds AS "droppedSeconds",parameter_path AS "parameterPath" FROM cpe_reboot_events WHERE sn=${sn} AND detected_at >= NOW() - (${safeDays} * INTERVAL '1 day') ORDER BY detected_at DESC LIMIT 200`,
+    sql`SELECT detected_at AS "detectedAt",previous_uptime_seconds AS "previousUptimeSeconds",uptime_seconds AS "uptimeSeconds",dropped_seconds AS "droppedSeconds",reported_reason AS reason,parameter_path AS "parameterPath" FROM cpe_reboot_events WHERE sn=${sn} AND detected_at >= NOW() - (${safeDays} * INTERVAL '1 day') ORDER BY detected_at DESC LIMIT 200`,
     sql`SELECT uptime_seconds AS "uptimeSeconds",parameter_path AS "parameterPath",sampled_at AS "sampledAt" FROM cpe_uptime_state WHERE sn=${sn}`
   ]);
   const state = stateRows[0] || null;
@@ -442,16 +472,16 @@ export async function getCpeStabilitySummary() {
   if (!sql) throw new Error("Banco PostgreSQL do Analytics não configurado.");
   const recentWindowMs = cpuSampleIntervalMs() * 3;
   const [uptimeRows, rebootRows, modelRows, stabilityByManufacturer] = await Promise.all([
-    sql`SELECT count(*)::int AS "uptimeTracked",round(avg(uptime_seconds))::bigint AS "averageUptimeSeconds" FROM cpe_uptime_state WHERE sampled_at >= NOW() - (${recentWindowMs} * INTERVAL '1 millisecond')`,
-    sql`SELECT count(*)::int AS "rebootCount7d",count(DISTINCT sn)::int AS "devicesRebooted7d" FROM cpe_reboot_events WHERE detected_at >= NOW() - INTERVAL '7 days'`,
-    sql`SELECT COALESCE(NULLIF(state.manufacturer,''),'Não informado') AS manufacturer,COALESCE(NULLIF(state.model,''),'Modelo não informado') AS model,count(*)::int AS "rebootCount",count(DISTINCT events.sn)::int AS devices FROM cpe_reboot_events events JOIN cpe_current_state state ON state.sn=events.sn WHERE events.detected_at >= NOW() - INTERVAL '7 days' GROUP BY state.manufacturer,state.model ORDER BY count(*) DESC,count(DISTINCT events.sn) DESC,state.manufacturer,state.model LIMIT 10`,
+    sql`SELECT count(*)::int AS "uptimeTracked",round(avg(uptime_seconds))::bigint AS "averageUptimeSeconds" FROM cpe_uptime_state WHERE sn NOT IN (SELECT sn FROM cpe_archives) AND sampled_at >= NOW() - (${recentWindowMs} * INTERVAL '1 millisecond')`,
+    sql`SELECT count(*)::int AS "rebootCount7d",count(DISTINCT sn)::int AS "devicesRebooted7d" FROM cpe_reboot_events WHERE sn NOT IN (SELECT sn FROM cpe_archives) AND detected_at >= NOW() - INTERVAL '7 days'`,
+    sql`SELECT COALESCE(NULLIF(state.manufacturer,''),'Não informado') AS manufacturer,COALESCE(NULLIF(state.model,''),'Modelo não informado') AS model,count(*)::int AS "rebootCount",count(DISTINCT events.sn)::int AS devices FROM cpe_reboot_events events JOIN cpe_current_state state ON state.sn=events.sn WHERE events.sn NOT IN (SELECT sn FROM cpe_archives) AND events.detected_at >= NOW() - INTERVAL '7 days' GROUP BY state.manufacturer,state.model ORDER BY count(*) DESC,count(DISTINCT events.sn) DESC,state.manufacturer,state.model LIMIT 10`,
     sql`SELECT COALESCE(NULLIF(trim(c.manufacturer), ''), 'Não informado') AS manufacturer,
           count(*)::int AS total, count(u.sn)::int AS tracked,
           count(*) FILTER (WHERE u.uptime_seconds > 86400)::int AS stable
         FROM cpe_current_state c
         LEFT JOIN cpe_uptime_state u ON u.sn = c.sn
           AND u.sampled_at >= NOW() - (${recentWindowMs} * INTERVAL '1 millisecond')
-        WHERE c.in_inventory AND trim(c.sn) <> ''
+        WHERE c.sn NOT IN (SELECT sn FROM cpe_archives) AND c.in_inventory AND trim(c.sn) <> ''
         GROUP BY 1 ORDER BY 1`
   ]);
   return {
@@ -476,7 +506,7 @@ export async function getCpeWifiSummary() {
       count(DISTINCT sn)::int AS "cpesWithWifiClients",
       count(*) FILTER (WHERE rssi BETWEEN -100 AND -71)::int AS "weakSignalClients"
     FROM cpe_wifi_clients
-    WHERE last_seen >= NOW() - (${observationWindowMs} * INTERVAL '1 millisecond')`;
+    WHERE sn NOT IN (SELECT sn FROM cpe_archives) AND last_seen >= NOW() - (${observationWindowMs} * INTERVAL '1 millisecond')`;
   return {
     ...rows[0],
     averageRssiDbm: rows[0]?.averageRssiDbm == null ? null : Number(rows[0].averageRssiDbm),
@@ -490,7 +520,7 @@ export async function getCpeFirmwareInventory(recommendations = []) {
     SELECT COALESCE(NULLIF(manufacturer,''),'Não informado') AS manufacturer,
       COALESCE(NULLIF(model,''),'Modelo não informado') AS model,
       COALESCE(NULLIF(firmware,''),'') AS firmware,count(*)::int AS devices
-    FROM cpe_current_state WHERE in_inventory=TRUE
+    FROM cpe_current_state WHERE sn NOT IN (SELECT sn FROM cpe_archives) AND in_inventory=TRUE
     GROUP BY manufacturer,model,firmware ORDER BY manufacturer,model,firmware`;
   const recommendationMap = new Map(recommendations.map(item => [`${String(item.manufacturer).trim().toLocaleLowerCase()}\u0000${String(item.model).trim().toLocaleLowerCase()}`, String(item.version).trim()]));
   const models = new Map();
@@ -538,11 +568,11 @@ export async function getCpeWifiClients(sn) {
 }
 
 export async function getCpeWifiChannelHistory(sn) {
-  return sql`SELECT radio_index AS "radioIndex",channel,bandwidth,is_auto AS "isAuto",is_dfs AS "isDfs",changed_at AS "changedAt" FROM cpe_wifi_channel_history WHERE sn=${sn} ORDER BY changed_at DESC LIMIT 100`;
+  return sql`SELECT radio_index AS "radioIndex",channel,bandwidth,is_auto AS "isAuto",is_dfs AS "isDfs",changed_at AS "changedAt",last_seen AS "lastSeen" FROM cpe_wifi_channel_history WHERE sn=${sn} ORDER BY changed_at DESC,id DESC LIMIT 2000`;
 }
 
 export async function getCpeWifiSiteSurvey(sn) {
-  return sql`SELECT ssid,bssid,channel,bandwidth,rssi,collected_at AS "collectedAt" FROM cpe_wifi_site_survey_samples WHERE sn=${sn} AND collected_at > NOW() - INTERVAL '7 days' ORDER BY collected_at DESC,rssi DESC LIMIT 1000`;
+  return sql`SELECT ssid,bssid,channel,bandwidth,rssi,collected_at AS "collectedAt" FROM cpe_wifi_site_survey_samples WHERE sn=${sn} AND collected_at > NOW() - INTERVAL '7 days' ORDER BY collected_at DESC,rssi DESC,id DESC LIMIT 15001`;
 }
 
 export async function getCpeSnapshots(sn, limit = 200) {

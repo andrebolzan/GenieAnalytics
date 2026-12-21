@@ -1,0 +1,26 @@
+# Backend e estrutura dos dados
+
+A interface chama /analytics/api/ no mesmo host. Nginx encaminha a requisição para analytics:3080 dentro da rede Docker. O endpoint GET /analytics/api/health informa a conectividade, sem atestar a atualidade das leituras.
+
+## Fluxo de coleta
+
+O GenieACS recebe informações das CPEs e mantém os documentos no MongoDB. A aplicação consulta a coleção devices em modo somente leitura. O número de série em _deviceId._SerialNumber identifica a CPE. O _id do MongoDB identifica o documento. Confira a unicidade do serial antes de associar históricos. Os parâmetros de InternetGatewayDevice e Device podem trazer valor em _value e horário em _timestamp. A disponibilidade varia por fabricante.
+
+O backend normaliza as leituras, compara o estado anterior e persiste as diferenças no PostgreSQL. O intervalo configurado é 3.000.000 ms (50 minutos). A leitura não dispara uma consulta TR-069 à CPE. Uma mudança que ocorrer e for revertida entre leituras pode passar despercebida.
+
+## PostgreSQL
+
+| Domínio | Tabelas | Interpretação |
+|---|---|---|
+| Acesso | app_users, app_acl, cpe_list_profiles | Usuário, perfis de acesso ao mapa e preferências de lista. |
+| Controle | app_settings, mongo_connections, app_migrations, saved_reports | Configuração, conexões protegidas, migrações e relatórios. Preserve a chave de configuração com os volumes. |
+| Inventário | cpe_current_state, cpe_snapshots, cpe_changes | Estado atual, fotografias e diferenças por sn. Mudanças DNS por 90 dias e demais diferenças por 7 dias por padrão. |
+| Identidade | cpe_lifecycle_events, cpe_login_history, cpe_identity_history | Entrada e saída do inventário, logins e identificadores observados. |
+| Disponibilidade | cpe_uptime_state, cpe_reboot_events | Queda do uptime e motivo opcional reported_reason. |
+| Telemetria | cpe_cpu_samples, cpe_traffic_samples | CPU de 0 a 100 por device_id com amostras por 30 dias. Tráfego por sn, rede, origem, sentido e instante. |
+| Rede local | cpe_neighbors, cpe_wifi_clients | Vizinhos e estações associadas com primeira e última observação. |
+| Rádio | cpe_wifi_channel_history, cpe_wifi_site_survey_samples | Canal por rádio e tempo observado até last_seen. Redes vizinhas por BSSID, canal, RSSI e horário. |
+| Arquivo | cpe_archives | Ficha e linha de inventário congeladas pelo SN com autoria e horário. |
+| Geografia | cpe_locations | Um registro por device_id associado ao serial, com CEP, endereço, coordenadas, autor e horário. |
+
+O esquema é inicializado por backend/src/history.mjs. Consulte [Endereços](ENDERECOS.md) e [Arquivo](ARQUIVADOS.md) para detalhes de gravação e migração. O MongoDB do GenieACS permanece somente leitura.

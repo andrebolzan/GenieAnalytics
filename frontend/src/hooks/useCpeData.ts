@@ -30,6 +30,7 @@ export function useCpeData(
   search: string,
   manufacturer: string,
   model: string,
+  archived=false,
 ) {
   const [list, setList] = useState<CpeList | null>(null)
   const [listLoading, setListLoading] = useState(false)
@@ -48,6 +49,8 @@ export function useCpeData(
       page: String(page),
       limit: String(limit),
     })
+    if (archived) params.set('archived','1')
+    setList(null)
     if (search.trim()) params.set('search', search.trim())
     if (manufacturer) params.set('manufacturer', manufacturer)
     if (model) params.set('model', model)
@@ -77,7 +80,7 @@ export function useCpeData(
       })
 
     return () => controller.abort()
-  }, [view, selectedCpeId, page, limit, search, manufacturer, model])
+  }, [view, selectedCpeId, page, limit, search, manufacturer, model, archived])
 
   return { list, listLoading, listError }
 }

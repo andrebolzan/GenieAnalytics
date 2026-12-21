@@ -11,3 +11,8 @@
 !backend/package*.json
 !deploy/nginx/default.conf
 !arquitetura.html
+
+!map-ui/
+!map-ui/**
+!frontend/.npmrc
+!UIREG.html

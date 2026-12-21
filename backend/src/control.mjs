@@ -137,7 +137,7 @@ export async function getAppUser(username) {
 }
 
 export async function listAppUsers() {
-  return postgresClient()`SELECT username,role,active,must_change_password AS "mustChangePassword",created_at AS "createdAt",created_by AS "createdBy",updated_at AS "updatedAt" FROM app_users ORDER BY username`;
+  return postgresClient()`SELECT username,device_profile AS "deviceProfile",role,active,must_change_password AS "mustChangePassword",created_at AS "createdAt",created_by AS "createdBy",updated_at AS "updatedAt" FROM app_users ORDER BY username`;
 }
 
 export async function createAppUser(user) {

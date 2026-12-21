@@ -1,3 +1,5 @@
+import {access} from './device-archive.mjs'
+import {postgresClient} from './history.mjs'
 import {
   randomBytes,
   scryptSync,
@@ -150,11 +152,13 @@ export function installAuth(app) {
       return reply.code(401).send({ authenticated: false });
     }
 
+    const [account]=await postgresClient()`SELECT device_profile FROM app_users WHERE username=${session.username} AND active`
     const mapAcl = session.role === "admin" ? { canRead: true, canWrite: true } : await getUserResourceAcl(session.username, "map");
     return {
       authenticated: true,
       username: session.username,
       role: session.role,
+      ...access(account?.device_profile),
       mapCanRead: mapAcl.canRead,
       mapCanWrite: mapAcl.canWrite
     };

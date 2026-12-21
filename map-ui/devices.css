@@ -1,0 +1,10 @@
+.device-actions{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:14px 0;padding:12px;border:1px solid #748da865;border-radius:10px;line-height:1.5;font:14px/1.5 system-ui;grid-column:1/-1;min-width:0}
+.device-actions button{font:inherit;color:inherit;border:1px solid #819db4;border-radius:7px;background:transparent;cursor:pointer;padding:7px 13px}
+.device-actions button:hover,.device-actions button[aria-pressed=true],.device-actions button[aria-expanded=true]{background:#126458;color:white}
+.device-actions button:disabled{opacity:.55}
+.device-actions>div{width:100%;overflow-wrap:anywhere}
+.device-actions [role=alertdialog] button{margin-right:12px}
+.device-ids dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(200px,100%),1fr));gap:8px}
+.device-ids dl div{border-left:3px solid #28b29d;padding:8px 12px;background:#739aad19}
+.device-ids dd{margin:0;font:600 14px/1.6 monospace}
+.device-ids dt{opacity:.8;font-size:12px}
