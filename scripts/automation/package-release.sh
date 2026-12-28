@@ -16,7 +16,7 @@ tar -czf "$archive" --ignore-case \
     --exclude='.git' --exclude='node_modules' --exclude='dist' --exclude='build' \
     --exclude='.env*' --exclude='*.key' --exclude='*.pem' \
     --exclude='*.tar.gz' --exclude='*.sha256' --exclude='*.zip' \
-    --exclude='frontend-k2' --exclude='validation' \
+    --exclude='frontend-k2' --exclude='frontend/qa' --exclude='validation' \
     --exclude='docker-compose.yml' --exclude='docker-compose.qa.yml' --exclude='deploy/qa' \
     --exclude='deploy/mongodb/init-mongo.js' --exclude='scripts/dev-history-60d.sql' \
     --exclude='scripts/troca_rapida_frontend.sh' --exclude='.geminiignore' .
@@ -24,7 +24,7 @@ tar -czf "$archive" --ignore-case \
 gzip -t "$archive"
 tar -tzf "$archive" | awk '
     tolower($0) ~ /(^|\/)(\.env[^/]*|[^/]*\.(key|pem|tar\.gz|sha256|zip)|\.git|node_modules|dist|build)(\/|$)/ { unsafe=1 }
-    tolower($0) ~ /^\.\/(frontend-k2|validation|deploy\/qa)(\/|$)/ { unsafe=1 }
+    tolower($0) ~ /^\.\/(frontend-k2|frontend\/qa|validation|deploy\/qa)(\/|$)/ { unsafe=1 }
     tolower($0) ~ /^\.\/(docker-compose\.yml|docker-compose\.qa\.yml|deploy\/mongodb\/init-mongo\.js|scripts\/dev-history-60d\.sql|scripts\/troca_rapida_frontend\.sh|\.geminiignore)$/ { unsafe=1 }
     $0 == "./backend/package.json" { manifest=1 }
     END { if (unsafe || !manifest) exit 1 }
