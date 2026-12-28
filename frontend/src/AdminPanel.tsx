@@ -1,10 +1,13 @@
 import { useEffect, useState } from 'react'
-import { X, Users, Database, Settings, Info, MapPinned, Cpu } from 'lucide-react'
+import { X, Users, Database, Settings, Info, MapPinned, Cpu, Activity, ArrowRight, CircleCheck, CircleHelp, CircleX, RefreshCw } from 'lucide-react'
 
-type Tab = 'users' | 'connections' | 'settings' | 'about' | 'acl' | 'firmware'
-type UserRow = { username: string; role: string; active: boolean; mustChangePassword?: boolean; createdAt?: string }
+type Tab = 'users' | 'connections' | 'settings' | 'about' | 'acl' | 'firmware' | 'services'
+type UserRow = { deviceProfile?:string; username: string; role: string; active: boolean; mustChangePassword?: boolean; createdAt?: string }
 type Connection = { id: string; name: string; database: string; active: boolean; source: string }
 type FirmwareModel = { manufacturer: string; model: string; devices: number; versions: { firmware: string; devices: number }[]; recommendedFirmware: string; compliantDevices: number }
+type ServiceStatus = 'up' | 'down' | 'not-monitored'
+type Service = { id: string; name: string; group: string; status: ServiceStatus; detail: string }
+type ServiceReport = { checkedAt: string; services: Service[] }
 
 async function api(path: string, init?: RequestInit) {
   const response = await fetch(`/analytics/api/admin/${path}`, {
@@ -15,11 +18,13 @@ async function api(path: string, init?: RequestInit) {
   return data
 }
 
-export default function AdminPanel({ onClose }: { onClose: () => void }) {
-  const [tab, setTab] = useState<Tab>('users')
+export default function AdminPanel({ onClose, initialTab = 'users' }: { onClose: () => void; initialTab?: Tab }) {
+  const [tab, setTab] = useState<Tab>(initialTab)
   const [users, setUsers] = useState<UserRow[]>([])
   const [connections, setConnections] = useState<Connection[]>([])
   const [firmwareModels, setFirmwareModels] = useState<FirmwareModel[]>([])
+  const [serviceReport, setServiceReport] = useState<ServiceReport | null>(null)
+  const [serviceLoading, setServiceLoading] = useState(false)
   const [aclUsers, setAclUsers] = useState<{ username: string; role: string; active: boolean; canRead: boolean; canWrite: boolean }[]>([])
   const [about, setAbout] = useState<Record<string, any> | null>(null)
   const [settings, setSettings] = useState({ siteName: 'GenieACS Analytics', refreshSeconds: 60, timezone: 'America/Sao_Paulo' })
@@ -43,9 +48,21 @@ export default function AdminPanel({ onClose }: { onClose: () => void }) {
       if (tab === 'settings') setSettings(await api('settings'))
       if (tab === 'acl') setAclUsers((await api('acl/map')).users || [])
       if (tab === 'firmware') setFirmwareModels((await api('firmware-recommendations')).models || [])
+      if (tab === 'services') {
+        setServiceLoading(true)
+        try { setServiceReport(await api('services')) }
+        finally { setServiceLoading(false) }
+      }
     } catch (e) { setError(e instanceof Error ? e.message : 'Falha ao carregar dados.') }
   }
   useEffect(() => { void refresh() }, [tab])
+  useEffect(() => {
+    if (tab !== 'services') return
+    const timer = window.setInterval(() => {
+      api('services').then(report => { setServiceReport(report); setError('') }).catch(e => setError(e instanceof Error ? e.message : 'Falha ao atualizar serviços.'))
+    }, 15000)
+    return () => window.clearInterval(timer)
+  }, [tab])
 
   async function run(action: () => Promise<unknown>, success: string) {
     setBusy(true); setError(''); setMessage('')
@@ -83,16 +100,34 @@ export default function AdminPanel({ onClose }: { onClose: () => void }) {
   }
 
   return <div className="admin-overlay" onMouseDown={e => { if (e.target === e.currentTarget) onClose() }}>
-    <section className="admin-dialog" role="dialog" aria-modal="true" aria-label="Administração">
-      <header className="admin-head"><div><span className="profile-eyebrow">GENIEACS ANALYTICS · V0.9</span><h2>Administração</h2></div><button className="profile-close" onClick={onClose} aria-label="Fechar"><X /></button></header>
+    <section className="admin-dialog" role="dialog" aria-modal="true" aria-label={tab === 'services' ? 'Serviços' : 'Administração'}>
+      <header className="admin-head"><div><span className="profile-eyebrow">GENIEACS ANALYTICS</span><h2>{tab === 'services' ? 'Serviços' : 'Administração'}</h2></div><button className="profile-close" onClick={onClose} aria-label="Fechar"><X /></button></header>
       <nav className="admin-tabs">
-        {([['users', Users, 'Usuários'], ['connections', Database, 'MongoDB'], ['acl', MapPinned, 'Acesso ao mapa'], ['firmware', Cpu, 'Firmware'], ['settings', Settings, 'Configurações'], ['about', Info, 'Sobre']] as const).map(([id, Icon, label]) => <button key={id} className={tab === id ? 'selected' : ''} onClick={() => setTab(id)}><Icon size={16}/>{label}</button>)}
+        {([['services', Activity, 'Serviços'], ['users', Users, 'Usuários'], ['connections', Database, 'MongoDB'], ['acl', MapPinned, 'Acesso ao mapa'], ['firmware', Cpu, 'Firmware'], ['settings', Settings, 'Configurações'], ['about', Info, 'Sobre']] as const).map(([id, Icon, label]) => <button key={id} className={tab === id ? 'selected' : ''} onClick={() => setTab(id)}><Icon size={16}/>{label}</button>)}
       </nav>
       <div className="admin-body">
         {error && <div className="profile-feedback error">{error}</div>}{message && <div className="profile-feedback success">{message}</div>}
+        {tab === 'services' && <>
+          <div className="service-toolbar"><p className="admin-note">Acompanhe o caminho da requisição e a saúde das dependências consultadas pelo Analytics.</p><button type="button" onClick={() => void refresh()} disabled={serviceLoading}><RefreshCw size={15} className={serviceLoading ? 'spin' : ''}/>{serviceLoading ? 'Atualizando…' : 'Atualizar agora'}</button></div>
+          {serviceReport && <div className="service-checked-at">Última verificação: {new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'medium' }).format(new Date(serviceReport.checkedAt))} · atualização automática a cada 15 s</div>}
+          <section className="service-flow" aria-label="Fluxo e dependências da aplicação">
+            <ServiceNode name="Frontend web" group="Entrada web" status="up" detail="Esta interface foi carregada no navegador." />
+            <ArrowRight className="service-flow-arrow" aria-hidden="true" />
+            <ServiceNode name="API · Fastify" group="Analytics" status="up" detail="A API respondeu à verificação administrativa." />
+            <ArrowRight className="service-flow-arrow" aria-hidden="true" />
+            <div className="service-flow-databases">
+              {serviceReport?.services.filter(service => service.group === 'Banco de dados').map(service => <ServiceNode key={service.id} {...service} />) || <div className="service-loading">Consultando os bancos…</div>}
+            </div>
+          </section>
+          <h3 className="service-section-title">Plataforma e serviços relacionados</h3>
+          <div className="service-list">
+            {serviceReport?.services.filter(service => service.group !== 'Banco de dados').map(service => <ServiceRow key={service.id} service={service} />) || <div className="service-loading">Consultando os serviços…</div>}
+          </div>
+          <p className="service-monitor-note">“Não monitorado” significa que esta instalação ainda não fornece um endpoint ou agente para verificar esse processo. A conexão com o MongoDB confirma o banco do GenieACS, não os processos CWMP, NBI ou FS.</p>
+        </>}
         {tab === 'users' && <>
           <form className="admin-form-row" onSubmit={createUser}><label>Usuário<input required minLength={3} value={username} onChange={e => setUsername(e.target.value)} /></label><label>Senha provisória<input required minLength={8} type="password" value={password} onChange={e => setPassword(e.target.value)} /></label><label>Perfil<select value={role} onChange={e => setRole(e.target.value)}><option value="viewer">Consulta</option><option value="admin">Administrador</option></select></label><button disabled={busy}>Criar usuário</button></form>
-          <div className="admin-table-wrap"><table><thead><tr><th>Usuário</th><th>Perfil</th><th>Estado</th><th>Acesso</th><th>Ações</th></tr></thead><tbody>{users.map(user => <tr key={user.username}><td>{user.username}</td><td>{user.role}</td><td>{user.active ? 'Ativo' : 'Desativado'}</td><td>{user.mustChangePassword ? 'Troca pendente' : 'Normal'}</td><td><button onClick={() => void run(() => api(`users/${user.username}`, { method: 'PATCH', body: JSON.stringify({ active: !user.active }) }), 'Estado atualizado.')}>{user.active ? 'Desativar' : 'Ativar'}</button><button onClick={() => { const temp = window.prompt(`Senha provisória para ${user.username} (mínimo 8 caracteres):`); if (temp) void run(() => api(`users/${user.username}/reset-password`, { method: 'POST', body: JSON.stringify({ password: temp }) }), 'Senha redefinida; troca obrigatória no próximo acesso.') }}>Redefinir senha</button></td></tr>)}</tbody></table></div>
+          <div className="admin-table-wrap"><table><thead><tr><th>Usuário</th><th>Perfil</th><th>Dispositivos</th><th>Estado</th><th>Acesso</th><th>Ações</th></tr></thead><tbody>{users.map(user => <tr key={user.username}><td>{user.username}</td><td>{user.role}</td><td><select aria-label={`Acesso a dispositivos de ${user.username}`} disabled={busy||!user.deviceProfile} value={user.deviceProfile||'atendimento'} onChange={e=>{const profile=e.target.value;void run(()=>api(`users/${user.username}/device-profile`,{method:'PUT',body:JSON.stringify({profile})}),'Perfil de dispositivos atualizado.')}}><option value="atendimento">Atendimento</option><option value="redes">Redes</option><option value="gerencia">Gerência</option></select></td><td>{user.active ? 'Ativo' : 'Desativado'}</td><td>{user.mustChangePassword ? 'Troca pendente' : 'Normal'}</td><td><button onClick={() => void run(() => api(`users/${user.username}`, { method: 'PATCH', body: JSON.stringify({ active: !user.active }) }), 'Estado atualizado.')}>{user.active ? 'Desativar' : 'Ativar'}</button><button onClick={() => { const temp = window.prompt(`Senha provisória para ${user.username} (mínimo 8 caracteres):`); if (temp) void run(() => api(`users/${user.username}/reset-password`, { method: 'POST', body: JSON.stringify({ password: temp }) }), 'Senha redefinida; troca obrigatória no próximo acesso.') }}>Redefinir senha</button></td></tr>)}</tbody></table></div>
         </>}
         {tab === 'connections' && <>
           <p className="admin-note">Use credenciais MongoDB com permissão de leitura nos bancos operacionais. A URI fica criptografada no banco administrativo e nunca volta para o navegador.</p>
@@ -110,4 +145,32 @@ export default function AdminPanel({ onClose }: { onClose: () => void }) {
       </div>
     </section>
   </div>
+}
+
+function serviceStatusText(status: ServiceStatus) {
+  if (status === 'up') return 'Operacional'
+  if (status === 'down') return 'Indisponível'
+  return 'Não monitorado'
+}
+
+function ServiceStatusMark({ status }: { status: ServiceStatus }) {
+  const Icon = status === 'up' ? CircleCheck : status === 'down' ? CircleX : CircleHelp
+  return <span className={`service-state ${status}`}><Icon size={15} />{serviceStatusText(status)}</span>
+}
+
+function ServiceNode({ name, group, status, detail }: Omit<Service, 'id'>) {
+  return <article className={`service-node ${status}`}>
+    <span className="service-node-group">{group}</span>
+    <strong>{name}</strong>
+    <ServiceStatusMark status={status} />
+    <p>{detail}</p>
+  </article>
+}
+
+function ServiceRow({ service }: { service: Service }) {
+  return <article className={`service-row ${service.status}`}>
+    <Activity size={17} aria-hidden="true" />
+    <div><strong>{service.name}</strong><small>{service.group}</small><p>{service.detail}</p></div>
+    <ServiceStatusMark status={service.status} />
+  </article>
 }

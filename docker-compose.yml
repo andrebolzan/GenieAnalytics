@@ -1,7 +1,8 @@
-name: genieacs-analytics-v07
+name: analytics-dev
 
 services:
   mongo:
+    container_name: analytics-dev-mongo
     image: mongo:7
     environment:
       MONGO_INITDB_ROOT_USERNAME: root
@@ -12,7 +13,6 @@ services:
     volumes:
       - mongo_data:/data/db
       - ./deploy/mongodb/init-mongo.js:/docker-entrypoint-initdb.d/10-init-mongo.js:ro
-
     healthcheck:
       test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
       interval: 5s
@@ -20,6 +20,7 @@ services:
       retries: 20
 
   history-db:
+    container_name: analytics-dev-db
     image: postgres:16-alpine
     environment:
       POSTGRES_DB: genieanalytics_history_dev
@@ -36,7 +37,8 @@ services:
       retries: 20
 
   analytics:
-    image: genieacs-analytics-api:v0.9.0-preview
+    container_name: analytics-dev-api
+    image: analytics-api:latest
     build:
       context: .
       dockerfile: backend/Dockerfile
@@ -64,6 +66,7 @@ services:
       ANALYTICS_HISTORY_URL: postgres://analytics_history:local_history_only@history-db:5432/genieanalytics_history_dev
       ANALYTICS_INITIAL_ADMIN_PASSWORD: Local-Admin@2026
       ANALYTICS_DEV_ADMIN_PASSWORD: admin
+      ANALYTICS_DEV_ATTENDANCE_PASSWORD: user
       ANALYTICS_CONFIG_KEY: local_only_change_for_real_deployments
       ANALYTICS_CPE_SAMPLE_INTERVAL_MS: "3000000"
       ANALYTICS_CPE_SAMPLE_RETENTION_DAYS: "30"
@@ -77,18 +80,17 @@ services:
     restart: unless-stopped
 
   frontend:
-    image: genieacs-analytics-frontend:v0.9.0-preview
+    container_name: analytics-dev-frontend
+    image: analytics-frontend:latest
     build:
       context: .
       dockerfile: frontend/Dockerfile
       network: host
-
     depends_on:
       analytics:
         condition: service_healthy
     ports:
-      - "127.0.0.1:8030:80"
-      - "127.0.0.1:3080:80"
+      - "127.0.0.1:3081:80"
     healthcheck:
       test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1/analytics/ && wget -q -O /dev/null http://127.0.0.1/analytics/api/health"]
       interval: 10s
@@ -98,4 +100,6 @@ services:
 
 volumes:
   mongo_data:
+    name: analytics-dev-mongo-data
   history_data:
+    name: analytics-dev-history-data

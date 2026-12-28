@@ -22,7 +22,6 @@ export function normalizeWifiClients(fields) {
   }
   return [...clients.values()].filter(client => client.mac).map(({ reportedSignal, xRssi, ...client }) => ({ ...client, rssi: xRssi ?? reportedSignal ?? null }));
 }
-
 function band(channel) {
   if (!Number.isInteger(channel)) return null;
   if (channel >= 1 && channel <= 14) return "2g";
@@ -78,4 +77,108 @@ export function calculateWifiScore(observation = {}) {
     total, signal, channel, status,
     coverage: { clients: clients.size, withRssi: signals.length, channels: channels.size, surveyed: points.length }
   };
+}
+
+const WIFI_CHANNEL_OBSERVATION_MS = 24 * 60 * 60 * 1000;
+const WIFI_CHANNEL_CANDIDATE_MS = 30 * 24 * 60 * 60 * 1000;
+
+function dateMillis(value) {
+  const parsed = value instanceof Date ? value.getTime() : Date.parse(String(value ?? ""));
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function channelWidth(value) {
+  const width = Number(value);
+  return [20, 40, 80, 160].includes(width) ? width : 20;
+}
+
+function channelFrequency(channel) {
+  if (channel === 14) return 2484;
+  return channel <= 14 ? 2407 + channel * 5 : 5000 + channel * 5;
+}
+
+function interference(candidate, neighbors) {
+  const candidateWidth = channelWidth(candidate.bandwidth);
+  return neighbors.reduce((score, neighbor) => {
+    const reach = (candidateWidth + channelWidth(neighbor.bandwidth)) / 2;
+    const distance = Math.abs(channelFrequency(candidate.channel) - channelFrequency(neighbor.channel));
+    const overlap = Math.max(0, 1 - distance / reach);
+    const signalWeight = Math.max(0.05, (neighbor.rssi + 100) / 70);
+    return score + overlap * signalWeight;
+  }, 0);
+}
+
+/**
+ * Estimate the least occupied channel per radio using only channels that the CPE
+ * reported in the last 30 days and distinct neighbor BSSIDs seen in the last day.
+ * This function returns guidance only; it never writes configuration to GenieACS.
+ */
+export function recommendWifiChannels(channelHistory = [], survey = [], now = Date.now()) {
+  const currentTime = Number.isFinite(Number(now)) ? Number(now) : Date.now();
+  const records = wifiRows(channelHistory).flatMap(item => {
+    const radioIndex = Number(item.radioIndex);
+    const channel = Number(item.channel);
+    const seenAt = dateMillis(item.lastSeen) ?? dateMillis(item.changedAt);
+    if (!Number.isInteger(radioIndex) || !Number.isInteger(channel) || !band(channel) || seenAt === null) return [];
+    return [{ radioIndex, channel, bandwidth: item.bandwidth, seenAt }];
+  });
+
+  const latestByRadio = new Map();
+  const candidatesByRadio = new Map();
+  for (const record of records) {
+    const current = latestByRadio.get(record.radioIndex);
+    if (!current || record.seenAt > current.seenAt) latestByRadio.set(record.radioIndex, record);
+    if (record.seenAt < currentTime - WIFI_CHANNEL_CANDIDATE_MS) continue;
+    let candidates = candidatesByRadio.get(record.radioIndex);
+    if (!candidates) candidatesByRadio.set(record.radioIndex, candidates = new Map());
+    const existing = candidates.get(record.channel);
+    if (!existing || record.seenAt > existing.seenAt) candidates.set(record.channel, record);
+  }
+
+  const latestNeighbors = new Map();
+  for (const item of wifiRows(survey)) {
+    const bssid = typeof item.bssid === "string" ? item.bssid.trim().toLowerCase() : "";
+    const channel = Number(item.channel);
+    const rssi = Number(item.rssi);
+    const collectedAt = dateMillis(item.collectedAt);
+    if (!bssid || !Number.isInteger(channel) || !band(channel) || !validRssi(rssi) || collectedAt === null ||
+        collectedAt > currentTime || collectedAt < currentTime - WIFI_CHANNEL_OBSERVATION_MS) continue;
+    const existing = latestNeighbors.get(bssid);
+    if (!existing || collectedAt > existing.collectedAt) {
+      latestNeighbors.set(bssid, { channel, bandwidth: item.bandwidth, rssi, collectedAt });
+    }
+  }
+
+  return [...latestByRadio.values()].sort((a, b) => a.radioIndex - b.radioIndex).map(current => {
+    const currentBand = band(current.channel);
+    const candidates = [...(candidatesByRadio.get(current.radioIndex)?.values() || [])]
+      .filter(item => band(item.channel) === currentBand)
+      .sort((a, b) => a.channel - b.channel);
+    const neighbors = [...latestNeighbors.values()].filter(item => band(item.channel) === currentBand);
+    const base = {
+      radioIndex: current.radioIndex,
+      band: currentBand,
+      currentChannel: current.channel,
+      suggestedChannel: null,
+      candidatesCompared: candidates.length,
+      neighborsConsidered: neighbors.length
+    };
+
+    if (current.seenAt < currentTime - WIFI_CHANNEL_OBSERVATION_MS) return { ...base, status: "stale-radio" };
+    if (!neighbors.length) return { ...base, status: "no-survey" };
+    if (candidates.length < 2) return { ...base, status: "no-alternative" };
+
+    const ranked = candidates.map(candidate => ({
+      channel: candidate.channel,
+      score: interference(candidate, neighbors)
+    }));
+    const bestScore = Math.min(...ranked.map(item => item.score));
+    const tied = ranked.filter(item => Math.abs(item.score - bestScore) < 1e-9);
+    const recommendation = tied.find(item => item.channel === current.channel) || tied[0];
+    return {
+      ...base,
+      suggestedChannel: recommendation.channel,
+      status: recommendation.channel === current.channel ? "current-best" : "recommended"
+    };
+  });
 }

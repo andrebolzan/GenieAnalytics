@@ -1,0 +1,76 @@
+name: genieanalytics-production
+
+services:
+  history-db:
+    image: postgres:16-alpine
+    env_file:
+      - /etc/genieanalytics/production.env
+    volumes:
+      - history_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "5"
+    restart: unless-stopped
+
+  analytics:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    image: genieanalytics-backend:0.21.0-preview
+    env_file:
+      - /etc/genieanalytics/production.env
+    environment:
+      APP_MODE: production
+      PORT: 3080
+      TLS_ENABLED: "false"
+      COOKIE_SECURE: "true"
+      SERVE_FRONTEND: "false"
+    depends_on:
+      history-db:
+        condition: service_healthy
+    expose:
+      - "3080"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3080/analytics/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 12
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "5"
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    image: genieanalytics-frontend:0.21.0-preview
+    depends_on:
+      analytics:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${ANALYTICS_HTTP_BIND_PORT:-8030}:80"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1/analytics/ && wget -q -O /dev/null http://127.0.0.1/analytics/api/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 12
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "5"
+    restart: unless-stopped
+
+volumes:
+  history_data:
+    name: genieanalytics-production-history

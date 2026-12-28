@@ -1,7 +1,8 @@
-FROM node:20-alpine AS frontend-build
+FROM node:22-alpine AS frontend-build
 WORKDIR /build/frontend
-COPY frontend/package.json ./
-RUN npm install --no-package-lock
+COPY map-ui/ /build/map-ui/
+COPY frontend/package*.json frontend/.npmrc ./
+RUN npm ci --no-audit --no-fund
 COPY frontend/ ./
 RUN npm run build
 

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { calculateWifiScore, normalizeWifiClients } from "../src/wifi-score.mjs";
+import { calculateWifiScore, normalizeWifiClients, recommendWifiChannels } from "../src/wifi-score.mjs";
 
 function score(signals, survey, channels = [1]) {
   return calculateWifiScore({
@@ -85,4 +85,47 @@ test("classificação após arredondamento", () => {
     assert.equal(result.total, total);
     assert.equal(result.status, status);
   }
+});
+
+test("sugere canal com menor interferência entre canais observados recentemente pela CPE", () => {
+  const now = Date.parse("2026-12-22T12:00:00.000Z");
+  const recommendations = recommendWifiChannels([
+    { radioIndex: 1, channel: 1, bandwidth: 20, lastSeen: new Date(now) },
+    { radioIndex: 1, channel: 6, bandwidth: 20, lastSeen: new Date(now - 60 * 60 * 1000) }
+  ], [
+    { bssid: "aa:aa:aa:aa:aa:01", channel: 1, bandwidth: 20, rssi: -45, collectedAt: new Date(now - 5 * 60 * 1000) },
+    { bssid: "aa:aa:aa:aa:aa:02", channel: 6, bandwidth: 20, rssi: -90, collectedAt: new Date(now - 5 * 60 * 1000) }
+  ], now);
+  assert.deepEqual(recommendations, [{
+    radioIndex: 1, band: "2g", currentChannel: 1, suggestedChannel: 6,
+    candidatesCompared: 2, neighborsConsidered: 2, status: "recommended"
+  }]);
+});
+
+test("não sugere mudança sem varredura recente nem inventa canais alternativos", () => {
+  const now = Date.parse("2026-12-22T12:00:00.000Z");
+  const channel = { radioIndex: 101, channel: 44, bandwidth: 80, lastSeen: new Date(now) };
+  const noSurvey = recommendWifiChannels([channel], [], now);
+  assert.equal(noSurvey[0].status, "no-survey");
+  assert.equal(noSurvey[0].suggestedChannel, null);
+
+  const noAlternative = recommendWifiChannels([channel], [
+    { bssid: "aa:aa:aa:aa:aa:03", channel: 44, bandwidth: 80, rssi: -60, collectedAt: new Date(now) }
+  ], now);
+  assert.equal(noAlternative[0].status, "no-alternative");
+  assert.equal(noAlternative[0].candidatesCompared, 1);
+  assert.equal(noAlternative[0].suggestedChannel, null);
+});
+
+test("deduplica redes vizinhas pelo BSSID usando a leitura mais recente", () => {
+  const now = Date.parse("2026-12-22T12:00:00.000Z");
+  const recommendations = recommendWifiChannels([
+    { radioIndex: 1, channel: 1, bandwidth: 20, lastSeen: new Date(now) },
+    { radioIndex: 1, channel: 6, bandwidth: 20, lastSeen: new Date(now - 60 * 60 * 1000) }
+  ], [
+    { bssid: "aa:aa:aa:aa:aa:04", channel: 1, rssi: -45, collectedAt: new Date(now - 10 * 60 * 1000) },
+    { bssid: "AA:AA:AA:AA:AA:04", channel: 6, rssi: -45, collectedAt: new Date(now - 2 * 60 * 1000) }
+  ], now);
+  assert.equal(recommendations[0].neighborsConsidered, 1);
+  assert.equal(recommendations[0].suggestedChannel, 1);
 });

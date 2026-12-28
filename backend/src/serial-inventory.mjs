@@ -1,3 +1,5 @@
+import { sanitizeMongoValue } from "./mongo-sanitize.mjs";
+
 // Only counts leave this module through the diagnostic endpoint.
 const summaries = new WeakMap();
 
@@ -10,7 +12,7 @@ export async function scanSerials(db, log) {
   const seen = new Set(), duplicates = new Set();
   let missing = 0, affected = 0;
   for await (const row of rows) {
-    const sn = row._deviceId?._SerialNumber;
+    const sn = sanitizeMongoValue(row._deviceId?._SerialNumber);
     if (typeof sn !== "string" || !sn.trim()) missing++;
     else if (!seen.has(sn)) seen.add(sn);
     else {

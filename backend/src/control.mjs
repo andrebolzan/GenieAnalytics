@@ -137,11 +137,24 @@ export async function getAppUser(username) {
 }
 
 export async function listAppUsers() {
-  return postgresClient()`SELECT username,role,active,must_change_password AS "mustChangePassword",created_at AS "createdAt",created_by AS "createdBy",updated_at AS "updatedAt" FROM app_users ORDER BY username`;
+  return postgresClient()`SELECT username,device_profile AS "deviceProfile",role,active,must_change_password AS "mustChangePassword",created_at AS "createdAt",created_by AS "createdBy",updated_at AS "updatedAt" FROM app_users ORDER BY username`;
 }
 
 export async function createAppUser(user) {
   const rows = await postgresClient()`INSERT INTO app_users (username,salt,password_hash,role,active,must_change_password,created_at,created_by) VALUES (${user.username},${user.salt},${user.passwordHash},${user.role},TRUE,TRUE,NOW(),${user.createdBy}) ON CONFLICT (username) DO NOTHING RETURNING username`;
+  return rows.length > 0;
+}
+
+export async function ensureDevelopmentAttendanceUser(user) {
+  await postgresClient()`INSERT INTO app_users (username,salt,password_hash,role,active,must_change_password,device_profile,created_at,created_by,updated_at,updated_by,password_changed_at)
+    VALUES ('user',${user.salt},${user.passwordHash},'viewer',TRUE,FALSE,'atendimento',NOW(),'development-bootstrap',NOW(),'development-bootstrap',NOW())
+    ON CONFLICT (username) DO UPDATE SET salt=EXCLUDED.salt,password_hash=EXCLUDED.password_hash,role='viewer',active=TRUE,
+      must_change_password=FALSE,device_profile='atendimento',updated_at=NOW(),updated_by='development-bootstrap',password_changed_at=NOW()`;
+}
+
+export async function ensureDevelopmentAdminProfile() {
+  const rows = await postgresClient()`UPDATE app_users SET role='admin',device_profile='gerencia',updated_at=NOW(),updated_by='development-bootstrap'
+    WHERE username='admin' AND active=TRUE RETURNING username`;
   return rows.length > 0;
 }
 
@@ -227,6 +240,11 @@ export async function activeMongoConnection() {
 export async function getUserResourceAcl(username, resource) {
   const rows = await postgresClient()`SELECT can_read AS "canRead",can_write AS "canWrite" FROM app_acl WHERE username=${username} AND resource=${resource}`;
   return rows[0] || { canRead: false, canWrite: false };
+}
+
+export async function getUserDeviceProfile(username) {
+  const rows = await postgresClient()`SELECT device_profile AS "deviceProfile" FROM app_users WHERE username=${username} AND active=TRUE`;
+  return rows[0]?.deviceProfile || "atendimento";
 }
 
 export async function getMapAclRows() {

@@ -1,7 +1,6 @@
 import { stabilityIndex, type StabilityGroup } from './stabilityIndex'
 import SerialWarning from './SerialWarning'
-import { readSkin, selectSkin } from './skins'
-import { DashboardLayout, SkinPicker } from './SkinLayout'
+import { DashboardLayout } from './SkinLayout'
 import { cpeHash, readCpeContext, parseAnalyticsHash, type MainPage, type InventoryKind } from './cpeRoute'
 import FleetOverview from "./FleetOverview"
 import { qaFleet, type Device } from "./fleet"
@@ -19,6 +18,11 @@ import AuthPage from './AuthPage'
 import AdminPanel from './AdminPanel'
 import CpeWorkspace from './CpeWorkspace'
 import ReportsWorkspace from './ReportsWorkspace'
+import type { UserProfileMode } from './types/profile'
+import ProfileSelector from './components/ProfileSelector'
+import AtendimentoWorkspace from './components/AtendimentoWorkspace'
+import AnalistaWorkspace from './components/AnalistaWorkspace'
+import DashboardWidgets from './components/DashboardWidgets'
 
 type Overview = {
   inventory: {
@@ -51,7 +55,7 @@ type Quality = {
   }
 }
 
-type LifecycleSummary = { tracked: number; online: number; abandoned: number; archived: number; new_24h: number; returned_7d: number; abandonmentDays: number; archiveDays: number }
+type LifecycleSummary = { tracked: number; online: number; abandoned: number; archived: number; abandonmentDays: number; archiveDays: number }
 type CpeStabilitySummary = { stabilityByManufacturer?: StabilityGroup[]; uptimeTracked: number; averageUptimeSeconds: number | null; rebootCount7d: number; devicesRebooted7d: number; modelsWithMostReboots: { manufacturer: string; model: string; rebootCount: number; devices: number }[]; sampleIntervalMinutes: number }
 type CpeWifiSummary = { clientsObserved: number; clientsWithRssiDbm: number; averageRssiDbm: number | null; cpesWithWifiClients: number; weakSignalClients: number; observationWindowMinutes: number }
 type FirmwareCompliance = { totalModels: number; configuredModels: number; configuredDevices: number; compliantDevices: number; nonCompliantDevices: number; compliancePercent: number | null; models: { manufacturer: string; model: string; devices: number; versions: { firmware: string; devices: number }[]; recommendedFirmware: string; compliantDevices: number }[] }
@@ -84,8 +88,13 @@ const uptimeFormat = (value: number | null | undefined) => {
   return days ? `${days} d ${hours} h` : `${hours} h ${Math.floor((seconds % 3600) / 60)} min`
 }
 const inventoryTitles: Record<InventoryKind, string> = { devices: 'Lista de CPEs', tasks: 'Lista de Tasks', faults: 'Lista de Faults', virtualParameters: 'Lista de Virtual Parameters' }
+type AccountDeviceProfile = 'atendimento' | 'redes' | 'gerencia'
+function uiProfileForAccount(profile: AccountDeviceProfile): UserProfileMode {
+  return profile === 'redes' ? 'analista' : profile === 'gerencia' ? 'supervisao' : 'atendimento'
+}
+
 function App() {
-  const [skin, setSkin] = useState(readSkin)
+  const skin = 'standard' as const
   const initialRoute = parseAnalyticsHash(window.location.hash)
   const [overview, setOverview] = useState<Overview | null>(null)
   const [fleet, setFleet] = useState<Device[] | null>(null)
@@ -112,7 +121,9 @@ function App() {
   const [checkingAuth, setCheckingAuth] = useState(true)
   const [username, setUsername] = useState('')
   const [role, setRole] = useState('viewer')
+  const [deviceProfile, setDeviceProfile] = useState<AccountDeviceProfile>('atendimento')
   const [adminOpen, setAdminOpen] = useState(false)
+  const [adminInitialTab, setAdminInitialTab] = useState<'users' | 'services'>('users')
   const [refreshSeconds, setRefreshSeconds] = useState(60)
   const [appName, setAppName] = useState('GenieACS Analytics')
   const [timezone, setTimezone] = useState('America/Sao_Paulo')
@@ -132,16 +143,43 @@ function App() {
     setContext(previous => ({ ...previous, focus }))
     setActivePage('map')
   }
-  const [theme, setTheme] = useState<'current' | 'netbox' | 'gacs'>(() => {
+  const [theme] = useState<'current' | 'netbox' | 'gacs'>('current')
+
+  const [activeProfile, setActiveProfile] = useState<UserProfileMode>(() => {
     try {
-      const saved = localStorage.getItem('genieacs-analytics-theme')
-      return saved === 'netbox' || saved === 'gacs' ? saved : 'current'
-    } catch { return 'current' }
+      const saved = localStorage.getItem('genieanalytics.profile') as UserProfileMode
+      if (saved === 'supervisao' || saved === 'analista' || saved === 'atendimento') return saved
+    } catch {}
+    return 'supervisao'
   })
 
-  useEffect(() => {
-    try { localStorage.setItem('genieacs-analytics-theme', theme) } catch { /* armazenamento local indisponível */ }
-  }, [theme])
+  const [showRawData, setShowRawData] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('genieanalytics.showRaw') === 'true'
+    } catch {
+      return false
+    }
+  })
+
+  const handleProfileChange = (newProfile: UserProfileMode) => {
+    if (role !== 'admin') return
+    setActiveProfile(newProfile)
+    try {
+      localStorage.setItem('genieanalytics.profile', newProfile)
+    } catch {}
+    if (newProfile === 'supervisao') setActivePage('dashboard')
+    if (newProfile === 'analista') setActivePage('analista')
+    if (newProfile === 'atendimento') setActivePage('atendimento')
+  }
+
+  const handleToggleRawData = () => {
+    if (role !== 'admin') return
+    const next = !showRawData
+    setShowRawData(next)
+    try {
+      localStorage.setItem('genieanalytics.showRaw', String(next))
+    } catch {}
+  }
 
   useEffect(() => {
     const syncFromLocation = () => {
@@ -158,8 +196,19 @@ function App() {
   }, [])
 
   useEffect(() => {
+    if (!authenticated || role === 'admin' || deviceProfile !== 'atendimento') return
+    if (activePage === 'atendimento' || (activePage === 'cpes' && selectedCpeId)) return
+    setActivePage('atendimento')
+    setSelectedCpeId('')
+    setSelectedCpeTab('overview')
+    setInventoryDialog(null)
+  }, [activePage, authenticated, deviceProfile, role, selectedCpeId])
+
+  useEffect(() => {
     let hash = '#dashboard'
-    if (activePage === 'cpes' || activePage === 'map') {
+    if (activePage === 'atendimento') hash = '#/atendimento'
+    else if (activePage === 'analista') hash = '#/analista'
+    else if (activePage === 'cpes' || activePage === 'map') {
       hash = cpeHash(selectedCpeId, selectedCpeTab, context.manufacturer, context.model, activePage === 'map' ? context.focus : undefined)
     }
     else if (activePage === 'reports') hash = '#/reports'
@@ -170,6 +219,10 @@ function App() {
 
 
   const loadDashboard = useCallback(async () => {
+    if (role !== 'admin' && deviceProfile === 'atendimento') {
+      setLoading(false)
+      return
+    }
     setLoading(true)
     setError('')
 
@@ -208,7 +261,7 @@ function App() {
     } finally {
       setLoading(false)
     }
-  }, [])
+  }, [deviceProfile, role])
 
   const loadSystemMetrics = useCallback(async () => {
     try {
@@ -268,11 +321,25 @@ function App() {
       .then(data => {
         if (!active) return
         setAuthenticated(Boolean(data.authenticated))
-       setUsername(data.username || '')
-       setRole(data.role || 'viewer')
+        setUsername(data.username || '')
+        setRole(data.role || 'viewer')
+        const nextDeviceProfile: AccountDeviceProfile = ['atendimento', 'redes', 'gerencia'].includes(data.deviceProfile) ? data.deviceProfile : 'atendimento'
+        setDeviceProfile(nextDeviceProfile)
+        if (data.role === 'admin') {
+          setActiveProfile('supervisao')
+          if (initialRoute.page === 'atendimento') setActivePage('dashboard')
+        } else {
+          setActiveProfile(uiProfileForAccount(nextDeviceProfile))
+          setShowRawData(false)
+          if (nextDeviceProfile === 'atendimento' && !(initialRoute.page === 'cpes' && initialRoute.cpeId)) {
+            setActivePage('atendimento')
+            setSelectedCpeId('')
+          } else if (initialRoute.page === 'map' && data.mapCanRead !== true) {
+            setActivePage(nextDeviceProfile === 'redes' ? 'analista' : 'dashboard')
+          } else if (initialRoute.page === 'dashboard' && nextDeviceProfile === 'redes') setActivePage('analista')
+        }
         setCheckingAuth(false)
         if (data.authenticated) {
-          void loadDashboard()
           fetch('/analytics/api/settings', { credentials: 'same-origin' }).then(r => r.ok ? r.json() : null).then(s => { if (s?.refreshSeconds) setRefreshSeconds(s.refreshSeconds); if (s?.siteName) setAppName(s.siteName); if (s?.timezone) setTimezone(s.timezone) }).catch(() => {})
         }
         else setLoading(false)
@@ -288,10 +355,19 @@ function App() {
   }, [loadDashboard])
 
   useEffect(() => {
-    if (!authenticated || refreshSeconds < 15) return
+    if (!authenticated) return
+    if (role !== 'admin' && deviceProfile === 'atendimento') {
+      setLoading(false)
+      return
+    }
+    void loadDashboard()
+  }, [authenticated, deviceProfile, role, loadDashboard])
+
+  useEffect(() => {
+    if (!authenticated || refreshSeconds < 15 || (role !== 'admin' && deviceProfile === 'atendimento')) return
     const timer = window.setInterval(() => { void loadDashboard() }, refreshSeconds * 1000)
     return () => window.clearInterval(timer)
-  }, [authenticated, refreshSeconds, loadDashboard])
+  }, [authenticated, deviceProfile, role, refreshSeconds, loadDashboard])
 
   useEffect(() => { document.title = appName }, [appName])
 
@@ -349,9 +425,9 @@ function App() {
     }
   }
 
-  const chartTextColor = theme === 'netbox' ? '#a5b7c7' : theme === 'gacs' ? '#9bbcc2' : '#8da79a'
-  const chartAxisColor = theme === 'netbox' ? '#91a4b5' : theme === 'gacs' ? '#83a8af' : '#789489'
-  const chartGridColor = theme === 'netbox' ? '#2b3c4b' : theme === 'gacs' ? '#1c4652' : '#172820'
+  const chartTextColor = theme === 'netbox' ? '#a5b7c7' : theme === 'gacs' ? '#9bbcc2' : '#888888'
+  const chartAxisColor = theme === 'netbox' ? '#91a4b5' : theme === 'gacs' ? '#83a8af' : '#737373'
+  const chartGridColor = theme === 'netbox' ? '#2b3c4b' : theme === 'gacs' ? '#1c4652' : '#242424'
 
   const manufacturerOption = useMemo<EChartsOption>(() => ({
     backgroundColor: 'transparent',
@@ -370,7 +446,7 @@ function App() {
       center: ['34%', '50%'],
       cursor: 'pointer',
       avoidLabelOverlap: true,
-      itemStyle: { borderColor: theme === 'netbox' ? '#172431' : theme === 'gacs' ? '#0d2530' : '#050708', borderWidth: 3, borderRadius: 5 },
+      itemStyle: { borderColor: theme === 'netbox' ? '#172431' : theme === 'gacs' ? '#0d2530' : '#121212', borderWidth: 2 },
       label: { show: false },
       emphasis: { label: { show: true, color: '#fff', fontSize: 13, fontWeight: 'bold' } },
       data: (distribution?.manufacturers ?? []).map((item) => ({
@@ -379,13 +455,13 @@ function App() {
       })),
     }],
     color: theme === 'current'
-      ? ['#a7ff5d', '#45f4bc', '#3bbdf4', '#dafb5a', '#9e71ff', '#ff5f9e', '#ffc857', '#5ce1e6']
+      ? ['#00c853', '#71d89a', '#b1e2c1', '#168d45', '#56b876', '#9acdaa', '#378956', '#d7f0df']
       : ['#a78bfa', '#7c3aed', '#c084fc', '#6366f1', '#8b5cf6', '#d946ef', '#4f46e5', '#9333ea'],
   }), [distribution, theme, chartTextColor])
 
   const systemOption = useMemo<EChartsOption>(() => ({
     backgroundColor: 'transparent',
-    color: theme === 'current' ? ['#45f4bc', '#3bbdf4'] : theme === 'netbox' ? ['#47b7f0', '#7fd39a'] : ['#a78bfa', '#38bdf8'],
+    color: theme === 'current' ? ['#00c853', '#888888'] : theme === 'netbox' ? ['#47b7f0', '#7fd39a'] : ['#a78bfa', '#38bdf8'],
     grid: { left: 42, right: 18, top: 18, bottom: 30 },
     tooltip: { trigger: 'axis', valueFormatter: (value: unknown) => `${Number(value).toFixed(1)}%` },
     legend: { top: 0, right: 8, textStyle: { color: chartTextColor, fontSize: 10 } },
@@ -424,8 +500,8 @@ function App() {
         showBackground: true,
         backgroundStyle: { color: chartGridColor, borderRadius: 5 },
         itemStyle: {
-          color: theme === 'current' ? '#45f4bc' : theme === 'netbox' ? '#47b7f0' : '#9870ed',
-          borderRadius: [0, 5, 5, 0],
+          color: theme === 'current' ? '#00c853' : theme === 'netbox' ? '#47b7f0' : '#9870ed',
+          borderRadius: 0,
         },
         label: { show: true, position: 'right', color: chartTextColor, fontSize: 10 },
       }],
@@ -454,15 +530,17 @@ function App() {
         type: 'bar',
         data: items.map((item) => item.devices),
         barWidth: 12,
-        itemStyle: { color: theme === 'current' ? '#a7ff5d' : theme === 'netbox' ? '#68c7ee' : '#6475d9', borderRadius: [0, 5, 5, 0] },
+        itemStyle: { color: theme === 'current' ? '#00c853' : theme === 'netbox' ? '#68c7ee' : '#6475d9', borderRadius: 0 },
         label: { show: true, position: 'right', color: chartTextColor, fontSize: 10 },
       }],
     }
   }, [distribution, theme, chartAxisColor, chartGridColor, chartTextColor])
 
-  const total = quality?.quality.total ?? 0
-  const identified = quality?.quality.firmwareIdentified ?? 0
-  const qualityPercent = total ? Math.round((identified / total) * 100) : 0
+  const total = quality?.quality?.total
+  const identified = quality?.quality?.firmwareIdentified
+  const qualityPercent = typeof total === 'number' && total > 0 && typeof identified === 'number'
+    ? Math.round((identified / total) * 100)
+    : null
   const updatedLabel = lastUpdate
     ? lastUpdate.toLocaleTimeString('pt-BR', { timeZone: timezone })
     : 'Aguardando consulta'
@@ -473,12 +551,30 @@ function App() {
 
   if (!authenticated) {
     return <AuthPage onAuthenticated={() => {
-      setAuthenticated(true)
       fetch('/analytics/api/auth/session', { credentials: 'same-origin' })
         .then(r => r.ok ? r.json() : null)
-        .then(d => { if (d?.username) setUsername(d.username); if (d?.role) setRole(d.role) })
+        .then(d => {
+          if (!d?.authenticated) return
+          const nextRole = d.role || 'viewer'
+          const nextDeviceProfile: AccountDeviceProfile = ['atendimento', 'redes', 'gerencia'].includes(d.deviceProfile) ? d.deviceProfile : 'atendimento'
+          setUsername(d.username || '')
+          setRole(nextRole)
+          setDeviceProfile(nextDeviceProfile)
+          if (nextRole === 'admin') {
+            setActiveProfile('supervisao')
+            setActivePage('dashboard')
+          } else {
+            setActiveProfile(uiProfileForAccount(nextDeviceProfile))
+            setShowRawData(false)
+            if (nextDeviceProfile === 'atendimento') {
+              setActivePage('atendimento')
+              setSelectedCpeId('')
+              setSelectedCpeTab('overview')
+            } else setActivePage(nextDeviceProfile === 'redes' ? 'analista' : 'dashboard')
+          }
+          setAuthenticated(true)
+        })
         .catch(() => {})
-      void loadDashboard()
     }} />
   }
 
@@ -493,64 +589,47 @@ function App() {
           </div>
         </div>
 
-        {theme === 'netbox' ? <>
-          <div className="side-label">WORKSPACE</div>
-          <nav className="side-nav netbox-navigation" aria-label="Navegação do inventário">
-            <button className={`nav-item ${activePage === 'dashboard' ? 'active' : ''}`} onClick={() => setActivePage('dashboard')}><LayoutDashboard size={16} /> Visão geral</button>
-            <details className="nav-group" open><summary><Router size={15} /> Inventário <ChevronRight size={14} /></summary><div>
-              <button className={`nav-item ${activePage === 'cpes' ? 'active' : ''}`} onClick={() => openManufacturerCpes('')}>CPEs</button>
-              <button className={`nav-item ${activePage === 'inventory' && inventoryDialog?.kind === 'devices' ? 'active' : ''}`} onClick={() => openInventoryList('devices', 'Lista de CPEs')}>Dados GenieACS</button>
-            </div></details>
-            <details className="nav-group" open><summary><Server size={15} /> Operação <ChevronRight size={14} /></summary><div>
-              <button className={`nav-item ${activePage === 'inventory' && inventoryDialog?.kind === 'tasks' ? 'active' : ''}`} onClick={() => openInventoryList('tasks', 'Lista de Tasks')}>Tasks</button>
-              <button className={`nav-item ${activePage === 'inventory' && inventoryDialog?.kind === 'faults' ? 'active' : ''}`} onClick={() => openInventoryList('faults', 'Lista de Faults')}>Faults</button>
-              <button className={`nav-item ${activePage === 'inventory' && inventoryDialog?.kind === 'virtualParameters' ? 'active' : ''}`} onClick={() => openInventoryList('virtualParameters', 'Virtual Parameters')}>Virtual Parameters</button>
-            </div></details>
-            <details className="nav-group" open><summary><MapPinned size={15} /> Análise <ChevronRight size={14} /></summary><div>
-              <button className={`nav-item ${activePage === 'map' ? 'active' : ''}`} onClick={() => openMap()}>Mapa</button>
-              <button className={`nav-item ${activePage === 'reports' ? 'active' : ''}`} onClick={() => setActivePage('reports')}>Relatórios</button>
-            </div></details>
-          </nav>
-          <div className="side-label secondary-label">ADMINISTRAÇÃO</div>
-          {role === 'admin' && <button className="nav-item profile-link" onClick={() => setAdminOpen(true)}><Database size={16} /> Conexões e usuários</button>}
-          <button className="nav-item profile-link" onClick={() => { setProfileOpen(true); setProfileError(''); setProfileMessage('') }}><UserRound size={16} /> Meu perfil</button>
-        </> : theme === 'gacs' ? <>
-          <nav className="side-nav gacs-navigation" aria-label="Navegação principal">
-            <button className={`nav-item ${activePage === 'dashboard' ? 'active' : ''}`} onClick={() => setActivePage('dashboard')}><LayoutDashboard size={16} /> Painel</button>
+        <div className="side-label">PERFIL: {activeProfile === 'supervisao' ? 'GERÊNCIA' : activeProfile === 'analista' ? 'REDES' : 'ATENDIMENTO'}</div>
+        <nav className="side-nav">
+          {activeProfile === 'supervisao' && <>
+            <button className={`nav-item ${activePage === 'dashboard' ? 'active' : ''}`} onClick={() => setActivePage('dashboard')}><LayoutDashboard size={16} /> Painel Executivo</button>
             <button className={`nav-item ${activePage === 'cpes' ? 'active' : ''}`} onClick={() => openManufacturerCpes('')}><Router size={16} /> Dispositivos</button>
-            <button className={`nav-item ${activePage === 'inventory' && inventoryDialog?.kind === 'tasks' ? 'active' : ''}`} onClick={() => openInventoryList('tasks', 'Lista de Tasks')}><Server size={16} /> Tasks</button>
             <button className={`nav-item ${activePage === 'map' ? 'active' : ''}`} onClick={() => openMap()}><MapPinned size={16} /> Mapa</button>
             <button className={`nav-item ${activePage === 'reports' ? 'active' : ''}`} onClick={() => setActivePage('reports')}><FileBarChart2 size={16} /> Relatórios</button>
-          </nav>
-          <div className="gacs-account-nav">
-            <button className="nav-item profile-link" onClick={() => { setProfileOpen(true); setProfileError(''); setProfileMessage('') }}><UserRound size={16} /> {username}</button>
-            {role === 'admin' && <button className="nav-item profile-link" onClick={() => setAdminOpen(true)}><Settings2 size={16} /> Administração</button>}
-            <button className="nav-item profile-link" onClick={() => void logout()}><LogOut size={16} /> Sair</button>
-          </div>
-        </> : <>
-          <div className="side-label">MONITORAMENTO</div>
-          <nav className="side-nav gaos-navigation">
-            <button className={`nav-item ${activePage === 'dashboard' ? 'active' : ''}`} onClick={() => setActivePage('dashboard')}><LayoutDashboard size={17} /> Painel CPE</button>
-            <button className={`nav-item ${activePage === 'cpes' ? 'active' : ''}`} onClick={() => openManufacturerCpes('')}><Router size={17} /> CPEs</button>
-            <button className={`nav-item ${activePage === 'inventory' && inventoryDialog?.kind === 'tasks' ? 'active' : ''}`} onClick={() => openInventoryList('tasks', 'Lista de Tasks')}><Server size={17} /> Tasks</button>
-            <button className={`nav-item ${activePage === 'map' ? 'active' : ''}`} onClick={() => openMap()}><MapPinned size={17} /> Mapa</button>
-            <button className={`nav-item ${activePage === 'reports' ? 'active' : ''}`} onClick={() => setActivePage('reports')}><FileBarChart2 size={17} /> Relatórios</button>
-          </nav>
-          <div className="side-label secondary-label">SISTEMA</div>
-          {role === 'admin' && <button className="nav-item profile-link" onClick={() => setAdminOpen(true)}><Database size={17} /> MongoDB</button>}
-          <button className="nav-item profile-link" onClick={() => { setProfileOpen(true); setProfileError(''); setProfileMessage('') }}><UserRound size={17} /> Perfil</button>
-          {role === 'admin' && <button className="nav-item profile-link" onClick={() => setAdminOpen(true)}><Settings2 size={17} /> Administração</button>}
-        </>}
+          </>}
+
+          {activeProfile === 'analista' && <>
+            <button className={`nav-item ${activePage === 'cpes' ? 'active' : ''}`} onClick={() => openManufacturerCpes('')}><Router size={16} /> Dispositivos Turbo</button>
+            <button className={`nav-item ${activePage === 'analista' ? 'active' : ''}`} onClick={() => setActivePage('analista')}><Server size={16} /> Engenharia & Matriz</button>
+            <button className={`nav-item ${activePage === 'dashboard' ? 'active' : ''}`} onClick={() => setActivePage('dashboard')}><LayoutDashboard size={16} /> Painel Geral</button>
+            <button className={`nav-item ${activePage === 'map' ? 'active' : ''}`} onClick={() => openMap()}><MapPinned size={16} /> Mapa</button>
+            <button className={`nav-item ${activePage === 'reports' ? 'active' : ''}`} onClick={() => setActivePage('reports')}><FileBarChart2 size={16} /> Relatórios</button>
+            {showRawData && <>
+              <div className="side-label secondary-label">DADOS BRUTOS (MONGO / ACS)</div>
+              <button className={`nav-item ${activePage === 'inventory' && inventoryDialog?.kind === 'tasks' ? 'active' : ''}`} onClick={() => openInventoryList('tasks', 'Lista de Tasks')}><Server size={16} /> Tasks</button>
+              <button className={`nav-item ${activePage === 'inventory' && inventoryDialog?.kind === 'faults' ? 'active' : ''}`} onClick={() => openInventoryList('faults', 'Lista de Faults')}><AlertTriangle size={16} /> Faults</button>
+              <button className={`nav-item ${activePage === 'inventory' && inventoryDialog?.kind === 'virtualParameters' ? 'active' : ''}`} onClick={() => openInventoryList('virtualParameters', 'Virtual Parameters')}><Database size={16} /> Virtual Parameters</button>
+            </>}
+          </>}
+
+          {activeProfile === 'atendimento' && <>
+            <button className={`nav-item ${activePage === 'atendimento' ? 'active' : ''}`} onClick={() => setActivePage('atendimento')}><Zap size={16} /> Atendimento Rápido</button>
+          </>}
+          {role === 'admin' && <>
+            <button className="nav-item" onClick={() => { setAdminInitialTab('services'); setAdminOpen(true) }}><Activity size={16} /> Serviços</button>
+            <button className="nav-item" onClick={() => { setAdminInitialTab('users'); setAdminOpen(true) }}><Settings2 size={16} /> Administração</button>
+          </>}
+          <button className="nav-item" onClick={() => setProfileOpen(true)}><UserRound size={16} /> Minha conta</button>
+        </nav>
 
         <div className="sidebar-bottom">
           <div className="connection-card">
             <span className="connection-dot" />
             <div>
-              <strong>Banco conectado</strong>
-              <small>MongoDB · read-only</small>
+              <strong>{overview?.inventory?.devices ?? '—'} CPEs no inventário</strong>
+              <small>GenieACS Analytics</small>
             </div>
           </div>
-          <div className="version">{appName} · v0.9.0-preview</div>
           <button className="logout-button" onClick={() => void logout()}>
             Sair
           </button>
@@ -559,18 +638,17 @@ function App() {
 
       <main className="main-content">
         <header className="topbar">
-          <div className="breadcrumb">Analytics <ChevronRight size={14} /> <strong>{activePage === 'dashboard' ? 'Painel CPE' : activePage === 'cpes' ? selectedCpeId ? 'Detalhe da CPE' : 'CPEs' : activePage === 'inventory' ? inventoryDialog?.title || 'Inventário GenieACS' : activePage === 'reports' ? 'Relatórios' : 'Mapa'}</strong></div>
+          <div className="breadcrumb">
+            Analytics <ChevronRight size={14} /> <strong>{activePage === 'dashboard' ? 'Painel Executivo' : activePage === 'atendimento' ? 'Atendimento' : activePage === 'analista' ? 'Engenharia de Redes' : activePage === 'cpes' ? selectedCpeId ? selectedCpeTab === 'diagnostic' ? 'Diagnóstico da CPE' : 'Detalhe da CPE' : 'Dispositivos' : activePage === 'reports' ? 'Relatórios' : 'Mapa'}</strong>
+          </div>
           <div className="topbar-right">
-            <SkinPicker skin={skin} change={value => setSkin(selectSkin(value))} />
-            <div className="theme-picker" role="group" aria-label="Tema visual">
-              {([['current', 'Atual'], ['netbox', 'NetBox'], ['gacs', 'GACS']] as const).map(([id, label]) => <button key={id} type="button" aria-pressed={theme === id} className={theme === id ? 'selected' : ''} onClick={() => setTheme(id)}>{label}</button>)}
-            </div>
-            <span className="live-status"><span /> SISTEMA ONLINE</span>
-            <div className="mobile-account-actions" aria-label="Conta">
-              <button type="button" title="Meu perfil" aria-label="Meu perfil" onClick={() => { setProfileOpen(true); setProfileError(''); setProfileMessage('') }}><UserRound size={16} /></button>
-              {role === 'admin' && <button type="button" title="Administração" aria-label="Administração" onClick={() => setAdminOpen(true)}><Settings2 size={16} /></button>}
-              <button type="button" title="Sair" aria-label="Sair" onClick={() => void logout()}><LogOut size={16} /></button>
-            </div>
+            {role === 'admin' ? <ProfileSelector
+              currentProfile={activeProfile}
+              onProfileChange={handleProfileChange}
+              showRawData={showRawData}
+              onToggleRawData={handleToggleRawData}
+            /> : <span className="account-profile-badge">PERFIL: {deviceProfile === 'atendimento' ? 'ATENDIMENTO' : deviceProfile === 'redes' ? 'REDES' : 'GERÊNCIA'}</span>}
+            <span className="live-status"><span /> ONLINE</span>
             <button className="refresh-button" onClick={() => activePage === 'inventory' && inventoryDialog ? void loadInventoryList(inventoryDialog.kind, inventoryList?.page ?? 1, inventorySearch) : void loadDashboard()} disabled={loading || inventoryLoading}>
               <RefreshCw size={15} className={loading || inventoryLoading ? 'spin' : ''} />
               {loading || inventoryLoading ? 'Atualizando' : 'Atualizar'}
@@ -578,8 +656,34 @@ function App() {
           </div>
         </header>
 
+        {activePage === 'atendimento' && (
+          <section className="page-content">
+            <AtendimentoWorkspace username={username} onOpenCpe={(id, tab = 'overview') => { setSelectedCpeId(id); setSelectedCpeTab(tab); setActivePage('cpes') }} />
+          </section>
+        )}
+
+        {activePage === 'analista' && (
+          <section className="page-content">
+            <AnalistaWorkspace
+              firmwareCompliance={firmwareCompliance}
+              onFilterCpes={(mfg) => openManufacturerCpes(mfg)}
+            />
+          </section>
+        )}
+
         {activePage === 'dashboard' && <section className="page-content dashboard-page" id="overview">
-          <div className="page-heading">
+          <DashboardWidgets
+            overview={overview}
+            lifecycleSummary={lifecycleSummary}
+            stabilitySummary={stabilitySummary}
+            distribution={distribution}
+            quality={quality}
+            wifiSummary={wifiSummary}
+            firmwareCompliance={firmwareCompliance}
+            onOpenSection={(sec) => { if (sec === 'cpes') openManufacturerCpes(''); }}
+          />
+
+          <div className="page-heading" style={{ marginTop: '24px' }}>
             <div>
               <div className="eyebrow">CENTRAL DE INTELIGÊNCIA</div>
               <h1>Visão geral</h1>
@@ -611,10 +715,8 @@ function App() {
           <section className="lifecycle-summary gaos-lifecycle" aria-label="Resumo do ciclo de vida das CPEs">
             <div className="section-caption"><span>CICLO DE VIDA DAS CPEs</span><i /></div>
             <div className="lifecycle-summary-grid">
-              <LifecycleMetric label="Online pelo último Inform" value={lifecycleSummary?.online} detail={`de ${numberFormat.format(lifecycleSummary?.tracked ?? 0)} acompanhadas`} tone="online" loading={loading} />
-              <LifecycleMetric label={`Novas nas últimas 24h`} value={lifecycleSummary?.new_24h} detail="Primeira aparição observada" tone="new" loading={loading} />
+              <LifecycleMetric label="Online pelo último Inform" value={lifecycleSummary?.online} detail={lifecycleSummary?.tracked == null ? 'Total acompanhado indisponível' : `de ${numberFormat.format(lifecycleSummary.tracked)} acompanhadas`} tone="online" loading={loading} />
               <LifecycleMetric label="Abandonadas" value={lifecycleSummary?.abandoned} detail={`Sem comunicação há mais de ${lifecycleSummary?.abandonmentDays ?? 7} dias`} tone="abandoned" loading={loading} />
-              <LifecycleMetric label="Retornaram nos últimos 7d" value={lifecycleSummary?.returned_7d} detail="Após ausência registrada" tone="returned" loading={loading} />
               <LifecycleMetric label="Arquivadas" value={lifecycleSummary?.archived} detail={`Ausência de inventário por mais de ${lifecycleSummary?.archiveDays ?? 30} dias`} tone="archived" loading={loading} />
             </div>
             <p className="lifecycle-summary-note">Resumo calculado do histórico PostgreSQL. A classificação depende dos Inform recebidos pela CPE e da coleta read-only do inventário.</p>
@@ -638,8 +740,8 @@ function App() {
               {stability.total > 0 && <small>{stability.total - stability.tracked} sem amostra recente, incluídas no total do inventário.</small>}
             </div>
             <div className="stability-kpis">
-              <article><span>Uptime médio recente</span><strong>{uptimeFormat(stabilitySummary?.averageUptimeSeconds)}</strong><small>{numberFormat.format(stabilitySummary?.uptimeTracked ?? 0)} CPEs com amostra válida</small></article>
-              <article><span>Reinicializações detectadas</span><strong>{numberFormat.format(stabilitySummary?.rebootCount7d ?? 0)}</strong><small>Em {numberFormat.format(stabilitySummary?.devicesRebooted7d ?? 0)} CPEs nos últimos 7 dias</small></article>
+              <article><span>Uptime médio recente</span><strong>{uptimeFormat(stabilitySummary?.averageUptimeSeconds)}</strong><small>{stabilitySummary?.uptimeTracked == null ? 'Amostras indisponíveis' : `${numberFormat.format(stabilitySummary.uptimeTracked)} CPEs com amostra válida`}</small></article>
+              <article><span>Reinicializações detectadas</span><strong>{stabilitySummary?.rebootCount7d == null ? '—' : numberFormat.format(stabilitySummary.rebootCount7d)}</strong><small>{stabilitySummary?.devicesRebooted7d == null ? 'CPEs afetadas indisponíveis' : `Em ${numberFormat.format(stabilitySummary.devicesRebooted7d)} CPEs nos últimos 7 dias`}</small></article>
             </div>
             <div className="stability-models">
               <h3>Fabricantes e modelos com mais reinicializações</h3>
@@ -649,11 +751,11 @@ function App() {
           </section>
 
           <section className="panel wifi-park-panel" aria-label="Qualidade global do Wi-Fi">
-            <PanelHeader title="Sinal Wi-Fi do parque" subtitle={`Clientes Wi-Fi observados nos últimos ${wifiSummary?.observationWindowMinutes ?? 100} minutos`} />
+            <PanelHeader title="Sinal Wi-Fi do parque" subtitle={wifiSummary?.observationWindowMinutes == null ? 'Janela de observação indisponível' : `Clientes Wi-Fi observados nos últimos ${wifiSummary.observationWindowMinutes} minutos`} />
             <div className="wifi-park-kpis">
-              <article><span>RSSI médio</span><strong>{wifiSummary?.averageRssiDbm == null ? 'Sem amostras dBm' : `${numberFormat.format(wifiSummary.averageRssiDbm)} dBm`}</strong><small>{numberFormat.format(wifiSummary?.clientsWithRssiDbm ?? 0)} clientes com RSSI em dBm</small></article>
-              <article><span>Sinal fraco</span><strong>{numberFormat.format(wifiSummary?.weakSignalClients ?? 0)}</strong><small>Clientes com RSSI ≤ −71 dBm</small></article>
-              <article><span>Clientes observados</span><strong>{numberFormat.format(wifiSummary?.clientsObserved ?? 0)}</strong><small>Em {numberFormat.format(wifiSummary?.cpesWithWifiClients ?? 0)} CPEs</small></article>
+              <article><span>RSSI médio</span><strong>{wifiSummary?.averageRssiDbm == null ? 'Sem amostras dBm' : `${numberFormat.format(wifiSummary.averageRssiDbm)} dBm`}</strong><small>{wifiSummary?.clientsWithRssiDbm == null ? 'Contagem indisponível' : `${numberFormat.format(wifiSummary.clientsWithRssiDbm)} clientes com RSSI em dBm`}</small></article>
+              <article><span>Sinal fraco</span><strong>{wifiSummary?.weakSignalClients == null ? '—' : numberFormat.format(wifiSummary.weakSignalClients)}</strong><small>Clientes com RSSI ≤ −71 dBm</small></article>
+              <article><span>Clientes observados</span><strong>{wifiSummary?.clientsObserved == null ? '—' : numberFormat.format(wifiSummary.clientsObserved)}</strong><small>{wifiSummary?.cpesWithWifiClients == null ? 'CPEs observadas indisponíveis' : `Em ${numberFormat.format(wifiSummary.cpesWithWifiClients)} CPEs`}</small></article>
             </div>
             <p className="wifi-park-note">Média calculada apenas com valores entre −100 e −1 dBm. Valores positivos de SignalStrength podem representar percentual e ficam fora da média; o painel não converte nem estima unidades.</p>
           </section>
@@ -705,19 +807,19 @@ function App() {
               <PanelHeader title="Qualidade do inventário" subtitle="Cobertura dos campos principais" />
               <div className="quality-score">
                 <div className="quality-ring">
-                  <strong>{qualityPercent}%</strong>
+                  <strong>{qualityPercent == null ? '—' : `${qualityPercent}%`}</strong>
                   <span>COBERTURA</span>
                 </div>
                 <div className="quality-description">
                   <div className="quality-good"><CheckCircle2 size={16} /> Inventário identificado</div>
-                  <p>{numberFormat.format(identified)} de {numberFormat.format(total)} dispositivos com firmware identificado.</p>
+                  <p>{identified == null || total == null ? 'Dados de qualidade indisponíveis.' : `${numberFormat.format(identified)} de ${numberFormat.format(total)} dispositivos com firmware identificado.`}</p>
                 </div>
               </div>
               <div className="quality-list">
-                <QualityRow label="Fabricante" value={quality?.quality.manufacturerIdentified} total={total} />
-                <QualityRow label="Modelo" value={quality?.quality.modelIdentified} total={total} />
-                <QualityRow label="Firmware" value={quality?.quality.firmwareIdentified} total={total} />
-                <QualityRow label="Último inform" value={quality?.quality.lastInformPresent} total={total} />
+                <QualityRow label="Fabricante" value={quality?.quality?.manufacturerIdentified} total={total} />
+                <QualityRow label="Modelo" value={quality?.quality?.modelIdentified} total={total} />
+                <QualityRow label="Firmware" value={quality?.quality?.firmwareIdentified} total={total} />
+                <QualityRow label="Último inform" value={quality?.quality?.lastInformPresent} total={total} />
               </div>
             </section>
           </div>
@@ -747,6 +849,7 @@ function App() {
 
         {(activePage === 'cpes' || activePage === 'map') && <CpeWorkspace
           key={listRevision}
+          technical={activeProfile!=='atendimento'}
           view={activePage}
           role={role}
           filters={context}
@@ -829,8 +932,8 @@ function App() {
             </section>
           </div>
         )}
-        {adminOpen && <AdminPanel onClose={() => {
-          setAdminOpen(false)
+        {adminOpen && <AdminPanel initialTab={adminInitialTab} onClose={() => {
+          setAdminOpen(false); setListRevision(n=>n+1)
           fetch('/analytics/api/settings', { credentials: 'same-origin' }).then(r => r.ok ? r.json() : null).then(s => {
             if (s?.refreshSeconds) setRefreshSeconds(s.refreshSeconds)
             if (s?.siteName) setAppName(s.siteName)
@@ -886,15 +989,15 @@ function EmptyChart({ loading }: { loading: boolean }) {
   return <div className="empty-chart">{loading ? 'Carregando dados...' : 'Nenhum dado disponível'}</div>
 }
 
-function QualityRow({ label, value, total }: { label: string; value?: number; total: number }) {
-  const percent = total && value !== undefined ? Math.round((value / total) * 100) : 0
+function QualityRow({ label, value, total }: { label: string; value?: number; total?: number }) {
+  const percent = total != null && total > 0 && value !== undefined ? Math.round((value / total) * 100) : null
   return (
     <div className="quality-row">
       <div className="quality-row-head">
         <span>{label}</span>
-        <strong>{value === undefined ? '—' : `${percent}%`}</strong>
+        <strong>{percent == null ? '—' : `${percent}%`}</strong>
       </div>
-      <div className="progress-track"><div className="progress-fill" style={{ width: `${percent}%` }} /></div>
+      {percent != null && <div className="progress-track"><div className="progress-fill" style={{ width: `${percent}%` }} /></div>}
     </div>
   )
 }

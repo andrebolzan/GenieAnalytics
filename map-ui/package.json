@@ -1,0 +1,13 @@
+{
+  "name": "@genieanalytics/cpe-map",
+  "version": "0.21.0-preview",
+  "private": true,
+  "type": "module",
+  "main": "CpeMap.tsx",
+  "types": "CpeMap.tsx",
+  "dependencies": {
+    "leaflet": "1.9.4",
+    "@types/leaflet": "1.9.21"
+  },
+  "peerDependencies": { "react": ">=18" }
+}

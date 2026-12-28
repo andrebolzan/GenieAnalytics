@@ -6,28 +6,10 @@
   padding-block: 8px;
 }
 .app-shell[data-skin] .topbar-right { flex-wrap: wrap; min-width: 0; }
-.app-shell[data-skin] .skin-picker {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 3px 6px 3px 10px;
-  border-radius: 8px;
-  background: #102231;
-  color: #eef7ff;
-  font-size: 13px;
-}
-.app-shell[data-skin] .skin-picker select {
-  font: inherit;
-  min-height: 32px;
-  background: #102231;
-  color: #eef7ff;
-  border: 1px solid #92b9ce;
-  border-radius: 5px;
-}
 .app-shell[data-skin] :focus-visible {
-  outline: 3px solid #ffdf76;
+  outline: 2px solid #00c853;
   outline-offset: 2px;
-  box-shadow: 0 0 0 2px #07111c;
+  box-shadow: none;
   scroll-margin-block: 10rem;
 }
 .app-shell[data-skin="standard"] .skin-telemetry { display: contents; }

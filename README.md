@@ -1,84 +1,106 @@
-# GenieACS Analytics 🚀
+# GenieACS Analytics
 
-Monitoramento Inteligente, Análise de Ambiente e Gestão de Ciclo de Vida para ISPs.
+GenieACS Analytics é uma aplicação web para consultar e analisar CPEs gerenciadas pelo GenieACS. Ela lê o MongoDB operacional do ACS e mantém históricos e configurações próprios no PostgreSQL.
 
-**GenieACS Analytics** é uma camada de inteligência e visualização projetada para operar em conjunto com o GenieACS (CWMP/TR-069). O foco da ferramenta é transformar dados brutos de inventário em indicadores estratégicos para suporte técnico (TMA) e gestão de frota (Churn).
+## Como funciona
 
----
+```text
+Navegador → Nginx / frontend → API Fastify
+                                  ├── MongoDB do GenieACS (leitura)
+                                  └── PostgreSQL do Analytics (histórico e controle)
+```
 
-## 🌟 Diferenciais da Versão v0.9.0-preview
+- **Frontend:** React, servido pelo Nginx na porta local `8030`.
+- **API:** Fastify, acessível internamente pelo frontend na porta `3080`.
+- **MongoDB:** banco existente do GenieACS. Configure uma conta com permissão somente de leitura para a aplicação.
+- **PostgreSQL:** banco criado pelo Compose para histórico e controle do Analytics. Os dados ficam no volume `genieanalytics-production-history`.
 
-- **WiFi Analyzer (Spectrum Analysis):** Visualização técnica de espectro em parábolas (Frequência vs RSSI), permitindo identificar interferências de redes vizinhas e ocupação de canais em 2.4GHz e 5GHz.
-- **Lifecycle Engine:** Monitoramento persistente de eventos. Detecta automaticamente quando uma CPE é instalada (First Seen), quando abandona a rede (>7 dias offline) ou quando retorna.
-- **Timeline Unificada:** Histórico correlacionado de reboots, trocas de IP WAN e mudanças de canal WiFi.
-- **Arquitetura Dual-DB:** 
-  - **MongoDB:** Acesso em tempo real (Read-Only) aos dados operacionais do GenieACS.
-  - **PostgreSQL:** Armazenamento persistente de séries temporais de CPU e histórico técnico.
+A aplicação não substitui o GenieACS e não cria nem altera CPEs. As consultas ao MongoDB do ACS são somente leitura.
 
----
+O catálogo dos paths TR-069 confirmados por fabricante, modelo e firmware fica em [CPE-Mapping](./CPE-Mapping/README.md). O [JSON dos mapeamentos](./CPE-Mapping/cpe-mappings.json) pode ser baixado diretamente do GitHub.
 
-## 🏗️ Arquitetura e Escalabilidade
+O menu administrativo **Serviços** mostra o estado da interface e da API e verifica a conectividade com PostgreSQL e MongoDB. Nginx, Docker e processos GenieACS (CWMP, NBI e FS) são identificados separadamente; ficam como “não monitorado” enquanto não houver uma sonda configurada para eles.
 
-O sistema foi dimensionado para suportar parques de **até 5000 CPEs** em uma única instância, utilizando:
-- **Agregação de Dados:** Amostragem inteligente (padrão 50 min) para reduzir IO no banco de dados.
-- **Performance:** Frontend React otimizado com ECharts para renderização fluida de grandes volumes de dados.
-- **Segurança:** Sistema de ACL para acesso granular ao mapa e dados sensíveis dos clientes.
+## Instalação em produção
 
----
+O Compose de produção usa o MongoDB de um GenieACS já existente e cria somente o PostgreSQL do Analytics. Ele publica a interface em `127.0.0.1:8030`; use um proxy HTTPS externo para acesso pela rede.
 
-## 🛠️ Stack Tecnológica
+### Requisitos
 
-- **Backend:** Node.js + Fastify (Alta performance).
-- **Frontend:** React + Vite + TypeScript.
-- **Visualização:** Apache ECharts (Gráficos técnicos e parábolas).
-- **Infraestrutura:** Docker & Docker Compose (Implantação simplificada).
+- Debian 13 com Docker Engine e o plugin Docker Compose v2 instalados.
+- Acesso de rede do container da API ao MongoDB do GenieACS.
+- Uma conta MongoDB com permissão `read` no banco usado pelo GenieACS.
+- Um proxy HTTPS externo para disponibilizar a aplicação aos usuários.
 
----
+### Baixar e configurar
 
-## 🚀 Instalação Rápida (Produção)
+```bash
+git clone https://github.com/andrebolzan/GenieAnalytics.git
+cd GenieAnalytics
+sudo install -d -m 700 /etc/genieanalytics
+sudo install -m 600 deploy/env.production.example /etc/genieanalytics/production.env
+sudoedit /etc/genieanalytics/production.env
+```
 
-1. **Pré-requisitos:** Docker e Docker Compose instalados.
-2. **Clone e Instale:**
-   ```bash
-   git clone https://github.com/andrebolzan/GenieAnalytics.git
-   cd GenieAnalytics
-   chmod +x instalar-v0.9.sh
-   ./instalar-v0.9.sh
-   ```
-3. **Acesso:** `http://seu-ip:8030/analytics/` (Credenciais padrão: `admin` / `admin`).
+No arquivo `/etc/genieanalytics/production.env`, substitua todos os valores de exemplo. Configure:
 
----
+- `MONGODB_URI` e `MONGODB_DATABASE` para o MongoDB real do GenieACS. A URI deve usar a conta somente leitura.
+- `POSTGRES_DB`, `POSTGRES_USER` e `POSTGRES_PASSWORD` para o banco de histórico do Analytics.
+- `ANALYTICS_HISTORY_URL` com os mesmos usuário, senha e banco PostgreSQL. Codifique na URL os caracteres reservados da senha.
+- `ANALYTICS_CONFIG_KEY` com uma chave aleatória estável. Gere uma vez com `openssl rand -hex 32` e preserve essa chave em backup.
+- `ANALYTICS_INITIAL_ADMIN_PASSWORD` com uma senha exclusiva de pelo menos 12 caracteres.
+- `ANALYTICS_HTTP_BIND_PORT` se a porta local `8030` estiver ocupada.
 
-## 📂 Organização do Projeto
+Mantenha `production.env` fora do repositório e restrito ao usuário administrador do servidor. Não use senhas de DEV.
 
-- `/GenieAnalytics`: Código fonte ativo.
-- `/roadmap`: Planos de evolução e auditorias técnicas.
-- `/recursos_referencia`: Manuais e especificações de parâmetros virtuais.
+### Iniciar
 
-## 🗺️ Roadmap de Evolução
+Na raiz do repositório:
 
-- [x] v0.7 - Geolocalização e Temas (UniFi/NetBox).
-- [x] v0.8 - Telemetria de CPU e Histórico de 30 dias.
-- [x] v0.9 - WiFi Analyzer e Lifecycle Engine.
-- [ ] v1.0 - Cache Redis, Timeline unificada e Descoberta de Vizinhos (Neighbors).
+```bash
+sudo docker compose \
+  --env-file /etc/genieanalytics/production.env \
+  -f docker-compose.production.yml \
+  up -d --build
+```
 
----
+Confira os containers e o health check da API:
 
-## 🎨 Experiência Visual (Temas)
+```bash
+sudo docker compose \
+  --env-file /etc/genieanalytics/production.env \
+  -f docker-compose.production.yml ps
 
-O GenieACS Analytics adapta sua interface e navegação para diferentes perfis de uso. Escolha o tema que melhor se adapta à sua operação:
+curl -fsS http://127.0.0.1:8030/analytics/api/health
+```
 
-### 🌌 Tema UniFi (GACS-Inspired)
-*Foco: Minimalismo e elegância. Ideal para centros de monitoramento (NOC).*
-![Exemplo Tema UniFi](docs/screenshots/theme-unifi.png)
+A interface local fica em `http://127.0.0.1:8030/analytics/`. Para acesso remoto, configure seu proxy HTTPS para encaminhar à porta local indicada por `ANALYTICS_HTTP_BIND_PORT`.
 
-### 🏢 Tema NetBox
-*Foco: Estrutura e densidade de dados. Ideal para gestão de inventário técnico.*
-![Exemplo Tema NetBox](docs/screenshots/theme-netbox.png)
+### Ver logs e atualizar
 
-### 🧬 Tema GAOS (Operacional)
-*Foco: Diagnóstico rápido e monitoramento em tempo real.*
-![Exemplo Tema GAOS](docs/screenshots/theme-gaos.png)
+```bash
+sudo docker compose --env-file /etc/genieanalytics/production.env -f docker-compose.production.yml logs -f analytics frontend history-db
+```
 
----
-Desenvolvido por **André Bolzan** · Foco em Engenharia de Redes e ISPs.
+Depois de obter uma versão publicada e revisar as mudanças, atualize o código e recrie os serviços:
+
+```bash
+git pull --ff-only
+sudo docker compose --env-file /etc/genieanalytics/production.env -f docker-compose.production.yml up -d --build
+```
+
+## Instalação de um pacote fonte
+
+O pacote `.tar.gz` contém o código-fonte e o Compose de produção. Extraia-o, entre na pasta extraída e siga a mesma configuração acima. O pacote não inclui credenciais, dados de CPE nem os arquivos locais usados no Compose de DEV.
+
+Este repositório oferece o procedimento manual de produção descrito acima. Ainda não há um instalador de um comando (`install.sh`).
+
+## Execução para desenvolvimento
+
+O Compose `docker-compose.yml` é exclusivo para DEV. Ele cria MongoDB e PostgreSQL locais e usa bancos com sufixo `_dev`; não o aponte para o MongoDB de produção do GenieACS.
+
+## Limites conhecidos da instalação
+
+- O procedimento acima descreve o Compose e os arquivos de produção disponíveis. A instalação em Debian 13 ainda precisa ser validada em uma máquina limpa.
+- A tela Serviços verifica diretamente a API, PostgreSQL e MongoDB. Docker, Nginx e os processos CWMP/NBI/FS precisam de sondas separadas para apresentar estado operacional.
+- O PostgreSQL do Analytics é persistente. Faça backup do volume e da chave `ANALYTICS_CONFIG_KEY` antes de atualizações ou migrações.

@@ -1,4 +1,4 @@
-// OUI-001: manter vazio até aprovação da fonte (handoff/codex/OUI-001.md).
+// Base OUI local para identificação de fabricantes por MAC
 const assignments = [];
 
 export function normalizeMac(mac) {
