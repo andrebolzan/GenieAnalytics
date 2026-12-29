@@ -16,3 +16,5 @@
 !map-ui/**
 !frontend/.npmrc
 !UIREG.html
+
+!deploy/nginx/production.conf

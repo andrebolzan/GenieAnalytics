@@ -3,27 +3,44 @@ services:
     image: postgres:16-alpine
     restart: unless-stopped
     environment:
-      POSTGRES_DB: genieanalytics_history
-      POSTGRES_USER: analytics_history
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Informe uma senha hexadecimal no .env}
+      POSTGRES_DB: ${POSTGRES_DB:-genieanalytics_history}
+      POSTGRES_USER: ${POSTGRES_USER:-analytics_history}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?O instalador precisa gerar a senha do PostgreSQL}
+    ports:
+      - "127.0.0.1:5434:5432"
     volumes:
       - history_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U analytics_history -d genieanalytics_history"]
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
       interval: 10s
       timeout: 5s
-      retries: 10
+      retries: 12
 
   analytics:
+    image: genieanalytics-backend:latest
     build:
       context: .
       dockerfile: backend/Dockerfile
+    network_mode: host
     restart: unless-stopped
     depends_on:
       history-db:
         condition: service_healthy
     environment:
       APP_MODE: production
+      HOST: ${ANALYTICS_API_BIND_HOST:?O instalador precisa detectar o gateway Docker}
+      PORT: 3080
+      TLS_ENABLED: "false"
+      COOKIE_SECURE: "true"
+      SERVE_FRONTEND: "false"
+      MONGODB_URI: ${MONGODB_URI:?O instalador precisa configurar analytics_ro}
+      MONGODB_DATABASE: ${MONGODB_DATABASE:-genieacs}
+      MONGODB_URI_2: ${MONGODB_URI_2:-}
+      MONGODB_DATABASE_2: ${MONGODB_DATABASE_2:-}
+      ANALYTICS_HISTORY_URL: ${ANALYTICS_HISTORY_URL:?O instalador precisa configurar PostgreSQL}
+      ANALYTICS_CONFIG_KEY: ${ANALYTICS_CONFIG_KEY:?O instalador precisa gerar a chave do Analytics}
+      ANALYTICS_INITIAL_ADMIN_PASSWORD: ${ANALYTICS_INITIAL_ADMIN_PASSWORD:?O instalador precisa gerar a senha inicial}
+      GENIEACS_NBI_URL: ${GENIEACS_NBI_URL:-}
       IXC_URL: ${IXC_URL:-}
       IXC_TOKEN: ${IXC_TOKEN:-}
       IXC_RESOURCE: ${IXC_RESOURCE:-}
@@ -37,31 +54,33 @@ services:
       IXC_FIELD_NEIGHBORHOOD: ${IXC_FIELD_NEIGHBORHOOD:-}
       IXC_FIELD_CITY: ${IXC_FIELD_CITY:-}
       IXC_FIELD_STATE: ${IXC_FIELD_STATE:-}
-      PORT: 3080
-      TLS_ENABLED: "false"
-      COOKIE_SECURE: "true"
-      SERVE_FRONTEND: "false"
-      MONGODB_URI: ${MONGODB_URI:?Informe a URI de leitura do GenieACS}
-      MONGODB_DATABASE: ${MONGODB_DATABASE:-genieacs}
-      ANALYTICS_HISTORY_URL: postgres://analytics_history:${POSTGRES_PASSWORD:?Defina POSTGRES_PASSWORD}@history-db:5432/genieanalytics_history
-      ANALYTICS_CONFIG_KEY: ${ANALYTICS_CONFIG_KEY:?Defina a chave de configuração}
-      ANALYTICS_INITIAL_ADMIN_PASSWORD: ${ANALYTICS_INITIAL_ADMIN_PASSWORD:?Defina a senha inicial do administrador}
     healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3080/analytics/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      test: ["CMD", "node", "-e", "fetch('http://' + process.env.HOST + ':3080/analytics/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 15s
       timeout: 5s
-      retries: 10
+      retries: 12
 
   frontend:
+    image: genieanalytics-frontend:latest
     build:
       context: .
       dockerfile: frontend/Dockerfile
+      args:
+        NGINX_CONFIG: deploy/nginx/production.conf
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     restart: unless-stopped
     depends_on:
       analytics:
         condition: service_healthy
     ports:
-      - "127.0.0.1:8080:80"
+      - "127.0.0.1:${ANALYTICS_HTTP_BIND_PORT:-8030}:80"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1/analytics/ && wget -q -O /dev/null http://127.0.0.1/analytics/api/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 12
 
 volumes:
   history_data:
+    name: genieanalytics-production-history

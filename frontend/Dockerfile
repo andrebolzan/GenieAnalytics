@@ -7,7 +7,8 @@ COPY frontend/ ./
 RUN npm run build
 
 FROM nginx:stable-alpine
-COPY deploy/nginx/default.conf /etc/nginx/conf.d/default.conf
+ARG NGINX_CONFIG=deploy/nginx/default.conf
+COPY $NGINX_CONFIG /etc/nginx/conf.d/default.conf
 COPY --from=frontend-build /build/frontend/dist /usr/share/nginx/html/analytics
 COPY arquitetura.html /usr/share/nginx/html/analytics/arquitetura.html
 EXPOSE 80
