@@ -29,7 +29,7 @@ services:
     environment:
       APP_MODE: production
       HOST: ${ANALYTICS_API_BIND_HOST:?O instalador precisa detectar o gateway Docker}
-      PORT: 3080
+      PORT: ${ANALYTICS_API_PORT:-3085}
       TLS_ENABLED: "false"
       COOKIE_SECURE: "true"
       SERVE_FRONTEND: "false"
@@ -55,7 +55,7 @@ services:
       IXC_FIELD_CITY: ${IXC_FIELD_CITY:-}
       IXC_FIELD_STATE: ${IXC_FIELD_STATE:-}
     healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://' + process.env.HOST + ':3080/analytics/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      test: ["CMD", "node", "-e", "fetch('http://' + process.env.HOST + ':' + process.env.PORT + '/analytics/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 15s
       timeout: 5s
       retries: 12
@@ -67,16 +67,13 @@ services:
       dockerfile: frontend/Dockerfile
       args:
         NGINX_CONFIG: deploy/nginx/production.conf
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
+    network_mode: host
     restart: unless-stopped
     depends_on:
       analytics:
         condition: service_healthy
-    ports:
-      - "127.0.0.1:${ANALYTICS_HTTP_BIND_PORT:-8030}:80"
     healthcheck:
-      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1/analytics/ && wget -q -O /dev/null http://127.0.0.1/analytics/api/health"]
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8030/analytics/ && wget -q -O /dev/null http://127.0.0.1:8030/analytics/api/health"]
       interval: 15s
       timeout: 5s
       retries: 12

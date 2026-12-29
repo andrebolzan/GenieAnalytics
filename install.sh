@@ -137,8 +137,8 @@ PYMONGO
   if [ -z "$NBI_PORT" ]; then NBI_PORT="7557"; fi
   case "$NBI_PORT" in *[!0-9]*|'') fail "NBI_PORT inválida em $GENIEACS_ENV." ;; esac
 
-  API_BIND_HOST="$(docker network inspect bridge --format '{{(index .IPAM.Config 0).Gateway}}')"
-  [ -n "$API_BIND_HOST" ] || fail "Não foi possível obter o gateway da rede bridge do Docker."
+  API_BIND_HOST="127.0.0.1"
+  ANALYTICS_API_PORT="3085"
 
   POSTGRES_PASSWORD="$(openssl rand -hex 24)"
   ANALYTICS_CONFIG_KEY="$(openssl rand -hex 32)"
@@ -194,6 +194,7 @@ MONGOJS
   {
     printf 'ANALYTICS_HTTP_BIND_PORT=8030\n'
     printf 'ANALYTICS_API_BIND_HOST=%s\n' "$API_BIND_HOST"
+    printf 'ANALYTICS_API_PORT=%s\n' "$ANALYTICS_API_PORT"
     printf 'POSTGRES_DB=genieanalytics_history\n'
     printf 'POSTGRES_USER=analytics_history\n'
     printf 'POSTGRES_PASSWORD=%s\n' "$POSTGRES_PASSWORD"

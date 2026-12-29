@@ -23,7 +23,7 @@ O instalador usa temporariamente a imagem `mongo:7` como cliente `mongosh`; ela 
 ## Componentes e portas
 
 - Frontend Nginx: `127.0.0.1:8030`, destinado ao proxy HTTPS já instalado no servidor.
-- API Fastify: porta interna 3080, acessível pela rede bridge do Docker.
+- API Fastify: `127.0.0.1:3085`, mantendo livre a porta 3080 do serviço Analytics que já existe no host.
 - PostgreSQL do Analytics: `127.0.0.1:5434`; guarda contas Analytics, histórico, telemetria e controle.
 - MongoDB GenieACS: leitura com a conta `analytics_ro`; o banco de origem e os dados das CPEs permanecem no lugar.
 
@@ -33,11 +33,11 @@ A senha inicial do administrador Analytics também é gerada e exibida uma vez p
 
 ```sh
 docker compose --project-name genieanalytics-production \
-  -f /opt/genieanalytics/docker-compose.production.yml \
+  -f /opt/genieanalytics/docker-compose.prod.yml \
   --env-file /etc/genieanalytics/production.env ps
 
 docker compose --project-name genieanalytics-production \
-  -f /opt/genieanalytics/docker-compose.production.yml \
+  -f /opt/genieanalytics/docker-compose.prod.yml \
   --env-file /etc/genieanalytics/production.env logs -f analytics
 ```
 
