@@ -65,3 +65,9 @@
   border-color: #00c853;
   color: #00c853;
 }
+
+@media (max-width:760px) {
+  .app-shell.design-reset .topbar-right,.profile-selector-container,.profile-pills { flex-wrap:wrap; min-width:0; max-width:100% }
+  .profile-selector-container { gap:6px }
+  .profile-pill { padding:6px 8px; font-size:11px }
+}
