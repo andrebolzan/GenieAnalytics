@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 
 export type CpeListItem = {
+  brand?:string; commercialModel?:string; platform?:string; groups?:string[]; labels?:string[]; approval?:string; life?:string
   id: string
   name: string
   title: string
@@ -18,6 +19,7 @@ export type CpeListItem = {
 }
 
 type CpeList = {
+  options?:{name:string; count:number}[]
   items: CpeListItem[]
   total: number
   page: number
@@ -32,7 +34,7 @@ export function useCpeData(
   search: string,
   manufacturer: string,
   model: string,
-  archived=false,
+  archived=false,dimension="",selection="",
 ) {
   const [list, setList] = useState<CpeList | null>(null)
   const [listLoading, setListLoading] = useState(false)
@@ -51,6 +53,7 @@ export function useCpeData(
       page: String(page),
       limit: String(limit),
     })
+    if (!archived && dimension) { params.set("dimension",dimension); params.set("selection",selection) }
     if (archived) params.set('archived','1')
     setList(null)
     if (search.trim()) params.set('search', search.trim())
@@ -82,7 +85,7 @@ export function useCpeData(
       })
 
     return () => controller.abort()
-  }, [view, selectedCpeId, page, limit, search, manufacturer, model, archived])
+  }, [view, selectedCpeId, page, limit, search, manufacturer, model, archived,dimension,selection])
 
   return { list, listLoading, listError }
 }

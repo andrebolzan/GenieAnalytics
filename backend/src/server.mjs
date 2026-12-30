@@ -1,3 +1,5 @@
+import {migrateCatalog,readCatalog,registerCatalog,classifier} from "./equipment-catalog.mjs";
+import { identity, identityProjection, readFleet, firmwareMatrix, readSamples, summarize, dimensions, buckets } from "./fleet-summary.mjs";
 import { canSendTask } from "./action-policy.mjs";
 import { migrateNbi, checkPending } from "./nbi-audit.mjs";
 import { nbiBase, registerNbi } from "./nbi-routes.mjs";
@@ -28,8 +30,8 @@ const httpsOptions = process.env.TLS_ENABLED === "false" ? {} : {
 const app = Fastify({ logger: true, ...httpsOptions });
 
 
-import { installAuth, revokeSessions } from "./auth.mjs";
-import { getTraffic, recordTraffic, captureCpeSnapshot, closeHistoryStore, compareCpeSnapshot, dnsRetentionDays, cpuSampleIntervalMs, cpuSampleRetentionDays, cpeDiffRetentionDays, deleteSavedReport, getCpeChanges, getCpeCurrentState, getCpeFirmwareInventory, getCpeHardwareHistory, getCpeLifecycle, getCpeLifecycleSummary, getCpeListProfile, getCpeLocations, getCpeLocationsForSerials, getCpeLoginHistory, getCpeNeighbors, getCpeReboots, getCpeSnapshots, getCpeStabilitySummary, getCpeTimeline, getCpeWifiChannelHistory, getCpeWifiClients, getCpeWifiSiteSurvey, getCpeWifiSummary, getCpuSamples, historyAvailable, initHistoryStore, listSavedReports, markCpesMissingFromInventory, pingHistoryStore, purgeOldHistoryData, recordCpuSample, sanitizeSnapshotFields, saveCpeListProfile, saveCpeLocation, saveReport } from "./history.mjs";
+import { installAuth, loggedUsers, revokeSessions } from "./auth.mjs";
+import { getTraffic, recordTraffic, captureCpeSnapshot, closeHistoryStore, compareCpeSnapshot, dnsRetentionDays, cpuSampleIntervalMs, cpuSampleRetentionDays, cpeDiffRetentionDays, deleteSavedReport, getCpeChanges, getCpeCurrentState, getCpeHardwareHistory, getCpeLifecycle, getCpeLifecycleSummary, getCpeListProfile, getCpeLocations, getCpeLocationsForSerials, getCpeLoginHistory, getCpeNeighbors, getCpeReboots, getCpeSnapshots, getCpeStabilitySummary, getCpeTimeline, getCpeWifiChannelHistory, getCpeWifiClients, getCpeWifiSiteSurvey, getCpeWifiSummary, getCpuSamples, historyAvailable, initHistoryStore, listSavedReports, markCpesMissingFromInventory, pingHistoryStore, purgeOldHistoryData, recordCpuSample, sanitizeSnapshotFields, saveCpeListProfile, saveCpeLocation, saveReport } from "./history.mjs";
 import { activateMongoConnection, activeMongoConnection, controlMigrationComplete, createAppUser, deleteMongoConnection, ensureQaAdminProfile, ensureQaAttendanceUser, getAppSetting, getMapAclRows, getMongoConnection, getUserDeviceProfile, getUserResourceAcl, initializeControlStore, insertMongoConnection, listAppUsers, listMongoConnections, resetAppUserPassword, saveAppSetting, saveUserResourceAcl, updateAppUser, updateAppUserPassword, updateMongoConnection } from "./control.mjs";
 
 const PORT = Number(process.env.PORT || 3080);
@@ -134,7 +136,7 @@ async function mapWriteAccess(request, reply) {
 async function technicalProfileOnly(request, reply) {
   if (request.analyticsSession?.role === "admin") return;
   const profile = await requestDeviceProfile(request);
-  if (profile === "atendimento") return reply.code(403).send({ error: "O perfil Atendimento não tem acesso às listas completas do GenieACS." });
+  if (!["gerencia","redes"].includes(profile)) return reply.code(403).send({ error: "O perfil Atendimento não tem acesso às listas completas do GenieACS." });
 }
 
 async function attendanceSearchOnly(request, reply) {
@@ -284,15 +286,46 @@ app.get("/analytics/api/system-metrics", async () => {
 });
 
 app.get("/analytics/api/admin/about", { preHandler: adminOnly }, async () => ({
-  application: "GenieACS Analytics", version: "0.21.0-rc.4", startedAt: new Date(startedAt).toISOString(),
+  application: "GenieACS Analytics", version: "0.21.0-rc.5", startedAt: new Date(startedAt).toISOString(),
   nodeVersion: process.version, activeDatabase: database.databaseName, runtimeMode: APP_MODE,
   historyStore: "PostgreSQL",
   accessMode: "read-only queries"
 }));
 
-app.get("/analytics/api/admin/settings", { preHandler: adminOnly }, async () => {
-  return await getAppSetting("application") || { siteName: "GenieACS Analytics", refreshSeconds: 60, timezone: "America/Sao_Paulo" };
+app.get("/analytics/api/sessions",{preHandler:technicalProfileOnly},async (_,reply)=>{
+  reply.header("Cache-Control","no-store");
+  return loggedUsers();
 });
+
+async function applicationSettings() {
+  const settings=await getAppSetting("application");
+  return {siteName:settings?.siteName || "GenieACS Analytics",refreshSeconds:settings?.refreshSeconds || 60,
+    timezone:settings?.timezone || "America/Sao_Paulo"};
+}
+
+// Planning only. No credentials, filesystem access, process execution or job scheduling.
+const engines=["postgresql","mongodb"];
+app.get("/analytics/api/admin/backups",{preHandler:adminOnly},async ()=>{
+  const saved=await getAppSetting("backup_policies");
+  return {timezone:(await applicationSettings()).timezone,policies:saved || Object.fromEntries(engines.map(k=>[k,
+    {frequency:"disabled",time:"",directory:"",retentionDays:30}]))};
+});
+app.put("/analytics/api/admin/backups",{preHandler:adminOnly},async (req,reply)=>{
+  const policies={};
+  for (const engine of engines) {
+    const {frequency,time,directory,retentionDays}=req.body?.policies?.[engine] || {};
+    if (!["disabled","daily","weekly"].includes(frequency) || typeof time!=="string" || typeof directory!=="string"
+      || ((time || frequency!=="disabled") && !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time))
+      || ((directory || frequency!=="disabled") && (!/^\/[a-zA-Z0-9_-][a-zA-Z0-9_./-]{0,239}$/.test(directory) || directory.split("/").includes("..")))
+      || !Number.isInteger(retentionDays) || retentionDays<1 || retentionDays>3650)
+      return reply.code(400).send({error:"Confira a periodicidade, hora, caminho absoluto e retenção de "+engine+"."});
+    policies[engine]={frequency,time,directory,retentionDays};
+  }
+  await saveAppSetting("backup_policies",policies,req.analyticsSession.username);
+  return {policies};
+});
+
+app.get("/analytics/api/admin/settings", { preHandler: adminOnly }, applicationSettings);
 
 app.put("/analytics/api/admin/settings", { preHandler: adminOnly }, async (request, reply) => {
   const refreshSeconds = Number(request.body?.refreshSeconds);
@@ -306,18 +339,56 @@ app.put("/analytics/api/admin/settings", { preHandler: adminOnly }, async (reque
   return value;
 });
 
+let fleetCache;
+async function fleetRows(fresh = false) {
+  const source = database;
+  const filter = await activeFilter();
+  const exclusions=JSON.stringify(filter);
+  if (fresh || fleetCache?.source !== source || fleetCache.exclusions!==exclusions || fleetCache.until <= Date.now()) {
+    const result = readFleet(source.collection("devices"),filter);
+    fleetCache = {source, exclusions, result, until:Date.now()+45000};
+    result.catch(()=>{ if (fleetCache?.result===result) fleetCache=null; });
+  }
+  const rows=await fleetCache.result;
+  if (source!==database) throw Object.assign(new Error("Conexão alterada. Repita a consulta."),{statusCode:409});
+  return rows.map(row=>({...row}));
+}
+
+registerCatalog(app,{sql:postgresClient,fleet:fleetRows,profile:requestDeviceProfile});
+async function classifiedFleet() {
+  const [catalog,rows] = await Promise.all([readCatalog(postgresClient()),fleetRows()]);
+  const classify=classifier(catalog);
+  return rows.map(row=>Object.assign(row,classify(row)));
+}
+
+async function getCpeFirmwareInventory(recommendations) {
+  return firmwareMatrix(await fleetRows(),recommendations);
+}
+
+app.get("/analytics/api/dashboard", { preHandler:technicalProfileOnly }, async (request,reply)=>{
+  const { dimension="manufacturer", selection="" } = request.query;
+  if (!dimensions.includes(dimension) || typeof selection!=="string" || selection.length>600)
+    return reply.code(400).send({error:"Agrupamento inválido."});
+  const geo = request.analyticsSession.role==="admin" || (await getUserResourceAcl(request.analyticsSession.username,"map")).canRead;
+  const interval = cpuSampleIntervalMs();
+  const [rows,metrics,rec] = await Promise.all([classifiedFleet(),readSamples(postgresClient(),interval,geo),getAppSetting("firmware_recommendations")]);
+  const matrix = firmwareMatrix(rows,rec || []);
+  return { ...summarize(rows,metrics,{dimension,selection,geo,onlineMinutes:CPE_ONLINE_MINUTES,interval}),matrix };
+});
+
 function normalizeFirmwareRecommendations(input) {
   if (!Array.isArray(input) || input.length > 2000) throw new Error("A lista de recomendações é inválida.");
   const seen = new Set();
   return input.map(item => {
     const manufacturer = String(item?.manufacturer || "").trim().slice(0, 120);
     const model = String(item?.model || "").trim().slice(0, 120);
+    const hardware = String(item?.hardware || "").trim().slice(0, 120);
     const version = String(item?.version || "").trim().slice(0, 120);
     if (!manufacturer || !model || !version) throw new Error("Fabricante, modelo e firmware recomendado são obrigatórios.");
-    const key = `${manufacturer.toLocaleLowerCase()}\u0000${model.toLocaleLowerCase()}`;
+    const key = JSON.stringify([manufacturer,model,hardware]);
     if (seen.has(key)) throw new Error("Há mais de uma recomendação para o mesmo fabricante e modelo.");
     seen.add(key);
-    return { manufacturer, model, version };
+    return { manufacturer, model, hardware, version };
   });
 }
 
@@ -444,9 +515,7 @@ app.get("/analytics/api/health", async (request, reply) => {
   }
 });
 
-app.get("/analytics/api/settings", async () => {
-  return await getAppSetting("application") || { siteName: "GenieACS Analytics", refreshSeconds: 60, timezone: "America/Sao_Paulo" };
-});
+app.get("/analytics/api/settings", applicationSettings);
 
 app.get("/analytics/api/overview", async (request, reply) => {
   try {
@@ -517,7 +586,7 @@ const inventoryListConfig = {
   devices: {
     collection: "devices",
     projection: {
-      _id: 1, _lastInform: 1, _tags: 1,
+      ...identityProjection, _tags: 1,
       "VirtualParameters.vLoginPPPoE._value": 1,
       "VirtualParameters.vIP_WAN._value": 1,
       "VirtualParameters.vSinal_RX._value": 1,
@@ -571,7 +640,7 @@ inventoryListConfig.devices.searchFields.push(...Object.keys(inventoryListConfig
 const REPORT_CATALOG = {
   devices: {
     label: "CPEs",
-    fields: ["id", "title", "manufacturer", "model", "firmware", "hardware", "mac", "login", "wanIp", "lastInform"],
+    fields: ["id", "title", "manufacturer", "model", "brand", "commercialModel", "platform", "submodel", "groups", "labels", "life", "approval", "firmware", "hardware", "mac", "login", "wanIp", "lastInform"],
     searchFields: ["_id", "_deviceId._SerialNumber", "_deviceId._Manufacturer", "_deviceId._ProductClass"],
     projection: inventoryListConfig.devices.projection,
     sort: { _lastInform: -1, _id: 1 },
@@ -583,6 +652,8 @@ const REPORT_CATALOG = {
 };
 
 const REPORT_FIELD_LABELS = {
+  brand:"Marca comercial",commercialModel:"Modelo comercial",platform:"Plataforma de hardware",submodel:"Submodelo",
+  groups:"Grupos",labels:"Tags do Analytics",life:"Ciclo de vida",approval:"Homologação",
   id: "Identificador", title: "Nome / resumo", manufacturer: "Fabricante", model: "Modelo", firmware: "Firmware",
   hardware: "Hardware", mac: "MAC reportado", login: "Login PPPoE", wanIp: "IP WAN", lastInform: "Último Inform",
   subtitle: "Dispositivo / canal", meta: "Detalhes", count: "Quantidade"
@@ -627,33 +698,36 @@ async function queryReportRows(definition, maxRows = definition.limit) {
   const catalog = REPORT_CATALOG[definition.dataset];
   const config = inventoryListConfig[definition.dataset];
   const filter = reportMongoFilter(definition, catalog);
-  let documents;
+  let rows;
   if (catalog.uniqueSerial) {
-    documents = await database.collection(config.collection).aggregate([
-      { $match: await activeFilter() },
-      { $match: filter }, { $group: { _id: "$_deviceId._SerialNumber", count: { $sum: 1 }, device: { $first: "$$ROOT" } } },
-      { $match: { count: 1 } }, { $sort: { "device._lastInform": -1, _id: 1 } }, { $limit: maxRows },
-      { $replaceRoot: { newRoot: "$device" } }, { $project: catalog.projection }
-    ], { maxTimeMS: 15000 }).toArray();
+    // Reject duplicates before applying any filter. Aggregate the entire selection before pagination.
+    const docs = await database.collection(config.collection).aggregate([
+      {$match:await activeFilter()}, ...devicePagePipeline(catalog.projection,filter,1,1).slice(0,-1)
+    ],{maxTimeMS:30000}).toArray();
+    const classify=classifier(await readCatalog(postgresClient()));
+    rows=docs.map(doc=>{
+      const original=identity(doc);
+      return {...inventoryListRow("devices",doc),...classify(original),manufacturer:original.manufacturer,model:original.model};
+    });
   } else {
-    documents = await database.collection(config.collection).find(filter, { projection: catalog.projection, maxTimeMS: 15000 }).sort(catalog.sort).limit(maxRows).toArray();
+    const docs = await database.collection(config.collection).find(filter,{projection:catalog.projection,maxTimeMS:15000}).sort(catalog.sort).limit(maxRows+1).toArray();
+    rows=docs.map(doc=>inventoryListRow(definition.dataset,doc));
   }
-  const rows = documents.map(document => inventoryListRow(definition.dataset, document));
   const direction = definition.direction === "asc" ? 1 : -1;
-  rows.sort((a, b) => String(a[definition.sortBy] ?? "").localeCompare(String(b[definition.sortBy] ?? ""), "pt-BR", { numeric: true }) * direction);
-  let output = rows.map(row => Object.fromEntries(definition.fields.map(field => [field, row[field] ?? ""])));
-  let columns = definition.fields;
+  const compare=(a,b)=>String(a ?? "").localeCompare(String(b ?? ""),"pt-BR",{numeric:true})*direction;
+  let columns = definition.fields, output, overlap=false;
   if (definition.groupBy) {
-    const grouped = new Map();
-    for (const row of output) {
-      const value = row[definition.groupBy] ?? "";
-      const key = String(value);
-      grouped.set(key, { [definition.groupBy]: value, count: (grouped.get(key)?.count || 0) + 1 });
-    }
-    output = [...grouped.values()].sort((a, b) => String(a[definition.groupBy]).localeCompare(String(b[definition.groupBy]), "pt-BR", { numeric: true }) * direction);
-    columns = [definition.groupBy, "count"];
+    const field=definition.groupBy;
+    const grouped=buckets(rows,field);
+    overlap=rows.some(r=>Array.isArray(r[field]) && r[field].length>1);
+    output=grouped.map(([name,group])=>({[field]:name,count:group.length})).sort((a,b)=>compare(a[field],b[field]));
+    columns=[field,"count"];
+  } else {
+    rows.sort((a,b)=>compare(a[definition.sortBy],b[definition.sortBy]));
+    output=rows.slice(0,maxRows+1).map(row=>Object.fromEntries(columns.map(field=>[field,Array.isArray(row[field])?row[field].join(" · "):row[field] ?? ""])));
   }
-  return { rows: output, columns, truncated: documents.length >= maxRows };
+  return { rows:output.slice(0,maxRows), columns, overlap, uniqueDevices:catalog.uniqueSerial ? rows.length : undefined,
+    truncated:output.length>maxRows || (!catalog.uniqueSerial && rows.length>maxRows) };
 }
 
 function reportCsvValue(value) {
@@ -663,7 +737,7 @@ function reportCsvValue(value) {
 }
 
 app.get("/analytics/api/reports/catalog", { preHandler: technicalProfileOnly }, async () => ({
-  source: "MongoDB GenieACS · read-only",
+  source: definition.dataset==="devices" ? "GenieACS e catálogo do Analytics" : "GenieACS",
   generatedAt: new Date().toISOString(),
   datasets: Object.entries(REPORT_CATALOG).map(([id, value]) => ({ id, label: value.label, fields: value.fields.map(field => ({ id: field, label: REPORT_FIELD_LABELS[field] || field })) }))
 }));
@@ -676,7 +750,7 @@ app.post("/analytics/api/reports/preview", { preHandler: technicalProfileOnly },
   catch (error) { return reply.code(400).send({ error: error.message }); }
   try {
     const result = await queryReportRows(definition);
-    return { ...result, definition, source: "MongoDB GenieACS · read-only", generatedAt: new Date().toISOString(), fieldLabels: REPORT_FIELD_LABELS };
+    return { ...result, definition, source: definition.dataset==="devices" ? "GenieACS e catálogo do Analytics" : "GenieACS", generatedAt: new Date().toISOString(), fieldLabels: REPORT_FIELD_LABELS };
   } catch (error) {
     request.log.error(error);
     return reply.code(503).send({ error: "A consulta excedeu o limite ou não pôde ser executada no inventário." });
@@ -706,6 +780,8 @@ app.post("/analytics/api/reports/export.csv", { preHandler: technicalProfileOnly
   catch (error) { return reply.code(400).send({ error: error.message }); }
   try {
     const result = await queryReportRows(definition, Math.min(5000, definition.limit));
+    if (result.uniqueDevices!=null) reply.header("X-Unique-Devices",String(result.uniqueDevices));
+    reply.header("X-Overlapping-Groups",String(result.overlap));
     const header = result.columns.map(field => REPORT_FIELD_LABELS[field] || field);
     const lines = [header, ...result.rows.map(row => result.columns.map(field => row[field]))].map(row => row.map(reportCsvValue).join(","));
     reply.header("Content-Type", "text/csv; charset=utf-8").header("Content-Disposition", `attachment; filename=genieacs-${definition.dataset}-${new Date().toISOString().slice(0, 10)}.csv`);
@@ -854,7 +930,7 @@ for (let ap = 1; ap <= 4; ap++) {
 }
 
 const INVENTORY_RADIOS = radioProjection(CPE_SAFE_PARAMETER_PATHS);
-const CPE_DETAIL_PROJECTION = { _id: 1, _lastInform: 1, _tags: 1, "_deviceId._Manufacturer": 1, "_deviceId._ProductClass": 1, "_deviceId._SerialNumber": 1, "_deviceId._OUI": 1 };
+const CPE_DETAIL_PROJECTION = { ...identityProjection, _id: 1, _lastInform: 1, _tags: 1, "_deviceId._Manufacturer": 1, "_deviceId._ProductClass": 1, "_deviceId._SerialNumber": 1, "_deviceId._OUI": 1 };
 for (const path of CPE_SAFE_PARAMETER_PATHS) CPE_DETAIL_PROJECTION[`${path}._value`] = 1;
 for (const path of reasonPaths) CPE_DETAIL_PROJECTION[`${path}._value`] = 1;
 for (const path of [...cpuPaths, ...memoryPaths, ...temperaturePaths, ...reasonPaths]) CPE_DETAIL_PROJECTION[`${path}._timestamp`] = 1;
@@ -1041,8 +1117,10 @@ app.get("/analytics/api/cpes/:id", async (request, reply) => {
           getCpeHardwareHistory(sn, 24)
         ])
       : [[], null, []];
+    const technical = request.analyticsSession.role==="admin" || ["gerencia","redes"].includes(await requestDeviceProfile(request));
+    const commercial = technical ? classifier(await readCatalog(postgresClient()))(identity(result.document)) : undefined;
     return {
-      cpe: { ...cpe, ...stored, genieacsId: undefined, wifiScore: calculateWifiScore(cpe), id: sn, serial: sn },
+      cpe: { ...cpe, ...stored, commercial, genieacsId: undefined, wifiScore: calculateWifiScore(cpe), id: sn, serial: sn },
       cpuHistory: (samples || []).map(sample => ({
         timestamp: new Date(sample.collectedAt).toISOString(), value: Number(sample.value), path: sample.parameterPath,
         ram: sample.ram, temperature: sample.temperature, rxDbm: sample.rxDbm, rssi: sample.rssi,
@@ -1409,6 +1487,14 @@ app.get("/analytics/api/inventory/:kind", { preHandler: technicalProfileOnly }, 
     if (selected === missingLabel) filters.push({ $and: fields.map(field => ({ [field]: { $in: [null, ""] } })) });
     else filters.push({ $or: fields.map(field => ({ [field]: selected })) });
   }
+  let options;
+  if (kind==="devices" && request.query.dimension) {
+    const {dimension,selection}=request.query;
+    if (!dimensions.includes(dimension)) return reply.code(400).send({error:"Agrupamento inválido."});
+    const categories=buckets(await classifiedFleet(),dimension);
+    options=categories.map(([name,rows])=>({name,count:rows.length}));
+    if (selection) filters.push({_id:{$in:(categories.find(([key])=>key===selection)?.[1] || []).map(x=>x.deviceId)}});
+  }
   const filter = filters.length > 1 ? { $and: filters } : filters[0] || {};
 
   try {
@@ -1419,7 +1505,8 @@ app.get("/analytics/api/inventory/:kind", { preHandler: technicalProfileOnly }, 
       ).toArray();
       const total = countRows[0]?.total || 0;
       const metrics = await inventoryMetrics(collection, documents, INVENTORY_RADIOS, safeCpeDetails, CPE_ONLINE_MINUTES);
-      const items = documents.map((document, index) => ({ ...inventoryListRow(kind, document), ...metrics[index] }));
+      const classify=classifier(await readCatalog(postgresClient()));
+      const items = documents.map((document, index) => ({ ...inventoryListRow(kind, document), ...classify(identity(document)), ...metrics[index] }));
       const locations = historyAvailable() ? await getCpeLocationsForSerials(items.map(item => item.serial)) : [];
       const locationBySn = new Map(locations.map(location => [location.sn, location]));
       const enrichedItems = items.map(item => {
@@ -1427,7 +1514,7 @@ app.get("/analytics/api/inventory/:kind", { preHandler: technicalProfileOnly }, 
         const locality = location ? [location.neighborhood, location.city, location.state].filter(Boolean).join(" · ") : "";
         return { ...item, locality, location: location || null };
       });
-      return { kind, page, limit, total, pages: Math.ceil(total / limit), search, generatedAt: new Date().toISOString(), items: enrichedItems };
+      return { kind, page, limit, total, pages: Math.ceil(total / limit), search, generatedAt: new Date().toISOString(), options, items: enrichedItems };
     }
     const [documents, total] = await Promise.all([
       collection.find(filter, { projection: config.projection }).sort(config.sort).skip((page - 1) * limit).limit(limit).toArray(),
@@ -1679,6 +1766,7 @@ try {
   database = client.db(OPERATIONAL_DATABASE);
   await initHistoryStore();
   await migrateNbi(postgresClient());
+  await migrateCatalog(postgresClient());
   const legacyControlUri = await controlMigrationComplete() ? "" : process.env.ANALYTICS_LEGACY_CONTROL_URI || process.env.ANALYTICS_AUTH_URI || "";
   let legacyControlClient = null, legacyDatabase = null;
   if (legacyControlUri) {

@@ -10,5 +10,5 @@ export function stabilityIndex(groups: StabilityGroup[] = [], selected = '') {
     tracked += group.tracked
     stable += group.stable
   }
-  return { options, manufacturer, total, tracked, stable, percent: tracked && total ? 100 * stable / total : null }
+  return { options, manufacturer, total, tracked, stable, percent: tracked && total ? 100 * stable / tracked : null }
 }

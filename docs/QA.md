@@ -25,6 +25,8 @@ Só o Nginx publica uma porta, em loopback. A API e os bancos usam a rede intern
 
 ## Validação
 
+A suíte verifica o denominador de estabilidade, RSSI, sobreposição, ausência de amostras e comparação de revisões. O teste de navegador associa temporariamente um modelo a 80 seriais sintéticos, compara painel, inventário e relatório e confirma a remoção da associação. A auditoria de QA permanece. PostgreSQL em memória cobre conflitos, exceções individuais, perfis e prévias desatualizadas. Os testes HTTP salvam e restauram políticas sintéticas sem executar backups. O teste de distribuição verifica colisão de esquema e preservação das duas auditorias no rollback.
+
 O script de testes compila e inicia QA, executa testes unitários, valida HTTP e sessões, renderiza componentes e verifica migração, retenção, importação e arquivamento em PostgreSQL em memória. Por fim, Chromium acessa o Nginx de QA. Somente as imagens de teste incluem os instrumentos de validação. As dependências de build exigem acesso aos registros Docker, npm e Alpine.
 
 A API de QA recusa as duas ações NBI. Os testes do backend simulam as respostas da NBI e contam os envios. No Chromium, apenas a página de teste recebe respostas simuladas para verificar os quatro estados e a perda de conexão. A suíte usa documentos sintéticos em memória para as consultas MongoDB e simula a NBI com PostgreSQL em memória para testar autorização, confirmação, duplicidade, cancelamento, reprocessamento, limpeza, falha e timeout. O teste do instalador verifica a permanência da auditoria no PostgreSQL 16 após rollback. Esses testes não comprovam operação em PRD.

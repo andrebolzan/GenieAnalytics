@@ -901,3 +901,32 @@
 .service-loading{padding:20px;border:1px dashed #3a3a44;border-radius:8px;color:#999ba5;font-size:12px;text-align:center}
 @media(max-width:900px){.service-flow{grid-template-columns:minmax(0,1fr) 22px minmax(0,1fr)}.service-flow-arrow:nth-of-type(2){display:none}.service-flow-databases{grid-column:1/-1;grid-template-columns:repeat(2,minmax(0,1fr))}.service-flow-databases:before{content:'Dependências de dados';grid-column:1/-1;margin:0 0 1px;color:#92939d;font-size:10px;font-weight:700;letter-spacing:.08em;text-transform:uppercase}}
 @media(max-width:600px){.service-toolbar{align-items:stretch;flex-direction:column}.service-flow{grid-template-columns:1fr;gap:9px}.service-flow-arrow{justify-self:center;transform:rotate(90deg)}.service-flow-arrow:nth-of-type(2){display:block}.service-flow-databases{grid-column:auto;grid-template-columns:1fr}.service-row{grid-template-columns:18px minmax(0,1fr)}.service-row>.service-state{grid-column:2}.service-row>div>p{max-width:100%}}
+.catalog-actions,.catalog-form {display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin:14px 0}
+.catalog-form {border:1px solid #222;background:#121212;border-radius:12px;flex-direction:column;flex-wrap:nowrap;align-items:stretch;padding:20px;min-width:0;color:#ddd;font-size:14px}
+.catalog-actions button[aria-pressed=true] {border-color:#00c853;color:#64db90}
+.catalog-form label {display:flex;gap:6px;flex-direction:column;min-width:0}
+.catalog-form label:has(input[type=checkbox]) {flex-direction:row;margin:6px}
+.catalog-form :is(select,input){min-width:0}
+.catalog-form fieldset{border:1px solid #333;border-radius:8px;padding:14px;min-width:0}
+.catalog-form summary {cursor:pointer}
+.catalog-form pre {white-space:pre-wrap}
+.catalog-form :is(pre,article,details){overflow-wrap:anywhere;flex-wrap:wrap;gap:8px}
+.catalog-form button {align-self:flex-start}
+.catalog-form button:disabled{opacity:.5}
+.catalog-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px}
+
+.catalog-form :is(input,select,textarea,button),.catalog-actions button {background:#191919;color:#eee;border:1px solid #383838;padding:8px;border-radius:8px;font-size:13px;max-width:100%}
+.catalog-form button:hover,.catalog-actions button:hover {border-color:#00c853;cursor:pointer}
+.catalog-form :is(h2,h3,p){margin:4px 0}
+@media(min-width:761px){
+  .app-shell.design-reset .sidebar {position:sticky;top:0;align-self:flex-start;height:100vh;overflow-y:auto}
+  .app-shell.design-reset .sidebar .side-nav {gap:2px}
+  .app-shell.design-reset .sidebar .nav-item {font-size:14px;padding-block:9px}
+  .app-shell.design-reset .sidebar .secondary-label {margin-top:14px}
+}
+@media(max-width:760px){
+  .app-shell.design-reset .sidebar .side-nav {display:flex;overflow-x:auto}
+  .app-shell.design-reset .side-nav .nav-item {flex:0 0 95px;text-align:center}
+  .app-shell.design-reset .side-nav .side-label {display:none}
+  .catalog-grid {grid-template-columns:minmax(0,1fr)}
+}

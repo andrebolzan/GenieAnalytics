@@ -3,29 +3,28 @@ import { ArrowUp, ArrowDown, GripVertical } from 'lucide-react';
 import { DEFAULT_PREFERENCES, type DashboardWidgetId } from '../types/profile';
 import './DashboardWidgets.css';
 
-interface DashboardWidgetsProps {
-  overview: any;
-  lifecycleSummary: any;
-  stabilitySummary: any;
-  distribution: any;
-  quality: any;
-  wifiSummary: any;
-  firmwareCompliance: any;
-  onOpenSection: (section: string) => void;
-}
-
 const DEFAULT_WIDGET_ORDER = DEFAULT_PREFERENCES.widgetsOrder;
-
-export default function DashboardWidgets({
-  overview,
-  lifecycleSummary,
-  stabilitySummary,
-  distribution,
-  quality,
-  wifiSummary,
-  firmwareCompliance,
-  onOpenSection
-}: DashboardWidgetsProps) {
+import { dimensions } from '../cpeRoute'
+const pct = (v:number|null)=>v==null?'—':v.toLocaleString('pt-BR')+'%';
+const coverage = (n:number,total:number)=>pct(total ? Math.round(10000*n/total)/100 : null);
+type Metric = {result:number|null; evaluated:number; percent:number|null; coverage:number|null};
+type Item = {name:string; total:number};
+function MetricView({m,label}:{m:Metric;label:string}) {
+  return <><div className="widget-kpi-main"><strong className="kpi-value text-accent">{pct(m.percent)}</strong>
+    <span>{label} · {m.result ?? '—'} de {m.evaluated} avaliadas</span></div>
+    <small>Cobertura {pct(m.coverage)}</small>
+    {m.coverage!=null && <div className="widget-progress-bar"><div className="progress-fill" style={{width:m.coverage+'%'}} /></div>}</>
+}
+function Breakdown({items}:{items:Item[]}) {
+  return <div className="models-mini-list">{items.length ? items.map(({name,total})=>
+    <div key={name} className="model-mini-item"><span>{name}</span><strong>{total}</strong></div>) : 'Sem dados disponíveis'}</div>
+}
+export default function DashboardWidgets({data:d,overview,updated,onGroup,onOpen,onList,canOperate}: {
+  data:any; overview?:Record<string,number>; updated:string; canOperate:boolean;
+  onGroup:(dimension:string,selection:string)=>void; onOpen:()=>void;
+  onList:(kind:'tasks'|'faults'|'virtualParameters')=>void
+}) {
+  const [rank,setRank] = useState('total')
   const [widgetOrder, setWidgetOrder] = useState<DashboardWidgetId[]>(() => {
     try {
       const saved = localStorage.getItem('genieanalytics.widgetsOrder');
@@ -49,146 +48,80 @@ export default function DashboardWidgets({
 
   function moveWidget(index: number, direction: -1 | 1) {
     const target = index + direction;
-    if (target < 0 || target >= widgetOrder.length) return;
-    const next = [...widgetOrder];
+    if (target < 0 || target >= order.length) return;
+    const next = [...order];
     [next[index], next[target]] = [next[target], next[index]];
-    saveOrder(next);
+    saveOrder(widgetOrder.map(id=>order.includes(id)?next.shift()!:id));
   }
 
   function resetOrder() {
     saveOrder(DEFAULT_WIDGET_ORDER);
   }
 
-  // Renderiza o conteúdo específico de cada widget
+  const widgetTitles: Record<DashboardWidgetId,string> = {
+    inventory:'Visão geral do inventário', lifecycle:'Ciclo de vida das CPEs',stability:'Estabilidade do parque',
+    reboots:'Reinicializações recorrentes',wifi:'Saúde Wi-Fi',models:'Distribuição e rankings',groups:'Classificação do parque',
+    firmware:'Conformidade de firmware', quality:'Qualidade e confiabilidade',geo:'Distribuição geográfica'
+  };
+  const order = widgetOrder.filter(id=>id!=='geo'||d.geography!==null);
   function renderWidgetContent(id: DashboardWidgetId) {
-    switch (id) {
-      case 'stability':
-        return (
-          <div className="widget-body">
-            <div className="widget-kpi-main">
-              <span className="kpi-value text-accent">
-                {stabilitySummary?.uptimeTracked ?? '—'}
-              </span>
-              <span className="kpi-label">CPEs com uptime recente</span>
-            </div>
-            <div className="widget-kpi-grid">
-              <div>
-                <strong>{stabilitySummary?.rebootCount7d ?? '—'}</strong>
-                <span>Reboots em 7 dias</span>
-              </div>
-              <div>
-                <strong>{stabilitySummary?.devicesRebooted7d ?? '—'}</strong>
-                <span>CPEs afetadas</span>
-              </div>
-              <div>
-                <strong>{wifiSummary?.averageRssiDbm != null ? `${wifiSummary.averageRssiDbm} dBm` : '—'}</strong>
-                <span>Média RSSI Wi-Fi</span>
-              </div>
-            </div>
-          </div>
-        );
-
-      case 'lifecycle':
-        return (
-          <div className="widget-body">
-            <div className="widget-kpi-main">
-              <span className="kpi-value">{lifecycleSummary?.online ?? '—'}</span>
-              <span className="kpi-label">CPEs Ativas no Parque</span>
-            </div>
-            <div className="widget-kpi-grid">
-              <div>
-                <strong className="text-good">{lifecycleSummary?.online ?? '—'}</strong>
-                <span>Online</span>
-              </div>
-              <div>
-                <strong className="text-bad">{lifecycleSummary?.abandoned ?? '—'}</strong>
-                <span>Offline / Abandonadas</span>
-              </div>
-              <div>
-                <strong>{lifecycleSummary?.archived ?? '—'}</strong>
-                <span>Arquivadas</span>
-              </div>
-            </div>
-          </div>
-        );
-
-      case 'models':
-        const models = distribution?.models || [];
-        return (
-          <div className="widget-body">
-            <div className="models-mini-list">
-              {models.slice(0, 4).map((m: any, idx: number) => (
-                <div key={idx} className="model-mini-item">
-                  <span>{m._id.manufacturer} {m._id.model}</span>
-                  <strong>{m.devices} un.</strong>
-                </div>
-              ))}
-            </div>
-          </div>
-        );
-
-      case 'quality':
-        const total = quality?.quality?.total;
-        const ident = quality?.quality?.firmwareIdentified;
-        const pct = typeof total === 'number' && total > 0 && typeof ident === 'number'
-          ? Math.round((ident / total) * 100)
-          : null;
-        return (
-          <div className="widget-body">
-            <div className="widget-kpi-main">
-              <span className="kpi-value">{pct == null ? '—' : `${pct}%`}</span>
-              <span className="kpi-label">Completude de Metadados TR-069</span>
-            </div>
-            {pct == null ? <div className="widget-progress-bar">Sem dados de qualidade</div> : (
-              <div className="widget-progress-bar">
-                <div className="progress-fill" style={{ width: `${pct}%` }} />
-              </div>
-            )}
-          </div>
-        );
-
-      case 'firmware':
-        const firmwareModels = firmwareCompliance?.models || [];
-        const firmwareVersionCount = firmwareModels.reduce((count: number, model: any) => count + (model.versions?.length || 0), 0);
-        return (
-          <div className="widget-body">
-            <div className="widget-kpi-main">
-              <span className="kpi-value text-warn">
-                {firmwareCompliance?.compliancePercent != null ? `${firmwareCompliance.compliancePercent}%` : '—'}
-              </span>
-              <span className="kpi-label">Conformidade de Firmware Homologado</span>
-            </div>
-            <div className="widget-kpi-grid">
-              <div>
-                <strong>{firmwareVersionCount || '—'}</strong>
-                <span>Firmwares em uso</span>
-              </div>
-              <div>
-                <strong>{firmwareCompliance?.nonCompliantDevices ?? '—'}</strong>
-                <span>Pendente atualização</span>
-              </div>
-            </div>
-          </div>
-        );
+    switch(id) {
+      case 'inventory': return <>
+        <strong className="kpi-value">{d.total.toLocaleString('pt-BR')} CPEs</strong>
+        <span>{d.online.result ?? '—'} online ({pct(d.online.percent)}) de {d.online.evaluated} com Inform válido</span>
+        <small>Cobertura {pct(d.online.coverage)} · online até {d.onlineMinutes} min desde o Inform</small>
+        <button className="edit-layout-btn" onClick={onOpen}>Inventário completo · {d.inventory}</button>
+        <div className="toolbar-actions">{canOperate && <><button onClick={()=>onList('tasks')}>{overview?.tasks ?? '—'} tarefas</button>
+          <button onClick={()=>onList('faults')}>{overview?.faults ?? '—'} falhas</button></>}
+          <button onClick={()=>onList('virtualParameters')}>{overview?.virtualParameters ?? '—'} parâmetros virtuais</button></div>
+        <small>Contagens do GenieACS sem filtro</small>
+      </>
+      case 'lifecycle':return <><Breakdown items={d.lifecycle}/>
+        <span>Inform há mais de 7 dias · {d.quality.inform ? d.abandoned : '—'} de {d.quality.inform}</span>
+        <small>Arquivo global · {d.archived} fora do inventário</small></>
+      case 'stability':return <><MetricView m={d.stability} label="Uptime superior a 24 h"/>
+        <span>Média · {d.averageUptime==null?"Sem amostras":d.averageUptime+" h"}</span><small>Última amostra em até {3*d.intervalMinutes} min</small></>
+      case 'reboots':return <><MetricView m={d.recurring} label="Duas ou mais quedas de uptime em 7 dias"/>
+        <small>Entre CPEs com ao menos uma queda detectada. Eventos registrados em 7 dias</small>
+        <span>{d.events ?? '—'} eventos · {d.events==null?'—':d.rebooted} CPEs</span></>
+      case 'wifi':return <><strong className="kpi-value">{d.wifi.average==null?'—':d.wifi.average+' dBm'}</strong>
+        <span>RSSI médio de {d.wifi.valid} de {d.wifi.clients} clientes observados · {coverage(d.wifi.valid,d.wifi.clients)}</span>
+        <span>{d.wifi.weak ?? '—'} abaixo de −70 dBm</span>
+        <small>{d.wifi.cpes} CPEs avaliadas · cobertura {coverage(d.wifi.cpes,d.total)} · até {2*d.intervalMinutes} min</small></>
+      case 'models':return <>
+        <select aria-label="Ordenar ranking" value={rank} onChange={e=>setRank(e.target.value)}>
+          <option value="total">Quantidade de CPEs</option><option value="stability">Estabilidade</option>
+          <option value="compliance">Conformidade</option><option value="events">Reinicializações em 7 dias</option>
+        </select>
+        {d.overlap && <small>Há CPEs em mais de uma categoria. Os totais gerais são únicos.</small>}
+        <div className="models-mini-list">{[...d.distribution].sort((a,b)=>(b[rank]?.percent??(typeof b[rank]==='number'?b[rank]:-1))-(a[rank]?.percent??(typeof a[rank]==='number'?a[rank]:-1))).map(r=>
+          <button key={r.name} className="model-mini-item" onClick={()=>onGroup(d.dimension,r.name)}>
+            <span>{r.name} · {r.total} CPEs</span>
+            <strong>{rank==='total'?coverage(r.total,d.inventory):rank==='events'?r.events??'—':pct(r[rank].percent)}</strong>
+            {r[rank]?.evaluated!=null && <small>{r[rank].result??'—'} de {r[rank].evaluated} · cobertura {pct(r[rank].coverage)}</small>}
+          </button>)}</div></>
+      case 'groups':return <><span>Homologação</span><Breakdown items={d.approvals}/>
+        {d.dimension!=='groups' && <><span>Grupos {d.multipleGroups && '· com sobreposição'}</span><Breakdown items={d.groupCounts}/></>}</>
+      case 'firmware':return <><MetricView m={d.compliance} label="Conformes por revisão técnica"/>
+        <small>Versões observadas · {d.quality.firmware} CPEs</small><Breakdown items={d.versions}/></>
+      case 'quality':return <>{Object.entries({manufacturer:'Fabricante',model:'Modelo técnico',firmware:'Firmware',hardware:'Revisão',inform:'Último Inform',brand:'Marca classificada'}).map(([key,name])=>
+        <div className="model-mini-item" key={key}><span>{name}</span><strong>{d.quality[key]} / {d.total} · {coverage(d.quality[key],d.total)}</strong></div>)}</>
+      case 'geo':return <><span>Município informado · {d.quality.city} CPEs · {coverage(d.quality.city,d.total)}</span><Breakdown items={d.geography}/></>
     }
   }
-
-  const widgetTitles: Record<DashboardWidgetId, string> = {
-    stability: 'Estabilidade Global do Parque',
-    lifecycle: 'Ciclo de Vida e Presença',
-    models: 'Distribuição de Modelos',
-    quality: 'Qualidade dos Dados TR-069',
-    firmware: 'Fragmentação de Firmware'
-  };
 
   return (
     <div className="dashboard-widgets">
       <div className="dashboard-toolbar">
         <div className="toolbar-info">
           <h2>Painel Executivo de Supervisão</h2>
-          <p>Widgets modulares reordenáveis. Adapte o painel à sua necessidade operacional.</p>
+          <p>Atualizado às {updated} · {d.total} de {d.inventory} CPEs com serial único</p>
         </div>
         <div className="toolbar-actions">
+          <select aria-label="Agrupar indicadores" value={d.dimension} onChange={e=>onGroup(e.target.value,'')}>
+            {Object.entries(dimensions).map(([value,label])=><option key={value} value={value}>{label}</option>)}</select>
+          <select aria-label="Filtrar indicadores" value={d.selection} onChange={e=>onGroup(d.dimension,e.target.value)}>
+            <option value="">Todo o parque</option>{d.options.map((name:string)=><option key={name}>{name}</option>)}</select>
           <button
             type="button"
             className={`edit-layout-btn ${editMode ? 'active' : ''}`}
@@ -206,7 +139,7 @@ export default function DashboardWidgets({
       </div>
 
       <div className="widgets-grid">
-        {widgetOrder.map((widgetId, index) => (
+        {order.map((widgetId, index) => (
           <div key={widgetId} className={`widget-card ${editMode ? 'in-edit' : ''}`}>
             <div className="widget-header">
               <h3>{widgetTitles[widgetId]}</h3>
@@ -223,7 +156,7 @@ export default function DashboardWidgets({
                   <button
                     type="button"
                     aria-label="Descer bloco"
-                    disabled={index === widgetOrder.length - 1}
+                    disabled={index === order.length - 1}
                     onClick={() => moveWidget(index, 1)}
                   >
                     <ArrowDown size={14} />
@@ -231,7 +164,7 @@ export default function DashboardWidgets({
                 </div>
               )}
             </div>
-            {renderWidgetContent(widgetId)}
+            <div className="widget-body">{renderWidgetContent(widgetId)}</div>
           </div>
         ))}
       </div>

@@ -105,7 +105,7 @@ fingerprint() {
     sql <<'SQL'
 SELECT md5(string_agg(u::text,',' ORDER BY username)) FROM app_users u;
 SELECT md5(string_agg(a::text,',' ORDER BY username)) FROM app_acl a;
-SELECT md5(string_agg(m::text,',' ORDER BY migration_key)) FROM app_migrations m WHERE migration_key <> 'nbi-operations-v1';
+SELECT md5(string_agg(m::text,',' ORDER BY migration_key)) FROM app_migrations m WHERE migration_key NOT IN ('nbi-operations-v1','equipment-catalog-v1');
 SELECT value FROM cpe_cpu_samples WHERE device_id='fixture';
 SQL
 }
@@ -161,7 +161,10 @@ sql -c "INSERT INTO app_migrations(migration_key,details) VALUES ('unreviewed','
 expect_failure "$cli" update
 sql -c "DELETE FROM app_migrations WHERE migration_key='unreviewed'"
 [[ $before == "$(fingerprint)" ]]
-echo 'OK migração desconhecida bloqueada'
+sql -c "CREATE TABLE equipment_changes(dummy TEXT)"
+expect_failure "$cli" check
+sql -c "DROP TABLE equipment_changes"
+echo 'OK migração desconhecida e colisão de tabela bloqueadas'
 sed -i '/^      retries: 3/a\      test: ["CMD-SHELL", "grep -q preview package.json"]' "$root/isolation.yml"
 expect_failure "$cli" update
 "$cli" status
@@ -177,10 +180,13 @@ new_id=$(docker inspect -f '{{.Id}}' "$project-analytics-1")
 [[ $new_id == "$(docker inspect -f '{{.Id}}' "$project-analytics-1")" ]]
 echo 'OK atualização, reexecução e preservação do banco, dados, ACL e credenciais'
 [[ $(sql -c "SELECT count(*) FROM app_migrations WHERE migration_key='nbi-operations-v1'") == 1 ]]
+[[ $(sql -c "SELECT count(*) FROM app_migrations WHERE migration_key='equipment-catalog-v1'") == 1 ]]
+sql -c "INSERT INTO equipment_changes(kind,entry_id,author,value,affected) VALUES ('groups','synthetic','fixture','{}',0)"
 sql -c "INSERT INTO nbi_operations(id,sn,device_id,command,username,role,profile,auth_source,target,status)
     VALUES ('fixture','synthetic','synthetic','reboot','fixture','admin','gerencia','analytics','reboot','unknown')"
 "$app/install.sh" rollback
 [[ $(sql -c "SELECT status FROM nbi_operations WHERE id='fixture'") == unknown ]]
+[[ $(sql -c "SELECT author FROM equipment_changes WHERE entry_id='synthetic'") == fixture ]]
 echo 'OK migração incremental e preservação da auditoria após rollback'
 "$app/install.sh" status
 [[ $old_images == "$(docker inspect -f '{{.Image}}' "$project-analytics-1" "$project-frontend-1")" && $before == "$(fingerprint)" ]]

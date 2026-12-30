@@ -288,7 +288,8 @@ export async function captureCpeSnapshot(input) {
     if (mac) await tx`INSERT INTO cpe_identity_history (sn,identity_type,identity_value,source_path,first_seen,last_seen)
       VALUES (${sn},'mac',${String(mac).trim().toUpperCase()},${macPath || 'unknown'},${observedAt},${observedAt})
       ON CONFLICT (sn,identity_type,identity_value) DO UPDATE SET source_path=EXCLUDED.source_path,last_seen=EXCLUDED.last_seen`;
-    for (const item of wifiRows(wifiClients)) {
+    const wifiFresh = online === true && lastInformAt && observedAt >= lastInformAt && observedAt - lastInformAt <= cpuSampleIntervalMs()*2;
+    for (const item of wifiFresh ? wifiRows(wifiClients) : []) {
       if (!item.mac) continue;
       await tx`INSERT INTO cpe_wifi_clients (sn,access_point,client_mac,ip_address,rssi,downlink_rate,uplink_rate,first_seen,last_seen)
         VALUES (${sn},${item.accessPoint || "desconhecido"},${item.mac},${item.ip || null},${validRssi(item.rssi) ? item.rssi : null},${Number.isFinite(item.downlinkRate) ? item.downlinkRate : null},${Number.isFinite(item.uplinkRate) ? item.uplinkRate : null},${observedAt},${observedAt})
@@ -445,9 +446,9 @@ export async function getCpeStabilitySummary() {
   if (!sql) throw new Error("Banco PostgreSQL do Analytics não configurado.");
   const recentWindowMs = cpuSampleIntervalMs() * 3;
   const [uptimeRows, rebootRows, modelRows, stabilityByManufacturer] = await Promise.all([
-    sql`SELECT count(*)::int AS "uptimeTracked",round(avg(uptime_seconds))::bigint AS "averageUptimeSeconds" FROM cpe_uptime_state WHERE sn NOT IN (SELECT sn FROM cpe_archives) AND sampled_at >= NOW() - (${recentWindowMs} * INTERVAL '1 millisecond')`,
-    sql`SELECT count(*)::int AS "rebootCount7d",count(DISTINCT sn)::int AS "devicesRebooted7d" FROM cpe_reboot_events WHERE sn NOT IN (SELECT sn FROM cpe_archives) AND detected_at >= NOW() - INTERVAL '7 days'`,
-    sql`SELECT COALESCE(NULLIF(state.manufacturer,''),'Não informado') AS manufacturer,COALESCE(NULLIF(state.model,''),'Modelo não informado') AS model,count(*)::int AS "rebootCount",count(DISTINCT events.sn)::int AS devices FROM cpe_reboot_events events JOIN cpe_current_state state ON state.sn=events.sn WHERE events.sn NOT IN (SELECT sn FROM cpe_archives) AND events.detected_at >= NOW() - INTERVAL '7 days' GROUP BY state.manufacturer,state.model ORDER BY count(*) DESC,count(DISTINCT events.sn) DESC,state.manufacturer,state.model LIMIT 10`,
+    sql`SELECT count(*)::int AS "uptimeTracked",round(avg(uptime_seconds))::bigint AS "averageUptimeSeconds" FROM cpe_uptime_state WHERE sn IN (SELECT sn FROM cpe_current_state WHERE in_inventory) AND sn NOT IN (SELECT sn FROM cpe_archives) AND sampled_at >= NOW() - (${recentWindowMs} * INTERVAL '1 millisecond')`,
+    sql`SELECT count(*)::int AS "rebootCount7d",count(DISTINCT sn)::int AS "devicesRebooted7d" FROM cpe_reboot_events WHERE sn IN (SELECT sn FROM cpe_current_state WHERE in_inventory) AND sn NOT IN (SELECT sn FROM cpe_archives) AND detected_at >= NOW() - INTERVAL '7 days'`,
+    sql`SELECT COALESCE(NULLIF(state.manufacturer,''),'Não informado') AS manufacturer,COALESCE(NULLIF(state.model,''),'Modelo não informado') AS model,count(*)::int AS "rebootCount",count(DISTINCT events.sn)::int AS devices FROM cpe_reboot_events events JOIN cpe_current_state state ON state.sn=events.sn WHERE state.in_inventory AND events.sn NOT IN (SELECT sn FROM cpe_archives) AND events.detected_at >= NOW() - INTERVAL '7 days' GROUP BY state.manufacturer,state.model ORDER BY count(*) DESC,count(DISTINCT events.sn) DESC,state.manufacturer,state.model LIMIT 10`,
     sql`SELECT COALESCE(NULLIF(trim(c.manufacturer), ''), 'Não informado') AS manufacturer,
           count(*)::int AS total, count(u.sn)::int AS tracked,
           count(*) FILTER (WHERE u.uptime_seconds > 86400)::int AS stable
@@ -479,50 +480,11 @@ export async function getCpeWifiSummary() {
       count(DISTINCT sn)::int AS "cpesWithWifiClients",
       count(*) FILTER (WHERE rssi BETWEEN -100 AND -71)::int AS "weakSignalClients"
     FROM cpe_wifi_clients
-    WHERE sn NOT IN (SELECT sn FROM cpe_archives) AND last_seen >= NOW() - (${observationWindowMs} * INTERVAL '1 millisecond')`;
+    WHERE sn IN (SELECT sn FROM cpe_current_state WHERE in_inventory AND online AND last_inform BETWEEN NOW()-(${observationWindowMs} * INTERVAL '1 millisecond') AND NOW()) AND sn NOT IN (SELECT sn FROM cpe_archives) AND last_seen >= NOW() - (${observationWindowMs} * INTERVAL '1 millisecond')`;
   return {
     ...rows[0],
     averageRssiDbm: rows[0]?.averageRssiDbm == null ? null : Number(rows[0].averageRssiDbm),
     observationWindowMinutes: Math.round(observationWindowMs / 60000)
-  };
-}
-
-export async function getCpeFirmwareInventory(recommendations = []) {
-  if (!sql) throw new Error("Banco PostgreSQL do Analytics não configurado.");
-  const rows = await sql`
-    SELECT COALESCE(NULLIF(manufacturer,''),'Não informado') AS manufacturer,
-      COALESCE(NULLIF(model,''),'Modelo não informado') AS model,
-      COALESCE(NULLIF(firmware,''),'') AS firmware,count(*)::int AS devices
-    FROM cpe_current_state WHERE sn NOT IN (SELECT sn FROM cpe_archives) AND in_inventory=TRUE
-    GROUP BY manufacturer,model,firmware ORDER BY manufacturer,model,firmware`;
-  const recommendationMap = new Map(recommendations.map(item => [`${String(item.manufacturer).trim().toLocaleLowerCase()}\u0000${String(item.model).trim().toLocaleLowerCase()}`, String(item.version).trim()]));
-  const models = new Map();
-  for (const row of rows) {
-    const key = `${row.manufacturer.toLocaleLowerCase()}\u0000${row.model.toLocaleLowerCase()}`;
-    if (!models.has(key)) models.set(key, { manufacturer: row.manufacturer, model: row.model, devices: 0, versions: [] });
-    const item = models.get(key);
-    item.devices += row.devices;
-    item.versions.push({ firmware: row.firmware, devices: row.devices });
-  }
-  let configuredDevices = 0, compliantDevices = 0, configuredModels = 0;
-  const items = [...models.values()].map(item => {
-    const recommendedFirmware = recommendationMap.get(`${item.manufacturer.toLocaleLowerCase()}\u0000${item.model.toLocaleLowerCase()}`) || '';
-    const compliantDevicesForModel = recommendedFirmware ? item.versions.find(version => version.firmware === recommendedFirmware)?.devices || 0 : 0;
-    if (recommendedFirmware) {
-      configuredModels++;
-      configuredDevices += item.devices;
-      compliantDevices += compliantDevicesForModel;
-    }
-    return { ...item, versions: item.versions.map(version => ({ ...version, firmware: version.firmware || 'Firmware não informado' })), recommendedFirmware, compliantDevices: compliantDevicesForModel };
-  }).sort((a, b) => b.devices - a.devices || a.manufacturer.localeCompare(b.manufacturer) || a.model.localeCompare(b.model));
-  return {
-    totalModels: items.length,
-    configuredModels,
-    configuredDevices,
-    compliantDevices,
-    nonCompliantDevices: Math.max(0, configuredDevices - compliantDevices),
-    compliancePercent: configuredDevices ? Math.round(compliantDevices * 100 / configuredDevices) : null,
-    models: items
   };
 }
 

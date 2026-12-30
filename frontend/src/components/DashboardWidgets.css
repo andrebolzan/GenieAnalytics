@@ -239,3 +239,14 @@
   border-radius: 999px;
   transition: width 0.3s ease;
 }
+.dashboard-widgets .toolbar-actions,.dashboard-toolbar,.dashboard-widgets .model-mini-item {flex-wrap:wrap}
+.dashboard-widgets .model-mini-item {gap:6px;overflow-wrap:anywhere;text-align:left}
+.dashboard-widgets .model-mini-item small {flex-basis:100%}
+.dashboard-widgets .models-mini-list {max-height:245px;overflow:auto}
+.dashboard-widgets .widget-body {font-size:14px;color:#ddd}
+.dashboard-widgets small,.dashboard-widgets .toolbar-info p {color:#aaa}
+.dashboard-widgets select,.dashboard-widgets .toolbar-actions button {background:#191919;color:#eee;border:1px solid #383838;padding:8px;border-radius:8px;font-size:13px;max-width:100%}
+.dashboard-widgets select{max-width:min(245px,100%)}
+.dashboard-widgets button:hover {border-color:#00c853;cursor:pointer}
+.dashboard-widgets .widget-card{min-width:0}
+@media(max-width:690px){.dashboard-widgets .widgets-grid{grid-template-columns:minmax(0,1fr)}}

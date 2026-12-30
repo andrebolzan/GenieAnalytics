@@ -13,11 +13,11 @@ export function validateSerials(serials) {
 export async function verify(port, password) {
   assert(Number.isInteger(port) && port > 1024 && port <= 65535);
   let cookie;
-  async function request(path, status = 200, body) {
+  async function request(path, status = 200, body, verb) {
     const response = await fetch(`http://127.0.0.1:${port}/analytics/api/${path}`, {
       redirect: "error", signal: AbortSignal.timeout(35000),
       headers: { ...(cookie && { cookie }), ...(body && { "content-type": "application/json" }) },
-      method: body ? "POST" : "GET", body: JSON.stringify(body)
+      method: verb || (body ? "POST" : "GET"), body: JSON.stringify(body)
     });
     assert.equal(response.status, status, path + " HTTP " + response.status);
     if (path === "auth/login" && status === 401) {
@@ -59,6 +59,24 @@ export async function verify(port, password) {
     "cpes/stability-summary", "cpes/wifi-summary", "cpes/firmware-compliance"]) {
     assert.ok(await request(path));
   }
+  const dashboard=await request("dashboard");
+  assert.equal(dashboard.total,100);
+  assert.equal(dashboard.distribution.reduce((n,row)=>n+row.total,0),100);
+  const groupedReport=await request("reports/preview",200,{dataset:"devices",fields:["id"],groupBy:"manufacturer",limit:2});
+  assert.equal(groupedReport.uniqueDevices,100);
+  assert.deepEqual(groupedReport.rows.map(x=>x.count).sort(),[20,80]);
+  const sessions=await request("sessions");
+  assert.ok(sessions.users.some(u=>u.username==="admin" && u.profile==="admin" && u.connections>=1));
+  assert.doesNotMatch(JSON.stringify(sessions),/token|password|cookie|sessionId/i);
+  const settings=await request("admin/backups");
+  const policies=structuredClone(settings.policies);
+  policies.postgresql={frequency:"daily",time:"02:10",directory:"/qa/fixtures",retentionDays:7};
+  await request("admin/backups",200,{policies},"PUT");
+  assert.deepEqual((await request("admin/backups")).policies,policies);
+  policies.mongodb.directory="/qa/../invalid";
+  await request("admin/backups",400,{policies},"PUT");
+  await request("admin/backups",200,settings,"PUT");
+  assert.ok(!JSON.stringify(await request("settings")).includes("policies"));
   const serials = [];
   for (const page of [1, 2]) {
     const inventory = await request("inventory/devices?limit=50&page=" + page);
@@ -111,6 +129,7 @@ export async function verify(port, password) {
   assert.equal(acs.authSource, "genieacs");
   assert.equal((await request("auth/session")).deviceProfile, "atendimento");
   await request("admin/services", 403);
+  for (const path of ["sessions","admin/backups","equipment-catalog","dashboard"]) await request(path,403);
   await request("inventory/tasks", 403);
   await request("inventory/faults", 403);
   await request("cpes/cpe-demo-001/operations", 403);

@@ -5,7 +5,7 @@ export type DashboardWidgetId =
   | 'lifecycle'
   | 'quality'
   | 'models'
-  | 'firmware';
+  | 'inventory' | 'reboots' | 'wifi' | 'groups' | 'geo' | 'firmware';
 
 export type CpeTabId =
   | 'overview'
@@ -28,7 +28,7 @@ export interface ProfilePreferences {
 export const DEFAULT_PREFERENCES: ProfilePreferences = {
   activeProfile: 'supervisao',
   showRawAdminData: false,
-  widgetsOrder: ['stability', 'lifecycle', 'models', 'quality', 'firmware'],
+  widgetsOrder: ['inventory','lifecycle','stability','reboots','wifi','models','groups','firmware','quality','geo'],
   cpeTabsOrder: ['overview', 'wifi-analysis', 'atendimento', 'cpu', 'reboots', 'timeline', 'clients', 'configuration']
 };
 

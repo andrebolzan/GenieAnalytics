@@ -249,5 +249,65 @@ if(process.argv.includes('--load')){
   await api.close()
   console.log('OK NBI simulada, auditoria prévia, permissões, duplicidade, confirmação, fila, falha, retry, cancelamento, limpeza e timeout')
 }
+{
+  const {migrateCatalog,readCatalog,registerCatalog,classifier}=await import('../../backend/src/equipment-catalog.mjs')
+  const {default:Fastify}=await import('../../backend/node_modules/fastify/fastify.js')
+  const api=Fastify(),sql=h.postgresClient()
+  const rows=['A','B','C'].map((sn,i)=>({sn,deviceId:'id'+sn,manufacturer:'X',productClass:i===2?'B':'A',hardware:'1'}))
+  await migrateCatalog(sql)
+  api.addHook('preHandler',async req=>{req.analyticsSession={username:'QA',role:req.headers.profile==='admin'?'admin':'viewer'}})
+  registerCatalog(api,{sql:()=>sql,fleet:()=>rows,profile:req=>req.headers.profile})
+  async function call(method,path,payload,code=200,profile='redes'){
+    const response=await api.inject({url:'/analytics/api/equipment-catalog'+path,method,payload,headers:{profile}})
+    assert.equal(response.statusCode,code,response.body.slice(0,200))
+    return response.json()
+  }
+  const input={kind:'groups',id:'grupo123',revision:0,value:{name:'Rede'}}
+  await call('GET','',undefined,403,'atendimento')
+  assert.equal((await call('GET','',undefined,200,'gerencia')).canEdit,false)
+  await call('PUT','',input,403,'gerencia')
+  await call('POST','/preview',input,403,'gerencia')
+  await call('PUT','',input,400)
+  async function change(x,expected) {
+    const data={...x,revision:(await call('GET','')).revision}
+    const preview=await call('POST','/preview',data)
+    assert.equal(preview.affected,expected)
+    const op={...data,token:preview.token,confirm:true}
+    await call('PUT','',op)
+    await call('PUT','',op,409)
+    return preview
+  }
+  await change(input,0)
+  const model={kind:'models',id:'modelo01',value:{name:'Teste',brand:'Marca',groups:[input.id],approval:'Homologado',life:'EOS',
+    rules:['A','B'].map(productClass=>({manufacturer:'X',productClass,evidence:'Ficha técnica'}))}}
+  const preview=await change(model,3)
+  assert.deepEqual(preview.breakdown.map(x=>x.matched),[2,1])
+  const m={...model,revision:2,id:'modelo02'}
+  const conflict=await call('POST','/preview',m)
+  assert.equal(conflict.conflicts.length,2)
+  await call('PUT','',{...m,token:conflict.token,confirm:true},409)
+  await call('POST','/preview',{...m,value:{...m.value,rules:[{manufacturer:'X'}]}},400)
+  await change({kind:'overrides',id:'A',value:{life:'EOL'}},1)
+  await migrateCatalog(sql)
+  const state=await readCatalog(sql), resolve=classifier(state)
+  assert.equal(resolve(rows[0]).life,'EOL')
+  assert.equal(resolve(rows[1]).life,'EOS')
+  assert.equal(resolve(rows[0]).approval,'Homologado')
+  assert.deepEqual(resolve(rows[0]).groups,['Rede'])
+  assert.equal(classifier({...state,models:[...state.models,m.value]})(rows[0]).ambiguous,true)
+  const del={...input,remove:true,revision:3}
+  const check=await call('POST','/preview',del)
+  rows[1].deviceId='replaced'
+  await call('PUT','',{...del,token:check.token,confirm:true},409)
+  await change(del,3)
+  assert.deepEqual(classifier(await readCatalog(sql))(rows[0]).groups,[])
+  const history=await call('GET','/history',undefined,200,'admin')
+  assert.equal(history.items.length,5)
+  assert.equal(history.items[1].previous.name,'Rede')
+  assert.equal(history.items[1].value,null)
+  assert.ok(history.items.every(x=>x.author==='QA'&&x.changed_at))
+  await api.close()
+  console.log('OK catálogo, conflitos, herança, prévia, concorrência, perfis e auditoria persistente')
+}
 await db.close()
 console.log('OK PostgreSQL em memória: schema, DNS 7/8/90/91, CPU, canais, modos, vizinhos e reboot')

@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react'
 import { X, Users, Database, Settings, Info, MapPinned, Cpu, Activity, ArrowRight, CircleCheck, CircleHelp, CircleX, RefreshCw } from 'lucide-react'
 
-type Tab = 'users' | 'connections' | 'settings' | 'about' | 'acl' | 'firmware' | 'services'
+type Tab = 'backups' | 'users' | 'connections' | 'settings' | 'about' | 'acl' | 'firmware' | 'services'
 type UserRow = { deviceProfile?:string; username: string; role: string; active: boolean; mustChangePassword?: boolean; createdAt?: string }
 type Connection = { id: string; name: string; database: string; active: boolean; source: string }
-type FirmwareModel = { manufacturer: string; model: string; devices: number; versions: { firmware: string; devices: number }[]; recommendedFirmware: string; compliantDevices: number }
+type FirmwareModel = { hardware: string; manufacturer: string; model: string; devices: number; versions: { firmware: string; devices: number }[]; recommendedFirmware: string; compliantDevices: number }
 type ServiceStatus = 'up' | 'down' | 'not-monitored'
 type Service = { id: string; name: string; group: string; status: ServiceStatus; detail: string }
 type ServiceReport = { checkedAt: string; services: Service[] }
@@ -27,6 +27,7 @@ export default function AdminPanel({ onClose, initialTab = 'users' }: { onClose:
   const [serviceLoading, setServiceLoading] = useState(false)
   const [aclUsers, setAclUsers] = useState<{ username: string; role: string; active: boolean; canRead: boolean; canWrite: boolean }[]>([])
   const [about, setAbout] = useState<Record<string, any> | null>(null)
+  const [backups,setBackups]=useState<{timezone:string;policies:Record<string,{frequency:string;time:string;directory:string;retentionDays:number}>}|null>(null)
   const [settings, setSettings] = useState({ siteName: 'GenieACS Analytics', refreshSeconds: 60, timezone: 'America/Sao_Paulo' })
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
@@ -45,6 +46,7 @@ export default function AdminPanel({ onClose, initialTab = 'users' }: { onClose:
       if (tab === 'users') setUsers(await api('users'))
       if (tab === 'connections') setConnections((await api('connections')).connections || [])
       if (tab === 'about') setAbout(await api('about'))
+      if (tab === 'backups') setBackups(await api('backups'))
       if (tab === 'settings') setSettings(await api('settings'))
       if (tab === 'acl') setAclUsers((await api('acl/map')).users || [])
       if (tab === 'firmware') setFirmwareModels((await api('firmware-recommendations')).models || [])
@@ -95,7 +97,7 @@ export default function AdminPanel({ onClose, initialTab = 'users' }: { onClose:
 
   async function saveFirmwareRecommendations(event: React.FormEvent) {
     event.preventDefault()
-    const recommendations = firmwareModels.filter(item => item.recommendedFirmware.trim()).map(({ manufacturer, model, recommendedFirmware }) => ({ manufacturer, model, version: recommendedFirmware.trim() }))
+    const recommendations = firmwareModels.filter(item => item.recommendedFirmware.trim()).map(({ manufacturer, model, hardware, recommendedFirmware }) => ({ manufacturer, model, hardware, version: recommendedFirmware.trim() }))
     await run(() => api('firmware-recommendations', { method: 'PUT', body: JSON.stringify({ recommendations }) }), 'Matriz de firmware recomendada salva.')
   }
 
@@ -103,7 +105,7 @@ export default function AdminPanel({ onClose, initialTab = 'users' }: { onClose:
     <section className="admin-dialog" role="dialog" aria-modal="true" aria-label={tab === 'services' ? 'Serviços' : 'Administração'}>
       <header className="admin-head"><div><span className="profile-eyebrow">GENIEACS ANALYTICS</span><h2>{tab === 'services' ? 'Serviços' : 'Administração'}</h2></div><button className="profile-close" onClick={onClose} aria-label="Fechar"><X /></button></header>
       <nav className="admin-tabs">
-        {([['services', Activity, 'Serviços'], ['users', Users, 'Usuários'], ['connections', Database, 'MongoDB'], ['acl', MapPinned, 'Acesso ao mapa'], ['firmware', Cpu, 'Firmware'], ['settings', Settings, 'Configurações'], ['about', Info, 'Sobre']] as const).map(([id, Icon, label]) => <button key={id} className={tab === id ? 'selected' : ''} onClick={() => setTab(id)}><Icon size={16}/>{label}</button>)}
+        {([['services', Activity, 'Serviços'], ['users', Users, 'Usuários'], ['connections', Database, 'MongoDB'], ['acl', MapPinned, 'Acesso ao mapa'], ['firmware', Cpu, 'Firmware'], ['settings', Settings, 'Geral'], ['backups', Database, 'Backups'], ['about', Info, 'Sobre']] as const).map(([id, Icon, label]) => <button key={id} className={tab === id ? 'selected' : ''} onClick={() => setTab(id)}><Icon size={16}/>{label}</button>)}
       </nav>
       <div className="admin-body">
         {error && <div className="profile-feedback error">{error}</div>}{message && <div className="profile-feedback success">{message}</div>}
@@ -136,11 +138,30 @@ export default function AdminPanel({ onClose, initialTab = 'users' }: { onClose:
         </>}
         {tab === 'acl' && <><p className="admin-note">Defina quem pode consultar o mapa e cadastrar ou ajustar localizações. Administradores têm acesso completo.</p><div className="admin-table-wrap"><table><thead><tr><th>Usuário</th><th>Perfil</th><th>Consultar mapa</th><th>Editar localizações</th></tr></thead><tbody>{aclUsers.map(user => <tr key={user.username}><td>{user.username}</td><td>{user.role}</td><td><input aria-label={`Permitir consulta ao mapa para ${user.username}`} type="checkbox" checked={user.role === 'admin' || user.canRead} disabled={user.role === 'admin' || busy} onChange={e => void run(() => api(`acl/map/${user.username}`, { method: 'PUT', body: JSON.stringify({ canRead: e.target.checked, canWrite: user.canWrite }) }), 'Permissão atualizada.')} /></td><td><input aria-label={`Permitir edição do mapa para ${user.username}`} type="checkbox" checked={user.role === 'admin' || user.canWrite} disabled={user.role === 'admin' || busy} onChange={e => void run(() => api(`acl/map/${user.username}`, { method: 'PUT', body: JSON.stringify({ canRead: user.canRead || e.target.checked, canWrite: e.target.checked }) }), 'Permissão atualizada.')} /></td></tr>)}</tbody></table></div></>}
         {tab === 'firmware' && <form className="admin-firmware-form" onSubmit={saveFirmwareRecommendations}>
-          <p className="admin-note">Defina a versão esperada por fabricante e modelo. A conformidade compara o texto exato com o firmware mais recente coletado da CPE; modelos sem recomendação ficam como “não configurados”.</p>
-          {!firmwareModels.length ? <div className="admin-empty">A matriz será preenchida após a primeira coleta de CPEs no PostgreSQL.</div> : <div className="admin-table-wrap"><table><thead><tr><th>Fabricante / modelo</th><th>Versões observadas</th><th>CPEs</th><th>Versão recomendada</th></tr></thead><tbody>{firmwareModels.map(item => { const listId = `firmware-options-${encodeURIComponent(item.manufacturer)}-${encodeURIComponent(item.model)}`; return <tr key={`${item.manufacturer}-${item.model}`}><td><strong>{item.manufacturer}</strong><small className="admin-firmware-model">{item.model}</small></td><td>{item.versions.map(version => `${version.firmware} (${version.devices})`).join(' · ')}</td><td>{item.devices}</td><td><input aria-label={`Firmware recomendado para ${item.manufacturer} ${item.model}`} value={item.recommendedFirmware} list={listId} onChange={event => setFirmwareModels(current => current.map(row => row.manufacturer === item.manufacturer && row.model === item.model ? { ...row, recommendedFirmware: event.target.value } : row))} /><datalist id={listId}>{item.versions.filter(version => version.firmware !== 'Firmware não informado').map(version => <option key={version.firmware} value={version.firmware} />)}</datalist></td></tr>})}</tbody></table></div>}
+          <p className="admin-note">Defina a versão esperada por fabricante, modelo técnico e revisão de hardware. As recomendações antigas sem revisão ficam preservadas e suspensas até a configuração por revisão.</p>
+          {!firmwareModels.length ? <div className="admin-empty">A matriz será preenchida após a primeira coleta de CPEs no PostgreSQL.</div> : <div className="admin-table-wrap"><table><thead><tr><th>Fabricante / modelo</th><th>Versões observadas</th><th>CPEs</th><th>Versão recomendada</th></tr></thead><tbody>{firmwareModels.map(item => { const listId = `firmware-options-${encodeURIComponent(item.manufacturer)}-${encodeURIComponent(item.model)}-${encodeURIComponent(item.hardware)}`; return <tr key={listId}><td><strong>{item.manufacturer}</strong><small className="admin-firmware-model">{item.model} · {item.hardware || "Sem revisão"}</small></td><td>{item.versions.map(version => `${version.firmware || 'Sem versão'} (${version.devices})`).join(' · ')}</td><td>{item.devices}</td><td><input disabled={!item.hardware || !item.manufacturer || !item.model} aria-label={`Firmware recomendado para ${item.manufacturer} ${item.model}`} value={item.recommendedFirmware} list={listId} onChange={event => setFirmwareModels(current => current.map(row => row.manufacturer === item.manufacturer && row.model === item.model && row.hardware === item.hardware ? { ...row, recommendedFirmware: event.target.value } : row))} /><datalist id={listId}>{item.versions.filter(version => version.firmware).map(version => <option key={version.firmware} value={version.firmware} />)}</datalist></td></tr>})}</tbody></table></div>}
           <button disabled={busy}>Salvar recomendações</button>
         </form>}
         {tab === 'settings' && <form className="admin-settings-form" onSubmit={saveSettings}><label>Nome da aplicação<input value={settings.siteName} onChange={e => setSettings({ ...settings, siteName: e.target.value })} /></label><label>Atualização do dashboard (segundos)<input type="number" min={15} max={3600} value={settings.refreshSeconds} onChange={e => setSettings({ ...settings, refreshSeconds: Number(e.target.value) })} /></label><label>Fuso horário<input value={settings.timezone} onChange={e => setSettings({ ...settings, timezone: e.target.value })} /></label><button disabled={busy}>Salvar configurações</button></form>}
+        {tab==='backups' && backups && <form className="admin-settings-form" onSubmit={event=>{
+          event.preventDefault()
+          if (confirm('Salvar as políticas dos dois bancos? Nenhum backup será executado ou agendado.'))
+            void run(()=>api('backups',{method:'PUT',body:JSON.stringify({policies:backups.policies})}),'Políticas registradas.')
+        }}>
+          <p className="admin-note">Planejamento de backups · {backups.timezone}. A execução e o agendamento externo exigem autorização específica. Use caminhos locais sem credenciais.</p>
+          {Object.entries(backups.policies).map(([engine,value])=>{
+            const update=(patch:object)=>setBackups({...backups,policies:{...backups.policies,[engine]:{...value,...patch}}})
+            return <fieldset key={engine} className="catalog-grid"><legend>{engine==='postgresql'?'PostgreSQL · Analytics':'MongoDB · GenieACS'}</legend>
+              <label>Periodicidade<select value={value.frequency} onChange={e=>update({frequency:e.target.value})}>
+                <option value="disabled">Desativada</option><option value="daily">Diária</option><option value="weekly">Semanal (domingo)</option>
+              </select></label>
+              <label>Horário<input type="time" required={value.frequency!=='disabled'} value={value.time} onChange={e=>update({time:e.target.value})}/></label>
+              <label>Diretório de destino<input required={value.frequency!=='disabled'} value={value.directory} onChange={e=>update({directory:e.target.value})}/></label>
+              <label>Retenção em dias<input type="number" required min="1" max="3650" value={value.retentionDays} onChange={e=>update({retentionDays:Number(e.target.value)})}/></label>
+            </fieldset>
+          })}
+          <button disabled={busy}>Salvar políticas</button>
+        </form>}
         {tab === 'about' && <dl className="admin-metrics">{about && Object.entries(about).map(([k,v]) => <div key={k}><dt>{k}</dt><dd>{String(v)}</dd></div>)}</dl>}
       </div>
     </section>

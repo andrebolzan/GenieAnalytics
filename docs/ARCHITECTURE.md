@@ -30,11 +30,30 @@ A API consulta `devices`, `tasks` e `faults` em modo somente leitura. A associa�
 
 O resultado pode ser `queued`, `completed`, `failed`, `unknown` ou `cancelled`. A cada dois minutos, a API em PRD verifica até 50 pendências com ID em duas consultas em lote, sem ciclos concorrentes. Acompanhamento de resultados indeterminados com ID dura até 24 horas após a solicitação. Envios interrompidos há mais de cinco minutos passam a indeterminados. Falha vinculada confirma falha. A ausência da tarefa e da falha não confirma execução. Sem ID, não se tenta associar uma tarefa por coincidência de horário. Nenhum ciclo reenvia comandos. A auditoria permanece após a limpeza no ACS.
 
+## Indicadores e classificação comercial
+
+`fleet-summary.mjs` lê uma projeção técnica do MongoDB, exclui arquivadas e rejeita seriais vazios ou duplicados antes do recorte. Reutiliza a leitura por até 45 segundos na mesma origem e com as mesmas exclusões. A prévia e a gravação do catálogo renovam a leitura. A telemetria do PostgreSQL exige correspondência de serial e ID.
+
+| Indicador | Resultado e população |
+|---|---|
+| Presença | Online pela janela do Inform entre equipamentos com Inform válido. |
+| Estabilidade | Uptime superior a 24 horas entre amostras dos três últimos intervalos. |
+| Recorrência | Duas ou mais quedas de uptime em sete dias entre CPEs com pelo menos uma queda detectada no período. |
+| Wi-Fi | Média dos RSSI de −100 a −1 dBm. Sinal fraco abaixo de −70 dBm. Clientes vistos em dois intervalos, com Inform recente. A cobertura das CPEs exige RSSI válido. |
+| Firmware | Versão observada igual à recomendada para fabricante, modelo técnico e revisão exatos. Ausência de revisão, recomendação ou versão exclui a CPE da avaliação. |
+
+A cobertura usa o total único do recorte. O resultado divide pelos avaliados. Sem população avaliada, o resultado fica indisponível. As distribuições de grupos e tags admitem sobreposição. O arquivo é indicado separadamente. No mapa, a ACL de leitura controla a distribuição geográfica.
+
+`equipment-catalog.mjs` usa uma única tabela de eventos. A última revisão por tipo e ID representa o cadastro atual. A remoção acrescenta uma revisão com valor nulo. O catálogo comercial é independente dos caminhos TR-069. Cada regra exige fabricante e outra característica discriminante. Identificações equivalentes exigem evidência. A correspondência é exata, com normalização de OUI. Cruzamentos entre modelos bloqueiam a gravação. A resolução recusa resultados ambíguos e prioriza a exceção individual. Uma lista individual vazia remove a herança daquele campo.
+
+A confirmação valida revisão e impacto, serializa alterações em transação e registra a remoção de vínculos com valor anterior, novo valor, autor e data. Nenhuma tag nativa é alterada. O registro de políticas em `app_settings.backup_policies` é administrativo e não instala agendador. A lista de usuários reflete sessões em memória da instância única da API, sem cookies ou identificadores de sessão.
+
 ## PostgreSQL
 
 | Domínio | Tabelas | Interpretação |
 |---|---|---|
 | Acesso | app_users, app_acl, cpe_list_profiles | Usuário, perfis de acesso ao mapa e preferências de lista. |
+| Catálogo | equipment_changes | Revisões de modelos, grupos, tags e exceções individuais. |
 | Auditoria NBI | nbi_operations | Solicitação, envio, autoria, alvo, referências, resposta sanitizada, verificação e conclusão de cada tentativa. |
 | Controle | app_settings, mongo_connections, app_migrations, saved_reports | Configuração, conexões protegidas, migrações e relatórios. Preserve a chave de configuração com os volumes. |
 | Inventário | cpe_current_state, cpe_snapshots, cpe_changes | Estado atual, fotografias e diferenças por sn. Mudanças DNS por 90 dias e demais diferenças por 7 dias por padrão. |

@@ -21,6 +21,27 @@ export function revokeSessions(username) {
   }
 }
 
+export async function loggedUsers() {
+  const now=Date.now();
+  const accounts=await postgresClient()`SELECT username,device_profile FROM app_users WHERE active`;
+  const profiles=new Map(accounts.map(x=>[x.username,x.device_profile]));
+  const users=new Map();
+  for (const [id,s] of sessions) {
+    if (s.expiresAt<=now) { sessions.delete(id); continue; }
+    if (s.mustChangePassword) continue;
+    const profile=s.authSource==="analytics" ? profiles.get(s.username) : s.deviceProfile;
+    if (!profile && s.role!=="admin") continue;
+    const key=s.authSource+":"+s.username;
+    const user=users.get(key) || {username:s.username,source:s.authSource,profile:s.role==="admin"?"admin":profile,
+      since:s.createdAt,lastSeen:s.lastSeen,connections:0};
+    user.connections++;
+    user.since=Math.min(user.since,s.createdAt);
+    user.lastSeen=Math.max(user.lastSeen,s.lastSeen);
+    users.set(key,user);
+  }
+  return {users:[...users.values()].sort((a,b)=>b.lastSeen-a.lastSeen)};
+}
+
 function cookieId(request) {
   const cookies = request.headers.cookie || "";
   const item = cookies.split(";").map(x => x.trim())
@@ -39,7 +60,8 @@ function getSession(request) {
     return null;
   }
 
-  session.expiresAt = Date.now() + TTL;
+  session.lastSeen = Date.now();
+  session.expiresAt = session.lastSeen + TTL;
   return session;
 }
 
@@ -183,7 +205,7 @@ export function installAuth(app, { findGenieacsUser } = {}) {
       deviceProfile,
       authSource: source,
       mustChangePassword,
-      expiresAt: Date.now() + TTL
+      createdAt: Date.now(), lastSeen: Date.now(), expiresAt: Date.now() + TTL
     });
     setCookie(reply, id);
     return {

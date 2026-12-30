@@ -10,8 +10,8 @@ export default function AnalistaWorkspace({
   firmwareCompliance,
   onFilterCpes
 }: AnalistaProps) {
-  const rows = Array.isArray(firmwareCompliance?.models) ? firmwareCompliance.models : [];
-  const versionCount = new Set(rows.flatMap((row: any) => (row.versions || []).map((version: any) => version.firmware))).size;
+  const rows = Array.isArray(firmwareCompliance?.models) ? firmwareCompliance.models.filter((row:any)=>row.devices) : [];
+  const versionCount = new Set(rows.flatMap((row: any) => (row.versions || []).map((version: any) => version.firmware)).filter(Boolean)).size;
 
   return (
     <div className="analista-workspace">
@@ -28,9 +28,9 @@ export default function AnalistaWorkspace({
         <div className="panel-title-row">
           <div>
             <h2>Inventário por modelo e firmware</h2>
-            <p>As colunas de região e queda não são exibidas porque não há uma fonte consolidada para essas métricas.</p>
+            <p>A avaliação requer firmware observado e recomendação para a mesma revisão técnica.</p>
           </div>
-          <span className="sample-badge">{firmwareCompliance?.configuredDevices ?? '—'} CPEs configuradas</span>
+          <span className="sample-badge">{firmwareCompliance?.configuredDevices ?? '—'} avaliadas de {firmwareCompliance?.totalDevices ?? "—"}</span>
         </div>
 
         <div className="matrix-table-wrap">
@@ -48,16 +48,16 @@ export default function AnalistaWorkspace({
             </thead>
             <tbody>
               {rows.map((row: any) => (
-                <tr key={`${row.manufacturer}-${row.model}`}>
+                <tr key={`${row.manufacturer}-${row.model}-${row.hardware}`}>
                   <td className="model-cell">
                     <strong>{row.manufacturer}</strong>
-                    <span>{row.model}</span>
+                    <span>{row.model} · {row.hardware || "Sem revisão"}</span>
                   </td>
                   <td>{(row.versions || []).map((version: any) => `${version.firmware || 'Não informado'} (${version.devices})`).join(', ') || '—'}</td>
                   <td>{row.devices ?? '—'}</td>
-                  <td>{row.recommendedFirmware || 'Não configurado'}</td>
-                  <td>{row.recommendedFirmware ? row.compliantDevices : '—'}</td>
-                  <td>{row.recommendedFirmware ? Math.max(0, row.devices - row.compliantDevices) : '—'}</td>
+                  <td>{(row.hardware && row.recommendedFirmware) || 'Não configurado'}</td>
+                  <td>{row.evaluated ? row.compliantDevices : '—'}</td>
+                  <td>{row.evaluated ? Math.max(0, row.evaluated - row.compliantDevices) : '—'}</td>
                   <td>
                     <button
                       type="button"
@@ -80,14 +80,6 @@ export default function AnalistaWorkspace({
         <div className="trend-card">
           <div className="trend-header">
             <Layers size={18} />
-            <strong>Histórico de quedas por região</strong>
-          </div>
-          <p className="trend-note">— Sem dados agregados de falhas por região.</p>
-        </div>
-
-        <div className="trend-card">
-          <div className="trend-header">
-            <Layers size={18} />
             <strong>Conformidade e Fragmentação</strong>
           </div>
           <div className="compliance-stats">
@@ -96,7 +88,7 @@ export default function AnalistaWorkspace({
               <strong className="text-good">{firmwareCompliance?.compliancePercent == null ? '—' : `${firmwareCompliance.compliancePercent}%`}</strong>
             </div>
             <div className="stat-line">
-              <span>Firmwares Obsoletos</span>
+              <span>Divergentes</span>
               <strong className="text-warn">{firmwareCompliance?.nonCompliantDevices ?? '—'}</strong>
             </div>
             <div className="stat-line">

@@ -1,3 +1,4 @@
+import { dimensions } from './cpeRoute'
 import { CpeOperations, operationId } from './Operations.tsx'
 import { ChannelHistory, NeighborHistory, type Analysis, type ChannelRecommendation, type Neighbor } from './WifiHistory.tsx'
 import SerialWarning from './SerialWarning'
@@ -13,7 +14,7 @@ const DeviceActions=lazy(()=>import('@genieanalytics/cpe-map').then(m=>({default
 const CpeMap = lazy(() => import('@genieanalytics/cpe-map'))
 
 type InventoryRow = CpeListItem & { online?: boolean | null; rxDbm?: number | null; wifiScore?: number | null }
-type CpeColumn = 'online' | 'rxDbm' | 'wifiScore' | 'name' | 'manufacturer' | 'model' | 'firmware' | 'hardware' | 'mac' | 'login' | 'wanIp' | 'lastInform' | 'tags' | 'locality'
+type CpeColumn = 'brand' | 'commercialModel' | 'platform' | 'groups' | 'labels' | 'life' | 'approval' | 'online' | 'rxDbm' | 'wifiScore' | 'name' | 'manufacturer' | 'model' | 'firmware' | 'hardware' | 'mac' | 'login' | 'wanIp' | 'lastInform' | 'tags' | 'locality'
 type ManufacturerFacet = { name: string; count: number; models: { name: string; count: number }[] }
 type CpeDetails = { archivedAt?:string; actionsAvailable?: boolean; genieacsId?: string | null;
   wifiScore?: { total: number | null; signal: number | null; channel: number | null
@@ -22,7 +23,7 @@ type CpeDetails = { archivedAt?:string; actionsAvailable?: boolean; genieacsId?:
   }
   id: string; manufacturer: string | null; model: string | null; serial: string | null
   firmware: string | null; hardware: string | null; mac: string | null
-  tags?: string[]; ipv6?: string | null; opticalRxDbm?: number | null
+  commercial?:{commercialModel:string;groups:string[];labels:string[];life:string;approval:string;platform:string}; tags?: string[]; ipv6?: string | null; opticalRxDbm?: number | null
   cpu?: { value: number; path: string; timestamp?: string | null } | null; cpuStatus?: string
   ramUsedPercent?: number | null; temperatureC?: number | null
   uptime: string | number | null; lastInform: string | null
@@ -57,8 +58,8 @@ type Props = { timeZone?:string; canOperate?:boolean; technical?:boolean; view: 
 
 const numberFormat = new Intl.NumberFormat('pt-BR')
 const timeFormat = (value: string | null) => value ? new Date(value).toLocaleString('pt-BR') : 'Não informado'
-const cpeColumnLabels: Record<CpeColumn, string> = { online: 'Status', rxDbm: 'Rx (dBm)', wifiScore: 'Wi-Fi Score', name: 'Serial', manufacturer: 'Fabricante', model: 'Modelo', firmware: 'Firmware', hardware: 'Hardware', mac: 'MAC reportado', login: 'Login PPPoE', wanIp: 'IP WAN', lastInform: 'Último Inform', tags: 'Tags GenieACS', locality: 'Localidade cadastrada' }
-const defaultCpeColumns: CpeColumn[] = ['online', 'login', 'name', 'manufacturer', 'model', 'tags', 'locality', 'firmware', 'rxDbm', 'wifiScore', 'lastInform']
+const cpeColumnLabels: Record<CpeColumn, string> = { brand:'Marca',commercialModel:'Modelo comercial',platform:'Plataforma',groups:'Grupos',labels:'Tags Analytics',life:'Ciclo de vida',approval:'Homologação', online: 'Status', rxDbm: 'Rx (dBm)', wifiScore: 'Wi-Fi Score', name: 'Serial', manufacturer: 'Fabricante', model: 'Modelo', firmware: 'Firmware', hardware: 'Hardware', mac: 'MAC reportado', login: 'Login PPPoE', wanIp: 'IP WAN', lastInform: 'Último Inform', tags: 'Tags GenieACS', locality: 'Localidade cadastrada' }
+const defaultCpeColumns: CpeColumn[] = ['online', 'login', 'name', 'manufacturer', 'model', 'commercialModel', 'tags', 'locality', 'firmware', 'rxDbm', 'wifiScore', 'lastInform']
 
 const states = { offline: 'Offline', weak: 'Sinal fraco', online: 'Online', unknown: 'Sem informação' }
 function stateOf(row: InventoryRow) {
@@ -91,6 +92,7 @@ function inventoryCell(item: InventoryRow, column: CpeColumn, href: string, now:
       : minutes < 1440 ? `há ${Math.floor(minutes / 60)} h` : `há ${Math.floor(minutes / 1440)} d`
     return <time dateTime={item.lastInform} title={timeFormat(item.lastInform)}>{text}</time>
   }
+  if (column==='groups'||column==='labels') return item[column]?.join(' · ') || missing
   if (column === 'tags') return item.tags?.length ? item.tags.join(' · ') : missing
   if (column === 'locality') return item.locality || missing
   const value = item[column]
@@ -118,8 +120,10 @@ export default function CpeWorkspace({ timeZone, canOperate, technical, view, ro
   const [facets, setFacets] = useState<ManufacturerFacet[]>([])
   const [facetError, setFacetError] = useState('')
   const { manufacturer: selectedManufacturer, model: selectedModel } = filters
+  const [dimension,setDimension] = useState("")
+  const [selection,setSelection] = useState("")
   const { list, listLoading, listError } = useCpeData(
-    view, selectedCpeId, page, limit, submittedSearch, selectedManufacturer, selectedModel, archived)
+    view, selectedCpeId, page, limit, submittedSearch, selectedManufacturer, selectedModel, archived,dimension,selection)
   const [cpeColumns, setCpeColumns] = useState<CpeColumn[]>(defaultCpeColumns)
   const [columnsOpen, setColumnsOpen] = useState(false)
   const [columnsSaving, setColumnsSaving] = useState(false)
@@ -375,6 +379,13 @@ export default function CpeWorkspace({ timeZone, canOperate, technical, view, ro
         <DetailValue label="Número de série" value={detail.serial} />
         <DetailValue label="Fabricante" value={detail.manufacturer} />
         <DetailValue label="Modelo" value={detail.model} />
+        {detail.commercial && <>
+          <DetailValue label="Modelo comercial" value={detail.commercial.commercialModel}/>
+          <DetailValue label="Plataforma" value={detail.commercial.platform}/>
+          <DetailValue label="Classificação" value={[detail.commercial.approval,detail.commercial.life].join(' · ')}/>
+          <DetailValue label="Grupos" value={detail.commercial.groups.join(' · ')}/>
+          <DetailValue label="Tags Analytics" value={detail.commercial.labels.join(' · ')}/>
+        </>}
         <DetailValue label="Firmware" value={detail.firmware} />
         <DetailValue label="Hardware" value={detail.hardware} />
         <DetailValue label="MAC reportado" value={detail.mac} />
@@ -422,6 +433,13 @@ export default function CpeWorkspace({ timeZone, canOperate, technical, view, ro
       <div aria-hidden="true">{Object.entries(counts).map(([key, count]) => <i key={key} className={key} style={{flex: count}} />)}</div>
     </div>}
     <div className="cpe-controls">
+      {!archived && <>
+        <label>Agrupar por <select value={dimension} onChange={e=>{setDimension(e.target.value);setSelection('');setPage(1)}}>
+          <option value="">Sem agrupamento</option>{Object.entries(dimensions).map(([k,label])=><option key={k} value={k}>{label}</option>)}</select></label>
+        {dimension && <label>Parque <select value={selection} onChange={e=>{setSelection(e.target.value);setPage(1)}}>
+          <option value="">Todos</option>{list?.options?.map(o=><option key={o.name} value={o.name}>{o.name} ({o.count})</option>)}</select>
+          {['groups','labels'].includes(dimension) && ' Pode haver sobreposição.'}</label>}
+      </>}
       <label>Por página <select value={limit} onChange={e => { setLimit(Number(e.target.value)); setPage(1) }}>
         {[10, 25, 50].map(n => <option key={n}>{n}</option>)}
       </select></label>
@@ -431,7 +449,7 @@ export default function CpeWorkspace({ timeZone, canOperate, technical, view, ro
       </select></label>
       {sort && <button onClick={() => orderBy(sort)}>{descending ? '↓ Decrescente' : '↑ Crescente'}</button>}
       <button aria-pressed={sort === 'online' && !descending} onClick={() => { setSort(sort === 'online' && !descending ? '' : 'online'); setDescending(false) }}>Problemas primeiro</button>
-      <button onClick={() => { setSearch(''); setSubmittedSearch(''); onFilterChange('', ''); setPage(1) }}>Limpar filtros</button>
+      <button onClick={() => { setSearch(''); setSubmittedSearch(''); setDimension('');setSelection(''); onFilterChange('', ''); setPage(1) }}>Limpar filtros</button>
     </div>
     {columnsOpen && <section className="panel cpe-columns-editor"><header><div><strong>Campos e ordem</strong><span>Essa configuração fica salva no seu perfil.</span></div><button type="button" onClick={() => { setCpeColumns(defaultCpeColumns); setColumnsMessage('') }}>Restaurar padrão</button></header><div className="cpe-columns-options">{(Object.keys(cpeColumnLabels) as CpeColumn[]).map(column => <label key={column}><input type="checkbox" checked={cpeColumns.includes(column)} disabled={column === 'name'} onChange={() => toggleCpeColumn(column)} /><span>{cpeColumnLabels[column]}{column === 'name' ? ' (obrigatório)' : ''}</span></label>)}</div><div className="cpe-column-order"><strong>Ordem da tabela</strong>{cpeColumns.map((column, index) => <div key={column}><span>{index + 1}. {cpeColumnLabels[column]}</span><button type="button" aria-label={`Mover ${cpeColumnLabels[column]} para cima`} disabled={index === 0} onClick={() => moveCpeColumn(index, -1)}><ArrowUp size={14} /></button><button type="button" aria-label={`Mover ${cpeColumnLabels[column]} para baixo`} disabled={index === cpeColumns.length - 1} onClick={() => moveCpeColumn(index, 1)}><ArrowDown size={14} /></button></div>)}</div><footer>{columnsMessage && <span>{columnsMessage}</span>}<button type="button" className="cpe-columns-save" disabled={columnsSaving} onClick={() => void saveCpeColumns()}>{columnsSaving ? 'Salvando…' : 'Salvar no meu perfil'}</button></footer></section>}
     {listError && <div className="error-banner">{listError}</div>}

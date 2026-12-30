@@ -1,5 +1,13 @@
 # Alterações
 
+## 0.21.0-rc.5
+
+- Painel Executivo unificado com população avaliada, cobertura, rankings, recorrência e geografia conforme ACL.
+- Catálogo comercial com submodelos, regras, evidências, prévia, homologação, ciclo de vida, grupos, tags e exceções individuais. Migração aditiva `equipment-catalog-v1` com histórico de alterações.
+- Agrupamentos no inventário e relatórios. Conformidade por revisão técnica de hardware e firmware observado.
+- Gerência e Redes consultam sessões. Administração reúne configurações e políticas de backup de PostgreSQL e MongoDB, sem execução automática.
+- Instalador confere as duas extensões de esquema e mantém as auditorias no retorno de versão.
+
 ## 0.21.0-rc.4
 
 - Tarefas e falhas exibem dados da CPE, antiguidade, parâmetros sanitizados e origem. Administradores e Redes podem filtrar, ordenar e selecionar registros para confirmação individual ou múltipla.

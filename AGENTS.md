@@ -8,3 +8,5 @@
 - Execute Node.js, npm, builds e testes somente em Docker. Instale dependências por lockfile durante o build. Não grave dependências, builds, caches, logs, dados, credenciais ou pacotes no Nextcloud.
 - Compile as imagens Docker fora de PRD e transfira as imagens prontas da versão aprovada, identificadas por versão e commit. Verifique integridade, recursos disponíveis e possibilidade de rollback antes da troca. Preserve a disponibilidade do GenieACS. Não reinicie seus serviços ao atualizar o Analytics.
 - Mantenha uma única instância da API por banco. Proteja volumes persistentes. Não descarte histórico para resolver divergências de esquema.
+- Preserve o Painel Executivo existente. Valide totais únicos por serial, amostras, cobertura e agrupamentos em cada alteração de KPI. Não infira marca a partir do fabricante nem use agrupamentos comerciais para recomendar firmware.
+- Mantenha o catálogo comercial e suas tags no PostgreSQL, separados dos caminhos TR-069 e das tags do GenieACS. Preserve a auditoria. A implantação não autoriza backups reais, comandos em CPEs ou limpeza de tarefas e falhas.

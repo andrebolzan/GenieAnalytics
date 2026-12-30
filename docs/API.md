@@ -43,10 +43,30 @@ A consulta operacional exige sessão de administrador ou perfil Redes. Em QA a e
 
 **Atenção.** Na [implementação do GenieACS 1.2.13](https://github.com/genieacs/genieacs/blob/v1.2.13/lib/api-functions.ts#L374-L385), limpar uma falha do canal `task_<id>` também exclui a tarefa correspondente. Use reprocessamento para preservar a tarefa e tentar novamente. A limpeza não comprova a execução do comando original.
 
+## Painel, cadastro e sessões
+
+Gerência e Redes podem consultar o painel, o catálogo e as sessões. A edição do catálogo exige Redes ou administração. As políticas de backup e a matriz de recomendações exigem administração.
+
+- `GET dashboard?dimension=manufacturer&selection=...` aceita `manufacturer`, `model`, `brand`, `commercialModel`, `platform`, `groups` e `labels`. Omita `selection` para consultar todo o parque. `inventory` é o total único e `total` é o recorte. `stability`, `online`, `recurring` e `compliance` retornam `result`, `evaluated`, `percent` e `coverage`. Percentuais sem denominador retornam `null`. `geography` exige leitura do mapa.
+- `GET inventory/devices` aceita os mesmos parâmetros. `options` traz contagens globais. Relatórios de dispositivos aceitam esses campos em `fields` e `groupBy`. A prévia retorna `uniqueDevices` e `overlap`. O CSV informa `X-Unique-Devices` e `X-Overlapping-Groups`. A agregação precede o limite de saída.
+- `GET equipment-catalog?search=SN` retorna a revisão, modelos, grupos, tags, exceções, identificações observadas e até 50 equipamentos por busca de serial. `GET equipment-catalog/history?before=REV` retorna até 50 alterações anteriores, com autor, hora e valores. Não há rota para alterar o histórico.
+- `POST equipment-catalog/preview` recebe `kind` (`models`, `groups`, `labels` ou `overrides`), `revision`, `id`, `value` e `remove`. O ID de uma exceção é o serial. Use um identificador local único nos demais cadastros. Cada regra de `value.rules` aceita `manufacturer`, `productClass`, `oui`, `modelName`, `hardware` e `evidence`. Consulte `affected`, `breakdown` e `conflicts`. Reenvie o mesmo corpo por `PUT equipment-catalog` com `confirm: true` e o `token` da prévia. Divergências exigem nova prévia.
+- `GET sessions` retorna usuário, fonte, perfil, quantidade de sessões, início e última requisição. O relógio de atividade inclui atualização automática da página.
+- `GET admin/backups` retorna `timezone` e `policies`. `PUT admin/backups` recebe as políticas `postgresql` e `mongodb`, cada uma com `frequency` (`disabled`, `daily` ou `weekly` aos domingos), `time` no formato HH:mm, `directory` absoluto e `retentionDays` de 1 a 3650. Não forneça credenciais. O cadastro não aciona tarefas.
+- `PUT admin/firmware-recommendations` recebe `recommendations` com `manufacturer`, `model`, `hardware` e `version`. O relatório de conformidade inclui `evaluated` por revisão.
+
 ## Rotas
 
 | Método | Caminho relativo | Implementação |
 |---|---|---|
+| GET | `dashboard` | `server.mjs` |
+| GET | `sessions` | `auth.mjs` e `server.mjs` |
+| GET | `admin/backups` | `server.mjs` |
+| PUT | `admin/backups` | `server.mjs` |
+| GET | `equipment-catalog` | `equipment-catalog.mjs` |
+| PUT | `equipment-catalog` | `equipment-catalog.mjs` |
+| POST | `equipment-catalog/preview` | `equipment-catalog.mjs` |
+| GET | `equipment-catalog/history` | `equipment-catalog.mjs` |
 | GET | `admin/about` | `server.mjs` |
 | GET | `admin/acl/map` | `server.mjs` |
 | PUT | `admin/acl/map/:username` | `server.mjs` |
