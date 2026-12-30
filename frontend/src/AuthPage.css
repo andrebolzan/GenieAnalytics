@@ -243,3 +243,21 @@
     font-size: 8px;
   }
 }
+
+
+.auth-source-wrap select {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: #fff;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.auth-source-wrap option {
+  background: #15121b;
+  color: #fff;
+}

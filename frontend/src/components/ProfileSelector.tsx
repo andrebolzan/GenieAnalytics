@@ -22,20 +22,20 @@ export default function ProfileSelector({
           type="button"
           className={`profile-pill ${currentProfile === 'supervisao' ? 'active' : ''}`}
           onClick={() => onProfileChange('supervisao')}
-          title="Supervisão: foco executivo em dados e estabilidade"
+          title="Gerência: visão executiva do parque e da estabilidade"
         >
           <LineChart size={14} />
-          <span>Supervisão</span>
+          <span>Gerência</span>
         </button>
 
         <button
           type="button"
           className={`profile-pill ${currentProfile === 'analista' ? 'active' : ''}`}
           onClick={() => onProfileChange('analista')}
-          title="Analista de Rede: foco em gerência do parque, firmware e espectro"
+          title="Redes: operação técnica do parque, firmware e espectro"
         >
           <Network size={14} />
-          <span>Analista de Rede</span>
+          <span>Redes</span>
         </button>
 
         <button

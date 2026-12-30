@@ -1,0 +1,7 @@
+#!/bin/sh
+set -eu
+
+container="genieanalytics-production-frontend-1"
+if [ "$(docker inspect --format '{{.State.Running}}' "$container" 2>/dev/null || true)" = "true" ]; then
+  docker exec "$container" nginx -s reload
+fi

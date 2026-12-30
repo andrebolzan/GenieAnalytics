@@ -6,6 +6,7 @@ type Props = { onAuthenticated: () => void }
 
 export default function AuthPage({ onAuthenticated }: Props) {
   const [username, setUsername] = useState('')
+  const [authSource, setAuthSource] = useState<'analytics' | 'genieacs'>('analytics')
   const [password, setPassword] = useState('')
   const [newPassword, setNewPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
@@ -27,7 +28,7 @@ export default function AuthPage({ onAuthenticated }: Props) {
           method: 'POST',
           credentials: 'same-origin',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ username, password })
+          body: JSON.stringify({ username, password, source: authSource })
         })
 
         const data = await response.json()
@@ -104,6 +105,13 @@ export default function AuthPage({ onAuthenticated }: Props) {
 
         <form className="auth-form" onSubmit={submit}>
           {!mustChange && <>
+            <label htmlFor="auth-source">TIPO DE LOGIN</label>
+            <div className="auth-input-wrap auth-source-wrap">
+              <select id="auth-source" value={authSource} onChange={e => setAuthSource(e.target.value as 'analytics' | 'genieacs')}>
+                <option value="analytics">Analytics · PostgreSQL</option>
+                <option value="genieacs">GenieACS</option>
+              </select>
+            </div>
             <label htmlFor="username">USUÁRIO</label>
             <div className="auth-input-wrap">
               <UserRound size={18} />

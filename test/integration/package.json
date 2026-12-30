@@ -1,0 +1,13 @@
+{
+  "name": "analytics-validation",
+  "private": true,
+  "version": "0.21.0-preview",
+  "type": "module",
+  "scripts": {
+    "test": "node db.mjs && node archive.mjs && node browser.mjs"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "0.6.4",
+    "playwright-core": "1.66.1"
+  }
+}

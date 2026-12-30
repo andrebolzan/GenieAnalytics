@@ -11,6 +11,8 @@ export type CpeListItem = {
   mac: string
   login: string
   wanIp: string
+  tags: string[]
+  locality?: string
   serial: string
   lastInform: string
 }

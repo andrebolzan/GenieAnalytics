@@ -1,0 +1,89 @@
+name: genieanalytics-qa
+services:
+  mongo:
+    image: mongo:7@sha256:3210401160ca092340cc794e2c26a428032b9b7b17cefc96a7e347d894bb1e02
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: qa_root
+      MONGO_INITDB_ROOT_PASSWORD: local-init-only
+      MONGO_INITDB_DATABASE: genieacs_qa
+    volumes:
+      - mongo_data:/data/db
+      - mongo_config:/data/configdb
+      - ./deploy/qa/init-mongo.js:/docker-entrypoint-initdb.d/init.js:ro
+    healthcheck:
+      test: ["CMD", "mongosh", "mongodb://analytics_ro:local-reader@mongo:27017/genieacs_qa", "--quiet", "--eval", "quit(db.devices.countDocuments() > 0 ? 0 : 1)"]
+      interval: 10s
+      timeout: 6s
+      retries: 12
+    restart: unless-stopped
+
+  history-db:
+    image: postgres:16-alpine@sha256:38fc304aa5b136f221507ef048367b45c83eb46f171b72bb944de128966a79d6
+    environment:
+      POSTGRES_DB: genieanalytics_history_qa
+      POSTGRES_USER: analytics_history
+      POSTGRES_PASSWORD: local-history
+    volumes:
+      - history_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "analytics_history", "-d", "genieanalytics_history_qa"]
+      interval: 5s
+      retries: 12
+    restart: unless-stopped
+
+  analytics:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+      target: qa
+    environment:
+      APP_MODE: qa
+      COOKIE_SECURE: "false"
+      TLS_ENABLED: "false"
+      ANALYTICS_HISTORY_URL: postgres://analytics_history:local-history@history-db:5432/genieanalytics_history_qa
+      MONGODB_DATABASE: genieacs_qa
+      MONGODB_URI: mongodb://analytics_ro:local-reader@mongo:27017/genieacs_qa
+      ANALYTICS_CONFIG_KEY: local-only-qa
+      ANALYTICS_INITIAL_ADMIN_PASSWORD: &admin "Analytics-QA-123"
+      ANALYTICS_QA_ADMIN_PASSWORD: *admin
+      ANALYTICS_QA_ATTENDANCE_PASSWORD: "Atendimento-QA-123"
+    depends_on:
+      history-db:
+        condition: service_healthy
+      mongo:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3080/analytics/api/health').then(r=>process.exit(r.ok?0:1))"]
+      interval: 5s
+      retries: 12
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    networks: [default, web]
+    ports:
+      - "127.0.0.1:3082:80"
+    environment:
+      ANALYTICS_TLS_ENABLED: "false"
+      ANALYTICS_UPSTREAM_HOST: analytics
+      ANALYTICS_API_PORT: "3080"
+      ANALYTICS_SERVER_NAME: _
+    depends_on:
+      analytics:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO /dev/null http://127.0.0.1/analytics/ && wget -qO /dev/null http://127.0.0.1/analytics/api/health"]
+      interval: 5s
+      retries: 12
+    restart: unless-stopped
+
+networks:
+  default:
+    internal: true
+  web: {}
+volumes:
+  mongo_data:
+  mongo_config:
+  history_data:

@@ -1,41 +1,62 @@
-import { ChannelHistory, NeighborHistory, type Analysis, type Neighbor } from './WifiHistory.tsx'
+import { ChannelHistory, NeighborHistory, type Analysis, type ChannelRecommendation, type Neighbor } from './WifiHistory.tsx'
 import SerialWarning from './SerialWarning'
 import { useCpeData, type CpeListItem } from './hooks/useCpeData'
 import { cpeHash } from './cpeRoute'
 import './CpeWorkspace.css'
-import { scoreText, compareFields, spectrum, telemetryWindow, validSignal } from './cpeDisplay'
+import { scoreText, compareFields, spectrum, validSignal } from './cpeDisplay'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
 import ReactECharts from 'echarts-for-react'
-import { Activity, ArrowDown, ArrowLeft, ArrowUp, ChevronDown, ChevronLeft, ChevronRight, Cpu, MapPinned, Search, Router, Settings2, RotateCcw, Wifi, Radio, Smartphone } from 'lucide-react'
+import { ArrowDown, ArrowLeft, ArrowUp, Camera, ChevronDown, ChevronLeft, ChevronRight, Cpu, Gamepad2, Laptop, MapPinned, Monitor, Network, Power, Printer, Router, Search, Server, Settings2, RotateCcw, Speaker, Smartphone, Tablet, Thermometer, Tv, Wifi, Radio, type LucideIcon } from 'lucide-react'
 
 const DeviceActions=lazy(()=>import('@genieanalytics/cpe-map').then(m=>({default:m.DeviceActions})))
 const CpeMap = lazy(() => import('@genieanalytics/cpe-map'))
 
 type InventoryRow = CpeListItem & { online?: boolean | null; rxDbm?: number | null; wifiScore?: number | null }
-type CpeColumn = 'online' | 'rxDbm' | 'wifiScore' | 'name' | 'manufacturer' | 'model' | 'firmware' | 'hardware' | 'mac' | 'login' | 'wanIp' | 'lastInform'
+type CpeColumn = 'online' | 'rxDbm' | 'wifiScore' | 'name' | 'manufacturer' | 'model' | 'firmware' | 'hardware' | 'mac' | 'login' | 'wanIp' | 'lastInform' | 'tags' | 'locality'
 type ManufacturerFacet = { name: string; count: number; models: { name: string; count: number }[] }
-type CpeDetails = { archivedAt?:string;
-  cpuStatus?: 'missing' | 'invalid' | 'undated' | 'stale' | 'ready'
+type CpeDetails = { archivedAt?:string; actionsAvailable?: boolean; genieacsId?: string | null;
   wifiScore?: { total: number | null; signal: number | null; channel: number | null
     status?: 'good' | 'attention' | 'critical' | 'unavailable'
     coverage?: { clients: number; withRssi: number; channels: number; surveyed: number }
   }
   id: string; manufacturer: string | null; model: string | null; serial: string | null
   firmware: string | null; hardware: string | null; mac: string | null
-  tags?: string[]; ipv6?: string | null
+  tags?: string[]; ipv6?: string | null; opticalRxDbm?: number | null
+  cpu?: { value: number; path: string; timestamp?: string | null } | null; cpuStatus?: string
+  ramUsedPercent?: number | null; temperatureC?: number | null
   uptime: string | number | null; lastInform: string | null
-  cpu: { path: string; value: number; timestamp: string | null } | null
   login?: { type: string; value: string; path: string } | null; wanIp?: string | null; fields?: Record<string, unknown>
 }
-type CpuSample = { ram?: number; temperature?: number | null; timestamp: string; value: number; path?: string; parameterTimestamp?: string | null }
-type CpeTab = 'overview' | 'cpu' | 'traffic' | 'wifi-analysis' | 'timeline' | 'clients' | 'diagnostic' | 'history' | 'configuration' | 'logins' | 'neighbors' | 'wifi'
+type CpuSample = { timestamp: string; value: number; path?: string }
+type HardwareSample = { timestamp: string; cpuPercent: number | null; ramUsedPercent: number | null; temperatureC: number | null; opticalRxDbm: number | null }
+type CpeTab = 'overview' | 'telemetry' | 'wifi-analysis' | 'local-network' | 'diagnostic' | 'history' | 'configuration' | 'logins' | 'neighbors' | 'ids'
+const cpeDetailTabs: { id: CpeTab; label: string }[] = [
+  { id: 'overview', label: 'Visão geral' },
+  { id: 'telemetry', label: 'Telemetria' },
+  { id: 'wifi-analysis', label: 'Wi-Fi Analyzer' },
+  { id: 'local-network', label: 'Rede Local' },
+  { id: 'neighbors', label: 'Vizinhos' },
+  { id: 'diagnostic', label: 'Diagnóstico' },
+  { id: 'history', label: 'Histórico' },
+  { id: 'configuration', label: 'Configuração' },
+  { id: 'logins', label: 'Logins' }
+]
+
+function normalizeCpeTab(tab: string): CpeTab {
+  if (tab === 'clients' || tab === 'wifi') return 'local-network'
+  if (tab === 'timeline') return 'wifi-analysis'
+  if (tab === 'reboots') return 'history'
+  return ['overview', 'telemetry', 'wifi-analysis', 'local-network', 'diagnostic', 'history', 'configuration', 'logins', 'neighbors', 'ids'].includes(tab)
+    ? tab as CpeTab
+    : 'overview'
+}
 
 type Props = { technical?:boolean; view: 'cpes' | 'map'; role: string; selectedCpeId: string; selectedCpeTab: string; mapFocusId: string; filters: { manufacturer: string; model: string }; onFilterChange: (manufacturer: string, model: string) => void; onSelectCpe: (id: string) => void; onCpeTabChange: (tab: string) => void; onOpenMap: (id?: string) => void; onOpenCpe: (id: string) => void }
 
 const numberFormat = new Intl.NumberFormat('pt-BR')
 const timeFormat = (value: string | null) => value ? new Date(value).toLocaleString('pt-BR') : 'Não informado'
-const cpeColumnLabels: Record<CpeColumn, string> = { online: 'Status', rxDbm: 'Rx (dBm)', wifiScore: 'Wi-Fi Score', name: 'Serial', manufacturer: 'Fabricante', model: 'Modelo', firmware: 'Firmware', hardware: 'Hardware', mac: 'MAC reportado', login: 'Login PPPoE', wanIp: 'IP WAN', lastInform: 'Último Inform' }
-const defaultCpeColumns: CpeColumn[] = ['online', 'login', 'name', 'manufacturer', 'model', 'firmware', 'rxDbm', 'wifiScore', 'wanIp', 'lastInform']
+const cpeColumnLabels: Record<CpeColumn, string> = { online: 'Status', rxDbm: 'Rx (dBm)', wifiScore: 'Wi-Fi Score', name: 'Serial', manufacturer: 'Fabricante', model: 'Modelo', firmware: 'Firmware', hardware: 'Hardware', mac: 'MAC reportado', login: 'Login PPPoE', wanIp: 'IP WAN', lastInform: 'Último Inform', tags: 'Tags GenieACS', locality: 'Localidade cadastrada' }
+const defaultCpeColumns: CpeColumn[] = ['online', 'login', 'name', 'manufacturer', 'model', 'tags', 'locality', 'firmware', 'rxDbm', 'wifiScore', 'lastInform']
 
 const states = { offline: 'Offline', weak: 'Sinal fraco', online: 'Online', unknown: 'Sem informação' }
 function stateOf(row: InventoryRow) {
@@ -68,7 +89,10 @@ function inventoryCell(item: InventoryRow, column: CpeColumn, href: string, now:
       : minutes < 1440 ? `há ${Math.floor(minutes / 60)} h` : `há ${Math.floor(minutes / 1440)} d`
     return <time dateTime={item.lastInform} title={timeFormat(item.lastInform)}>{text}</time>
   }
-  return item[column] || missing
+  if (column === 'tags') return item.tags?.length ? item.tags.join(' · ') : missing
+  if (column === 'locality') return item.locality || missing
+  const value = item[column]
+  return (typeof value === 'string' || typeof value === 'number') && value ? value : missing
 }
 
 export default function CpeWorkspace({ technical, view, role, selectedCpeId, selectedCpeTab, mapFocusId, filters, onFilterChange, onSelectCpe, onCpeTabChange, onOpenMap, onOpenCpe }: Props) {
@@ -100,19 +124,19 @@ export default function CpeWorkspace({ technical, view, role, selectedCpeId, sel
   const [columnsMessage, setColumnsMessage] = useState('')
   const [detail, setDetail] = useState<CpeDetails | null>(null)
   const [cpuHistory, setCpuHistory] = useState<CpuSample[]>([])
+  const [hardwareHistory, setHardwareHistory] = useState<HardwareSample[]>([])
+  const [sampleIntervalMinutes, setSampleIntervalMinutes] = useState<number | null>(null)
   const [detailLoading, setDetailLoading] = useState(false)
   const [detailError, setDetailError] = useState('')
-  const [sampleIntervalMinutes, setSampleIntervalMinutes] = useState(50)
-  const [retentionDays, setRetentionDays] = useState(30)
-  const [detailTab, setDetailTab] = useState<CpeTab>(selectedCpeTab === 'reboots' ? 'history' : (selectedCpeTab as CpeTab) || 'overview')
+  const [actionBusy, setActionBusy] = useState(false)
+  const [actionFeedback, setActionFeedback] = useState<{ text: string; error: boolean } | null>(null)
+  const [detailTab, setDetailTab] = useState<CpeTab>(() => normalizeCpeTab(selectedCpeTab))
   const [tabResult, setTabResult] = useState<{ id: string; tab: CpeTab; data: any } | null>(null)
   const tabData = tabResult?.id === selectedCpeId && tabResult.tab === detailTab ? tabResult.data : null
-  const [trafficHours, setTrafficHours] = useState(24)
   const [tabLoading, setTabLoading] = useState(false)
   const [mapCanRead, setMapCanRead] = useState(role === 'admin')
   useEffect(() => {
-    if (selectedCpeTab === 'reboots') setDetailTab('history')
-    else if (selectedCpeId && ['overview', 'cpu', 'traffic', 'wifi-analysis', 'timeline', 'clients', 'diagnostic', 'history', 'configuration', 'logins', 'neighbors', 'wifi'].includes(selectedCpeTab)) setDetailTab(selectedCpeTab as CpeTab)
+    if (selectedCpeId) setDetailTab(normalizeCpeTab(selectedCpeTab))
   }, [selectedCpeId, selectedCpeTab])
 
   useEffect(() => {
@@ -120,14 +144,14 @@ export default function CpeWorkspace({ technical, view, role, selectedCpeId, sel
   }, [selectedManufacturer, selectedModel])
 
   const loadDetail = useCallback(async (id: string, signal: AbortSignal, reset = false) => {
-    if (reset) { setDetail(null); setCpuHistory([]) }
+    if (reset) { setDetail(null); setCpuHistory([]); setHardwareHistory([]); setSampleIntervalMinutes(null) }
     setDetailError(''); setDetailLoading(true)
     try {
       const response = await fetch(`/analytics/api/cpes/${encodeURIComponent(id)}`, { signal, credentials: 'same-origin' })
       const data = await response.json()
       if (!response.ok) throw new Error(data.error || 'Falha ao carregar o detalhe da CPE.')
       if (signal.aborted) return
-      setDetail({...data.cpe,archivedAt:data.archivedAt}); setCpuHistory(data.cpuHistory || []); setSampleIntervalMinutes(data.sampleIntervalMinutes || 50); setRetentionDays(data.retentionDays || 30)
+      setDetail({...data.cpe,actionsAvailable:data.actionsAvailable,archivedAt:data.archivedAt}); setCpuHistory(data.cpuHistory || []); setHardwareHistory(data.hardwareHistory || []); setSampleIntervalMinutes(data.sampleIntervalMinutes ?? null)
     } catch (error) { if (!signal.aborted) setDetailError(error instanceof Error ? error.message : 'Falha ao carregar o detalhe da CPE.') }
     finally { if (!signal.aborted) setDetailLoading(false) }
   }, [])
@@ -165,8 +189,8 @@ export default function CpeWorkspace({ technical, view, role, selectedCpeId, sel
 
   useEffect(() => {
     const setTabData = (data: unknown) => setTabResult({ id: selectedCpeId, tab: detailTab, data })
-    if (view !== 'cpes' || !selectedCpeId || detailTab === 'overview' || detailTab === 'cpu' || detailTab === 'wifi-analysis') { setTabData(null); return }
-    const endpoint: Record<string, string> = { traffic: `traffic?hours=${trafficHours}`, timeline: 'timeline', clients: 'clients', diagnostic: 'diagnostic', history: 'history', configuration: 'configuration', logins: 'logins', neighbors: 'wifi-analysis', wifi: 'wifi' }
+    if (view !== 'cpes' || !selectedCpeId || detailTab === 'overview' || detailTab === 'telemetry' || detailTab === 'wifi-analysis') { setTabData(null); return }
+    const endpoint: Record<string, string> = { timeline: 'timeline', 'local-network': 'clients', diagnostic: 'diagnostic', history: 'history', configuration: 'configuration', logins: 'logins', neighbors: 'neighbors', ids: 'ids' }
     let active = true
     setTabData(null)
     setTabLoading(true)
@@ -175,7 +199,7 @@ export default function CpeWorkspace({ technical, view, role, selectedCpeId, sel
       .catch(error => active && setTabData({ error: error instanceof Error ? error.message : 'Não foi possível carregar esta guia.' }))
       .finally(() => { if (active) setTabLoading(false) })
     return () => { active = false }
-  }, [selectedCpeId, detailTab, view, trafficHours])
+  }, [selectedCpeId, detailTab, view])
 
   function toggleCpeColumn(column: CpeColumn) {
     if (column === 'name') return
@@ -218,37 +242,8 @@ export default function CpeWorkspace({ technical, view, role, selectedCpeId, sel
       : compareFields(String(left), String(right), sort === 'lastInform')
     return diff * (descending ? -1 : 1)
   })
-  const [windowHours, setWindowHours] = useState(24)
-  const chartSamples = useMemo(() => telemetryWindow<CpuSample>(
-    cpuHistory.length ? cpuHistory : detail?.cpu?.timestamp ? [{ timestamp: detail.cpu.timestamp, value: detail.cpu.value }] : [],
-    windowHours
-  ), [cpuHistory, detail, windowHours])
-  const latest = chartSamples.at(-1)
-  const hasTelemetry = chartSamples.some(s => s.ram != null)
-  const hasTemperature = chartSamples.some(s => s.temperature != null)
-  const cpuOption = useMemo(() => ({
-    legend: { textStyle: { color: '#bbb' } },
-    backgroundColor: 'transparent',
-    tooltip: { trigger: 'axis', valueFormatter: (value: unknown) => `${Number(value)}%` },
-    grid: { left: 42, right: 20, top: 48, bottom: 42 },
-    xAxis: { type: 'time', axisLabel: { color: '#858197' }, axisLine: { lineStyle: { color: '#393446' } } },
-    yAxis: { type: 'value', min: 0, max: 100, name: hasTemperature ? '% / °C' : '%', axisLabel: { color: '#858197' }, splitLine: { lineStyle: { color: '#292638' } } },
-    series: [{ name: 'CPU', type: 'line', smooth: false, showSymbol: chartSamples.length === 1, connectNulls: false, data: chartSamples.map(sample => [sample.timestamp, sample.value]), color: '#00c853', lineStyle: { width: 2 } },
-      ...(hasTelemetry ? [{ name: 'RAM', type: 'line', showSymbol: false, color: '#29b3ad',
-        data: chartSamples.map(s => [s.timestamp, s.ram]) }] : []),
-      ...(hasTemperature ? [{ name: 'Temperatura (°C)', type: 'line', showSymbol: false, color: '#e99542',
-        tooltip: {valueFormatter: (value: unknown) => String(value) + ' °C'},
-        data: chartSamples.map(s => [s.timestamp, s.temperature]) }] : [])],
-  }), [chartSamples, hasTelemetry, hasTemperature])
+  const simulated = cpuHistory.some(sample => sample.path === 'QA.SIM60.CPUUsage')
 
-  const [tabGroupsOrder, setTabGroupsOrder] = useState<string[]>(() => {
-    try {
-      const saved = localStorage.getItem('genieanalytics.tabGroupsOrder')
-      if (saved) return JSON.parse(saved)
-    } catch {}
-    return ['overview', 'telemetria', 'redeLocal', 'diagnostico', 'gestao']
-  })
-  const [editTabOrder, setEditTabOrder] = useState(false)
   const [customNote, setCustomNote] = useState('')
   const [isEditingNote, setIsEditingNote] = useState(false)
 
@@ -270,36 +265,56 @@ export default function CpeWorkspace({ technical, view, role, selectedCpeId, sel
     }
   }
 
-  const moveTabGroup = (index: number, direction: -1 | 1) => {
-    const target = index + direction
-    if (target < 0 || target >= tabGroupsOrder.length) return
-    const next = [...tabGroupsOrder]
-    ;[next[index], next[target]] = [next[target], next[index]]
-    setTabGroupsOrder(next)
+  async function sendCpeAction(action: 'summon' | 'reboot') {
+    if (actionBusy || !selectedCpeId) return
+    if (action === 'reboot' && !window.confirm('Confirma reiniciar esta CPE?')) return
+    setActionBusy(true)
+    setActionFeedback(null)
     try {
-      localStorage.setItem('genieanalytics.tabGroupsOrder', JSON.stringify(next))
-    } catch {}
+      const response = await fetch('/analytics/api/cpes/' + encodeURIComponent(selectedCpeId) + '/actions/' + action, {
+        method: 'POST',
+        credentials: 'same-origin'
+      })
+      const data = await response.json()
+      if (!response.ok) throw new Error(data.error || 'Não foi possível enviar a ação.')
+      setActionFeedback({
+        text: action === 'summon'
+          ? data.status === 'completed' ? 'Atualização concluída pelo GenieACS.' : 'Atualização solicitada; aguardando o próximo contato da CPE.'
+          : data.status === 'completed' ? 'Reinicialização enviada à CPE.' : 'Reinicialização enfileirada para a CPE.',
+        error: false
+      })
+      if (action === 'summon' && data.status === 'completed') {
+        const controller = new AbortController()
+        await loadDetail(selectedCpeId, controller.signal)
+      }
+    } catch (error) {
+      setActionFeedback({ text: error instanceof Error ? error.message : 'Falha ao enviar a ação.', error: true })
+    } finally {
+      setActionBusy(false)
+    }
   }
 
   if (view === 'cpes' && selectedCpeId) return <section className="page-content cpe-workspace">
-    <div className="cpe-breadcrumbs cpe-detail-breadcrumbs"><button type="button" onClick={() => { onSelectCpe(''); onCpeTabChange('overview'); setDetail(null); setDetailTab('overview') }}>Dispositivos</button><ChevronRight size={14} /><span>Ficha da CPE</span><ChevronRight size={14} /><strong>{detail?.serial || selectedCpeId}</strong></div>
+    <div className="cpe-breadcrumbs cpe-detail-breadcrumbs"><button type="button" onClick={() => { onSelectCpe(''); onCpeTabChange('overview'); setDetail(null); setDetailTab('overview') }}>Dispositivos</button><ChevronRight size={14} /><span>{detailTab === 'diagnostic' ? 'Diagnóstico' : 'Ficha da CPE'}</span><ChevronRight size={14} /><strong>{detail?.serial || selectedCpeId}</strong></div>
     {technical && <Suspense fallback={null}><DeviceActions key={selectedCpeId} sn={selectedCpeId} onArchived={()=>{location.hash='#/cpes';location.reload()}}/></Suspense>}
     {detailLoading && !detail && <div className="panel cpe-empty">Carregando dados atuais da CPE…</div>}
     {detailError && <div className="error-banner">{detailError}</div>}
     {detail && detail.id === selectedCpeId && <>
+      {simulated && <p className="cpe-chart-note" role="note">QA · Esta ficha inclui histórico simulado de 60 dias. Os dados simulados não representam medições reais.</p>}
       <header className="page-heading cpe-identity">
         <div className="cpe-identity-main">
-          <div className="eyebrow">FICHA DO EQUIPAMENTO</div>
+          <div className="eyebrow">{detailTab === 'diagnostic' ? 'DIAGNÓSTICO DA CPE' : 'FICHA DO EQUIPAMENTO'}</div>
           <h1>{detail.serial || detail.id}</h1>
           <p>{detail.manufacturer || 'Fabricante não informado'} · {detail.model || 'Modelo não informado'}</p>
-          <div className="cpe-identity-facts">
+          {detailTab !== 'diagnostic' && <div className="cpe-identity-facts">
             <span><small>FIRMWARE</small><strong>{detail.firmware || 'Não informado'}</strong></span>
             <span><small>ÚLTIMO CONTATO</small><strong>{timeFormat(detail.lastInform)}</strong></span>
             <span><small>IP WAN</small><strong>{detail.wanIp || 'Não informado'}</strong></span>
             <span><small>LOGIN PPPoE</small><strong>{detail.login?.value || 'Não informado'}</strong></span>
-          </div>
+            <span><small>RX ÓPTICO</small><strong>{detail.opticalRxDbm == null ? 'Não informado' : `${detail.opticalRxDbm.toLocaleString('pt-BR', { maximumFractionDigits: 1 })} dBm`}</strong></span>
+          </div>}
 
-          <div className="cpe-custom-note-bar" style={{ marginTop: '12px' }}>
+          {detailTab !== 'diagnostic' && <div className="cpe-custom-note-bar" style={{ marginTop: '12px' }}>
             {isEditingNote ? (
               <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
                 <input
@@ -322,112 +337,37 @@ export default function CpeWorkspace({ technical, view, role, selectedCpeId, sel
                 ✏️ <strong>Anotação da CPE:</strong> {customNote ? customNote : <span style={{ color: '#00c853' }}>+ Adicionar apelido ou nota do assinante</span>}
               </button>
             )}
-          </div>
+          </div>}
         </div>
-        {!detail.archivedAt && mapCanRead && <button className="secondary-action" type="button" onClick={() => onOpenMap(detail.id)}><MapPinned size={16} /> Ver no mapa</button>}
+        <div className="cpe-identity-actions">
+          {detail.actionsAvailable && !detail.archivedAt && <>
+            <button className="secondary-action cpe-action-button" type="button" disabled={actionBusy} onClick={() => void sendCpeAction('summon')}>
+              <RotateCcw size={16} /> {actionBusy ? 'Enviando...' : 'Atualizar dados'}
+            </button>
+            <button className="secondary-action cpe-action-button" type="button" disabled={actionBusy} onClick={() => void sendCpeAction('reboot')}>
+              <Power size={16} /> Reiniciar CPE
+            </button>
+          </>}
+          {!detail.archivedAt && mapCanRead && <button className="secondary-action" type="button" onClick={() => onOpenMap(detail.id)}><MapPinned size={16} /> Ver no mapa</button>}
+        </div>
       </header>
+      {actionFeedback && <div className={actionFeedback.error ? 'error-banner cpe-action-feedback' : 'cpe-action-feedback'} role={actionFeedback.error ? 'alert' : 'status'} aria-live="polite">{actionFeedback.text}</div>}
       <div className="cpe-detail-layout">
       <nav className="cpe-detail-tabs" role="tablist" aria-label="Guias da CPE">
-        <div style={{ padding: '4px 8px 10px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <small style={{ color: '#666', fontSize: '10px', textTransform: 'uppercase' }}>Abas de Detalhe</small>
-          <button
-            type="button"
-            style={{ background: 'transparent', border: 'none', color: '#00c853', fontSize: '11px', cursor: 'pointer', textDecoration: 'underline' }}
-            onClick={() => setEditTabOrder(!editTabOrder)}
-          >
-            {editTabOrder ? 'Concluir' : 'Reordenar'}
-          </button>
-        </div>
-
-        {tabGroupsOrder.map((groupId, gIdx) => {
-          if (groupId === 'overview') return (
-            <div key="overview" className="cpe-detail-tab-group">
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span>VISÃO GERAL</span>
-                {editTabOrder && (
-                  <span style={{ display: 'flex', gap: '3px' }}>
-                    <button type="button" disabled={gIdx === 0} onClick={() => moveTabGroup(gIdx, -1)} style={{ background: '#222', border: 'none', color: '#fff', borderRadius: '3px', cursor: 'pointer', padding: '2px 5px', fontSize: '10px' }}>↑</button>
-                    <button type="button" disabled={gIdx === tabGroupsOrder.length - 1} onClick={() => moveTabGroup(gIdx, 1)} style={{ background: '#222', border: 'none', color: '#fff', borderRadius: '3px', cursor: 'pointer', padding: '2px 5px', fontSize: '10px' }}>↓</button>
-                  </span>
-                )}
-              </div>
-              <button role="tab" aria-selected={detailTab === 'overview'} className={detailTab === 'overview' ? 'selected' : ''} onClick={() => { setDetailTab('overview'); onCpeTabChange('overview') }}>Resumo do dispositivo</button>
-            </div>
-          )
-
-          if (groupId === 'telemetria') return (
-            <div key="telemetria" className="cpe-detail-tab-group">
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span>TELEMETRIA</span>
-                {editTabOrder && (
-                  <span style={{ display: 'flex', gap: '3px' }}>
-                    <button type="button" disabled={gIdx === 0} onClick={() => moveTabGroup(gIdx, -1)} style={{ background: '#222', border: 'none', color: '#fff', borderRadius: '3px', cursor: 'pointer', padding: '2px 5px', fontSize: '10px' }}>↑</button>
-                    <button type="button" disabled={gIdx === tabGroupsOrder.length - 1} onClick={() => moveTabGroup(gIdx, 1)} style={{ background: '#222', border: 'none', color: '#fff', borderRadius: '3px', cursor: 'pointer', padding: '2px 5px', fontSize: '10px' }}>↓</button>
-                  </span>
-                )}
-              </div>
-              {([['cpu', 'CPU'], ['traffic', 'Tráfego LAN'], ['wifi-analysis', 'Wi-Fi Analyzer']] as const).map(([id, label]) => <button key={id} role="tab" aria-selected={detailTab === id} className={detailTab === id ? 'selected' : ''} onClick={() => { setDetailTab(id); onCpeTabChange(id) }}>{label}</button>)}
-            </div>
-          )
-
-          if (groupId === 'redeLocal') return (
-            <div key="redeLocal" className="cpe-detail-tab-group">
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span>REDE LOCAL</span>
-                {editTabOrder && (
-                  <span style={{ display: 'flex', gap: '3px' }}>
-                    <button type="button" disabled={gIdx === 0} onClick={() => moveTabGroup(gIdx, -1)} style={{ background: '#222', border: 'none', color: '#fff', borderRadius: '3px', cursor: 'pointer', padding: '2px 5px', fontSize: '10px' }}>↑</button>
-                    <button type="button" disabled={gIdx === tabGroupsOrder.length - 1} onClick={() => moveTabGroup(gIdx, 1)} style={{ background: '#222', border: 'none', color: '#fff', borderRadius: '3px', cursor: 'pointer', padding: '2px 5px', fontSize: '10px' }}>↓</button>
-                  </span>
-                )}
-              </div>
-              {([['clients', 'Clientes e DHCP'], ['wifi', 'Wi-Fi'], ['neighbors', 'Vizinhos']] as const).map(([id, label]) => <button key={id} role="tab" aria-selected={detailTab === id} className={detailTab === id ? 'selected' : ''} onClick={() => { setDetailTab(id); onCpeTabChange(id) }}>{label}</button>)}
-            </div>
-          )
-
-          if (groupId === 'diagnostico') return (
-            <div key="diagnostico" className="cpe-detail-tab-group">
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span>DIAGNÓSTICO</span>
-                {editTabOrder && (
-                  <span style={{ display: 'flex', gap: '3px' }}>
-                    <button type="button" disabled={gIdx === 0} onClick={() => moveTabGroup(gIdx, -1)} style={{ background: '#222', border: 'none', color: '#fff', borderRadius: '3px', cursor: 'pointer', padding: '2px 5px', fontSize: '10px' }}>↑</button>
-                    <button type="button" disabled={gIdx === tabGroupsOrder.length - 1} onClick={() => moveTabGroup(gIdx, 1)} style={{ background: '#222', border: 'none', color: '#fff', borderRadius: '3px', cursor: 'pointer', padding: '2px 5px', fontSize: '10px' }}>↓</button>
-                  </span>
-                )}
-              </div>
-              <button role="tab" aria-selected={detailTab === 'timeline'} className={detailTab === 'timeline' ? 'selected' : ''} onClick={() => { setDetailTab('timeline'); onCpeTabChange('timeline') }}><Activity size={13} /> Linha do tempo</button>
-            </div>
-          )
-
-          if (groupId === 'gestao') return (
-            <div key="gestao" className="cpe-detail-tab-group">
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span>GESTÃO</span>
-                {editTabOrder && (
-                  <span style={{ display: 'flex', gap: '3px' }}>
-                    <button type="button" disabled={gIdx === 0} onClick={() => moveTabGroup(gIdx, -1)} style={{ background: '#222', border: 'none', color: '#fff', borderRadius: '3px', cursor: 'pointer', padding: '2px 5px', fontSize: '10px' }}>↑</button>
-                    <button type="button" disabled={gIdx === tabGroupsOrder.length - 1} onClick={() => moveTabGroup(gIdx, 1)} style={{ background: '#222', border: 'none', color: '#fff', borderRadius: '3px', cursor: 'pointer', padding: '2px 5px', fontSize: '10px' }}>↓</button>
-                  </span>
-                )}
-              </div>
-              {([['diagnostic', 'Diagnóstico'], ['history', 'Histórico'], ['configuration', 'Configuração'], ['logins', 'Logins']] as const).map(([id, label]) => <button key={id} role="tab" aria-selected={detailTab === id} className={detailTab === id ? 'selected' : ''} onClick={() => { setDetailTab(id); onCpeTabChange(id) }}>{label}</button>)}
-            </div>
-          )
-
-          return null
-        })}
+        {cpeDetailTabs.map(({ id, label }) => <button key={id} type="button" role="tab" aria-selected={detailTab === id} className={detailTab === id ? 'selected' : ''} onClick={() => { setDetailTab(id); onCpeTabChange(id) }}>{label}</button>)}
+        {technical && <button type="button" role="tab" aria-selected={detailTab === 'ids'} className={detailTab === 'ids' ? 'selected' : ''} onClick={() => { setDetailTab('ids'); onCpeTabChange('ids') }}>Mapa de IDs</button>}
       </nav>
       <div className="cpe-detail-content" role="tabpanel">
       {detailTab === 'overview' ? <div className="cpe-detail-grid">
-        {detail.tags && <><DetailValue label="Tags" value={detail.tags.join(' · ')} /><DetailValue label="IPv6" value={detail.ipv6 ?? null} /></>}
-        <DetailValue label="ID GenieACS" value={detail.id} />
+        {!!detail.tags?.length && <DetailValue label="Tags GenieACS" value={detail.tags.join(' · ')} />}
+        {detail.ipv6 && <DetailValue label="IPv6" value={detail.ipv6} />}
         <DetailValue label="Número de série" value={detail.serial} />
         <DetailValue label="Fabricante" value={detail.manufacturer} />
         <DetailValue label="Modelo" value={detail.model} />
         <DetailValue label="Firmware" value={detail.firmware} />
         <DetailValue label="Hardware" value={detail.hardware} />
         <DetailValue label="MAC reportado" value={detail.mac} />
+        <DetailValue label="RX óptico" value={detail.opticalRxDbm == null ? null : `${detail.opticalRxDbm.toLocaleString('pt-BR', { maximumFractionDigits: 1 })} dBm`} />
         <DetailValue label="Uptime reportado" value={detail.uptime} />
         <DetailValue label="Último Inform" value={timeFormat(detail.lastInform)} />
         <WifiScorePanel score={detail.wifiScore} />
@@ -441,42 +381,15 @@ export default function CpeWorkspace({ technical, view, role, selectedCpeId, sel
           <p>Canal (40%): média dos canais avaliados. Cada BSSID no mesmo canal desconta 20 pontos de 100, até zero. Em 2,4 GHz, redes a 1–4 canais de distância descontam 16, 12, 8 ou 4 pontos. É uma estimativa de concorrência.</p>
           <p>0–49 crítico · 50–79 atenção · 80–100 bom. A nota exige sinal e canal avaliados. Uma busca vazia não confirma canal livre.</p>
         </details>
-      </div> : detailTab === 'cpu' ? <section className="panel cpe-cpu-panel">
-        <div className="cpe-latest-metrics" aria-label="Última amostra">
-          <span>CPU <strong>{latest ? latest.value + '%' : '—'}</strong></span>
-          <span>RAM <strong>{latest?.ram == null ? '—' : latest.ram + '%'}</strong></span>
-          <span>Temperatura <strong>{latest?.temperature == null ? '—' : latest.temperature + ' °C'}</strong></span>
-          {latest && <time dateTime={latest.timestamp}>{timeFormat(latest.timestamp)}</time>}
-        </div>
-        {detail.cpuStatus && detail.cpuStatus !== 'ready' && <p className="cpe-chart-note" role="status">
-          {{missing:'CPU não informada nos parâmetros disponíveis.', invalid:'Valor de CPU inválido. Esperado entre 0 e 100%.',
-            undated:'CPU sem horário válido de medição.', stale:'CPU desatualizada há mais de ' + 2 * sampleIntervalMinutes + ' minutos.'}[detail.cpuStatus]}
-          {' '}A coleta atual foi ignorada. O histórico anterior permanece disponível.
-        </p>}
-        <label className="cpe-controls">Período até a última amostra <select value={windowHours} onChange={e => setWindowHours(Number(e.target.value))}>
-          <option value={24}>24 horas</option><option value={168}>7 dias</option><option value={720}>30 dias</option>
-        </select>{chartSamples.length} amostras</label>
-        {chartSamples.length ? <>
-          <ReactECharts notMerge option={cpuOption} style={{ height: 320, width: '100%' }} />
-          <p className="cpe-chart-note">Coleta a cada {sampleIntervalMinutes} min · {`Retenção de ${retentionDays} dias`}</p>
-        </> : <div className="cpe-empty">Sem amostras no período.</div>}
-      </section> : detailTab === 'traffic' ? <>
-          <label className="cpe-controls">Período de tráfego
-            <select value={trafficHours} onChange={event => setTrafficHours(Number(event.target.value))}>
-              <option value={24}>24 horas</option><option value={168}>7 dias</option><option value={720}>30 dias</option>
-
-            </select>
-          </label>
-          <TrafficView key={trafficHours} data={tabData} loading={tabLoading} />
-        </>
+      </div> : detailTab === 'telemetry' ? <TelemetryView detail={detail} cpuHistory={cpuHistory} hardwareHistory={hardwareHistory} sampleIntervalMinutes={sampleIntervalMinutes} />
         : detailTab === 'wifi-analysis' ? <WifiAnalysisView key={selectedCpeId} sn={selectedCpeId} />
-        : detailTab === 'history' || detailTab === 'timeline' ?
-          <TimelineView key={selectedCpeId + detailTab} history={detailTab === 'history'} data={tabData} loading={tabLoading} />
+        : detailTab === 'history' ? <TimelineView key={selectedCpeId + detailTab} history data={tabData} loading={tabLoading} />
         : detailTab === 'neighbors' ? <NeighborView key={selectedCpeId} data={tabData} loading={tabLoading} />
-        : detailTab === 'clients' || detailTab === 'wifi' ?
-          <ClientsView key={selectedCpeId + detailTab} wifiOnly={detailTab === 'wifi'} data={tabData} loading={tabLoading} />
+        : detailTab === 'local-network' ?
+          <ClientsView key={selectedCpeId} data={tabData} loading={tabLoading} />
         : detailTab === 'configuration' ? <ConfigurationView data={tabData} loading={tabLoading} />
         : detailTab === 'diagnostic' ? <DiagnosticView data={tabData} loading={tabLoading} />
+        : detailTab === 'ids' ? <IdMapView data={tabData} loading={tabLoading} />
         : <section className="panel cpe-cpu-panel"><h2>Logins associados ao SN</h2>
           {tabLoading ? <div className="cpe-empty">Carregando…</div> : <SafeData value={tabData?.items || tabData} />}</section>}
       </div></div>
@@ -536,11 +449,95 @@ export default function CpeWorkspace({ technical, view, role, selectedCpeId, sel
   </Suspense>
 }
 
+function channelRecommendationText(item: ChannelRecommendation) {
+  if (item.status === 'recommended') return `Canal ${item.suggestedChannel} tem a menor interferência observada entre os canais recentes desta CPE.`
+  if (item.status === 'current-best') return `O canal atual ${item.currentChannel} tem a menor interferência observada entre os canais recentes desta CPE.`
+  if (item.status === 'no-alternative') return `Canal atual ${item.currentChannel}; a CPE não informou outro canal nos últimos 30 dias.`
+  if (item.status === 'stale-radio') return 'Sem atualização do canal desta CPE nas últimas 24 horas.'
+  return 'Sem varredura de redes vizinhas nas últimas 24 horas; não há base para sugerir mudança.'
+}
+
+function TelemetryView({ detail, cpuHistory, hardwareHistory, sampleIntervalMinutes }: {
+  detail: CpeDetails;
+  cpuHistory: CpuSample[];
+  hardwareHistory: HardwareSample[];
+  sampleIntervalMinutes: number | null;
+}) {
+  const cutoff = Date.now() - 24 * 60 * 60 * 1000;
+  const metrics = [
+    {
+      label: 'CPU', unit: '%', color: '#00c853', current: detail.cpuStatus === 'ready' ? detail.cpu?.value ?? null : null,
+      points: cpuHistory.flatMap(sample => {
+        const time = Date.parse(sample.timestamp);
+        return Number.isFinite(time) && time >= cutoff && Number.isFinite(sample.value) ? [{ time, value: sample.value }] : [];
+      })
+    },
+    {
+      label: 'Memória RAM', unit: '% usada', color: '#47b7f0', current: detail.ramUsedPercent ?? null,
+      points: hardwareHistory.flatMap(sample => {
+        const time = Date.parse(sample.timestamp);
+        return Number.isFinite(time) && time >= cutoff && sample.ramUsedPercent != null ? [{ time, value: sample.ramUsedPercent }] : [];
+      })
+    },
+    {
+      label: 'Temperatura', unit: '°C', color: '#ffb347', current: detail.temperatureC ?? null,
+      points: hardwareHistory.flatMap(sample => {
+        const time = Date.parse(sample.timestamp);
+        return Number.isFinite(time) && time >= cutoff && sample.temperatureC != null ? [{ time, value: sample.temperatureC }] : [];
+      })
+    }
+  ];
+
+  return <section className="cpe-telemetry-view">
+    <header className="panel cpe-telemetry-heading">
+      <div><h2>Telemetria de hardware</h2><p>CPU, memória RAM e temperatura reportadas pela CPE · janela das últimas 24 horas.</p></div>
+      <span>{sampleIntervalMinutes == null ? 'Intervalo de coleta indisponível' : `Coleta a cada ${numberFormat.format(sampleIntervalMinutes)} min`}</span>
+    </header>
+    <div className="cpe-telemetry-grid">
+      {metrics.map(metric => {
+        const option = {
+          backgroundColor: 'transparent',
+          animation: false,
+          tooltip: { trigger: 'axis' },
+          grid: { left: 52, right: 18, top: 18, bottom: 30 },
+          xAxis: { type: 'time', boundaryGap: false, axisLabel: { hideOverlap: true } },
+          yAxis: { type: 'value', scale: true, name: metric.unit },
+          series: [{
+            type: 'line',
+            data: metric.points.map(point => [point.time, point.value]),
+            showSymbol: metric.points.length === 1,
+            symbolSize: 6,
+            smooth: false,
+            connectNulls: false,
+            lineStyle: { width: 2, color: metric.color },
+            itemStyle: { color: metric.color }
+          }]
+        };
+        return <article className="panel cpe-telemetry-card" key={metric.label}>
+          <header><span>{metric.label}</span><strong>{metric.current == null ? 'Não reportado' : `${metric.current.toLocaleString('pt-BR', { maximumFractionDigits: 1 })} ${metric.unit}`}</strong></header>
+          {metric.points.length
+            ? <ReactECharts notMerge option={option} style={{ height: 220, width: '100%' }} />
+            : <div className="cpe-telemetry-empty">Sem amostras desta métrica nas últimas 24 horas.</div>}
+        </article>;
+      })}
+    </div>
+    <p className="cpe-telemetry-note">Cada ponto corresponde a uma leitura observada pela coleta do Analytics. Valores que a CPE não reporta aparecem sem amostras.</p>
+  </section>;
+}
+
+function localDateInputValue(timestamp: number) {
+  const offset = new Date(timestamp).getTimezoneOffset() * 60000;
+  return new Date(timestamp - offset).toISOString().slice(0, 10);
+}
+
 function WifiAnalysisView({ sn }: { sn: string }) {
   const [data, setData] = useState<Analysis | null>(null)
   const [loading, setLoading] = useState(true)
   const [failed, setFailed] = useState(false)
+  const [mode, setMode] = useState<'current' | 'timeline'>('current')
   const [band, setBand] = useState<'2g' | '5g'>('2g')
+  const [rangeStart, setRangeStart] = useState(() => localDateInputValue(Date.now() - 7 * 24 * 60 * 60 * 1000))
+  const [rangeEnd, setRangeEnd] = useState(() => localDateInputValue(Date.now()))
 
   useEffect(() => {
     const controller = new AbortController()
@@ -562,10 +559,26 @@ function WifiAnalysisView({ sn }: { sn: string }) {
   }
   const inBand = (channel: number) => band === '2g' ? channel >= 1 && channel <= 14 : channel >= 32 && channel <= 177
   const ownChannels = [...latestRadios.values()].filter(c => inBand(c.channel))
+  const recommendations = (data?.recommendations ?? []).filter(item => item.band === band)
+  const generatedAt = data?.generatedAt ? Date.parse(data.generatedAt) : Date.now()
+  const minimumDate = localDateInputValue(generatedAt - 7 * 24 * 60 * 60 * 1000)
+  const maximumDate = localDateInputValue(generatedAt)
+  const rangeStartTime = new Date(`${rangeStart}T00:00:00`).getTime()
+  const rangeEndTime = new Date(`${rangeEnd}T23:59:59.999`).getTime()
+  const validRange = Number.isFinite(rangeStartTime) && Number.isFinite(rangeEndTime) && rangeStartTime <= rangeEndTime
+  const timelineSurvey = (data?.survey ?? []).filter(sample => {
+    const time = Date.parse(sample.collectedAt)
+    return validRange && time >= rangeStartTime && time <= rangeEndTime
+  })
+  const bandSurvey = timelineSurvey.filter(sample => sample.channel && inBand(sample.channel))
+  const timelineRows = sortedNeighbors(bandSurvey, 'collectedAt', true)
+  const chartSurvey = mode === 'timeline'
+    ? timelineSurvey
+    : (data?.survey ?? []).filter(sample => Date.parse(sample.collectedAt) >= Date.now() - 24 * 60 * 60 * 1000)
 
   const chartOption = useMemo(() => {
     const latestByBssid = new Map<string, { ssid?: string | null; bssid: string; channel: number; bandwidth: number; rssi: number }>()
-    for (const s of sortedNeighbors(data?.survey ?? [], 'collectedAt', true)) {
+    for (const s of sortedNeighbors(chartSurvey, 'collectedAt', true)) {
       if (validSignal(s.rssi) && s.channel && inBand(s.channel)) {
         latestByBssid.set(s.bssid, { ...s, channel:s.channel, bandwidth:s.bandwidth ?? 20, rssi:s.rssi })
       }
@@ -593,17 +606,46 @@ function WifiAnalysisView({ sn }: { sn: string }) {
       yAxis: { type: 'value', min: -100, max: 0, axisLabel: { formatter: '{value} dBm' } },
       series
     }
-  }, [data, band])
+  }, [chartSurvey, band])
 
   if (failed) return <div className="error-banner">Falha ao consultar o espectro Wi-Fi.</div>
   if (loading) return <div className="cpe-empty">Carregando análise de espectro…</div>
-  return <section className="panel wifi-analysis-panel">
+  return <section className={`panel wifi-analysis-panel ${mode === 'timeline' ? 'wifi-timeline-panel' : ''}`}>
     <header className="cpe-panel-heading">
-      <div><h2>Wi-Fi Analyzer</h2><p>Curvas aproximadas das redes vizinhas. Sem largura válida, a curva usa 20 MHz. A CPE não reporta um nível de sinal próprio para desenhar uma curva para ela.</p>{ownChannels.length > 0 && <small>Último canal observado por rádio nesta faixa · {ownChannels.map(c => `Rádio ${c.radioIndex > 100 ? c.radioIndex - 100 : c.radioIndex} · canal ${c.channel} · ${timeFormat(c.lastSeen || c.changedAt)}`).join(' / ')}</small>}</div>
-      <div className="tab-toggle"><button className={band === '2g' ? 'selected' : ''} onClick={() => setBand('2g')}>2.4 GHz</button><button className={band === '5g' ? 'selected' : ''} onClick={() => setBand('5g')}>5 GHz</button></div>
+      <div><h2>{mode === 'current' ? 'Wi-Fi Analyzer · Atual' : 'Wi-Fi Analyzer · Intervalo de datas'}</h2><p>{mode === 'current'
+        ? 'Espectro Wi-Fi mais recente observado. As curvas representam redes vizinhas, não o sinal emitido pela CPE.'
+        : 'O mesmo gráfico do Wi-Fi Analyzer, filtrado pelo intervalo selecionado. Dados disponíveis dos últimos 7 dias.'}</p>{mode === 'current' && ownChannels.length > 0 && <small>Último canal observado por rádio nesta faixa · {ownChannels.map(c => `Rádio ${c.radioIndex > 100 ? c.radioIndex - 100 : c.radioIndex} · canal ${c.channel} · ${timeFormat(c.lastSeen || c.changedAt)}`).join(' / ')}</small>}</div>
+      <div className="wifi-analysis-controls">
+        <div className="wifi-analysis-mode-toggle" role="group" aria-label="Período do analisador Wi-Fi">
+          <button type="button" className={mode === 'current' ? 'selected' : ''} aria-pressed={mode === 'current'} onClick={() => setMode('current')}>Atual</button>
+          <button type="button" className={mode === 'timeline' ? 'selected' : ''} aria-pressed={mode === 'timeline'} onClick={() => setMode('timeline')}>Intervalo</button>
+        </div>
+        <div className="tab-toggle"><button type="button" className={band === '2g' ? 'selected' : ''} onClick={() => setBand('2g')}>2.4 GHz</button><button type="button" className={band === '5g' ? 'selected' : ''} onClick={() => setBand('5g')}>5 GHz</button></div>
+      </div>
     </header>
-    {chartOption.series.length > 0 ? <div style={{ height: 400, width: '100%', padding: '0 10px' }}><ReactECharts notMerge option={chartOption} style={{ height: '100%', width: '100%' }} /></div> : <div className="cpe-empty">Sem redes vizinhas reportadas nesta faixa nos últimos 7 dias.</div>}
-    {data && <ChannelHistory key={band} data={data} band={band}/>}
+    {mode === 'timeline' && <div className="wifi-date-range">
+      <label>De<input type="date" value={rangeStart} min={minimumDate} max={maximumDate} onChange={event => setRangeStart(event.target.value)} /></label>
+      <label>Até<input type="date" value={rangeEnd} min={minimumDate} max={maximumDate} onChange={event => setRangeEnd(event.target.value)} /></label>
+      {!validRange && <span role="alert">A data inicial precisa ser anterior à data final.</span>}
+    </div>}
+    {mode === 'current' && <div className="wifi-channel-guidance" aria-live="polite">
+      <strong>Canal sugerido · somente leitura</strong>
+      {recommendations.length ? recommendations.map(item => <article key={item.radioIndex}>
+        <b>{item.radioIndex > 100 ? `WLAN ${item.radioIndex - 100}` : `Rádio ${item.radioIndex}`}</b>
+        <span>{channelRecommendationText(item)}</span>
+        <small>{item.neighborsConsidered} redes distintas avaliadas nas últimas 24 horas · {item.candidatesCompared} canais reportados pela CPE nos últimos 30 dias. Nenhuma configuração foi alterada.</small>
+      </article>) : <p>Sem telemetria recente de rádio nesta faixa para estimar um canal.</p>}
+    </div>}
+    {validRange && chartOption.series.length > 0 ? <div style={{ height: 400, width: '100%', padding: '0 10px' }}><ReactECharts notMerge option={chartOption} style={{ height: '100%', width: '100%' }} /></div> : <div className="cpe-empty">{validRange ? 'Sem redes vizinhas reportadas nesta faixa e período.' : 'Selecione um intervalo de datas válido.'}</div>}
+    {mode === 'current' && data && <ChannelHistory key={band} data={data} band={band}/>}
+    {mode === 'timeline' && <div className="wifi-timeline-observations">
+      <h3>Redes observadas no intervalo · {timelineRows.length}</h3>
+      {data?.surveyTruncated && <p>Resultados limitados às 15.000 leituras mais recentes.</p>}
+      {!timelineRows.length ? <div className="cpe-empty">Sem leituras de redes vizinhas no intervalo selecionado.</div> : <div className="cpe-table-scroll"><table className="cpe-table" aria-label="Redes Wi-Fi observadas no intervalo selecionado">
+        <thead><tr><th>Última leitura</th><th>SSID</th><th>BSSID</th><th>Canal</th><th>RSSI</th></tr></thead>
+        <tbody>{timelineRows.slice(0, 100).map(row => <tr key={row.bssid}><td>{timeFormat(row.collectedAt)}</td><td>{row.ssid?.trim() || 'Rede oculta'}</td><td>{row.bssid}</td><td>{row.channel ?? '—'}</td><td>{validSignal(row.rssi) ? `${row.rssi} dBm` : '—'}</td></tr>)}</tbody>
+      </table></div>}
+    </div>}
   </section>
 }
 
@@ -668,9 +710,26 @@ function NeighborView({ data, loading }: { data: { survey?: Neighbor[]; generate
 }
 
 type Client = { mac: string; vendor?: string; source?: string; ip?: string | null; hostname?: string | null;
-  interfaceType?: string | null; connectionType?: string; wifi?: boolean; rssi?: number | null; lastSeen?: string }
-function ClientsView({ data, loading, wifiOnly = false }: {
-  data: { items?: Client[]; error?: string } | null; loading: boolean; wifiOnly?: boolean
+  interfaceType?: string | null; connectionType?: string; wifi?: boolean; wifiBand?: '2g' | '5g' | null;
+  rssi?: number | null; recentlyObserved?: boolean; lastSeen?: string }
+function clientDevicePresentation(item: Client): { label: string; Icon: LucideIcon } {
+  const identity = [item.hostname, item.vendor].filter(Boolean).join(' ').toLocaleLowerCase()
+  if (/router|gateway|modem|\bont\b|\bonu\b/.test(identity)) return { label: 'Roteador', Icon: Router }
+  if (/tablet|ipad/.test(identity)) return { label: 'Tablet', Icon: Tablet }
+  if (/smartphone|iphone|android|galaxy|pixel|celular|phone/.test(identity)) return { label: 'Celular', Icon: Smartphone }
+  if (/laptop|notebook|macbook|chromebook/.test(identity)) return { label: 'Notebook', Icon: Laptop }
+  if (/television|smart.?tv|fire.?tv|firestick|chromecast|roku|\btv\b/.test(identity)) return { label: 'TV', Icon: Tv }
+  if (/printer|impressora/.test(identity)) return { label: 'Impressora', Icon: Printer }
+  if (/camera|câmera|cctv|webcam/.test(identity)) return { label: 'Câmera', Icon: Camera }
+  if (/console|playstation|\bps[345]\b|xbox|nintendo|switch/.test(identity)) return { label: 'Console', Icon: Gamepad2 }
+  if (/server|\bnas\b|storage/.test(identity)) return { label: 'Servidor / armazenamento', Icon: Server }
+  if (/speaker|alto.?falante|caixa de som|sonos|echo/.test(identity)) return { label: 'Áudio', Icon: Speaker }
+  if (/desktop|computer|computador|\bpc\b|windows/.test(identity)) return { label: 'Computador', Icon: Monitor }
+  if (item.wifi || /wi-?fi|wireless/i.test(item.connectionType || '')) return { label: 'Dispositivo Wi-Fi', Icon: Wifi }
+  return { label: 'Dispositivo de rede', Icon: Network }
+}
+function ClientsView({ data, loading }: {
+  data: { items?: Client[]; error?: string } | null; loading: boolean
 }) {
   const [query, setQuery] = useState('')
   const [kind, setKind] = useState('all')
@@ -680,25 +739,39 @@ function ClientsView({ data, loading, wifiOnly = false }: {
     const matches = kind === 'all' || (kind === 'dhcp' ? dhcp : kind === 'wifi' ? wifi : !wifi)
     return matches && [item.hostname, item.mac, item.ip, item.vendor].join(' ').toLowerCase().includes(query.trim().toLowerCase())
   })
-  const title = wifiOnly ? 'Clientes Wi-Fi' : 'Clientes e DHCP'
+  const title = 'Dispositivos na rede local'
   return <section className="panel cpe-compact">
     <div className="cpe-controls"><h2>{title}</h2>
       <input type="search" aria-label="Buscar cliente" value={query} onChange={e => setQuery(e.target.value)} placeholder="Nome, fabricante, MAC ou IP" />
-      {!wifiOnly && <select aria-label="Tipo de conexão" value={kind} onChange={e => setKind(e.target.value)}>
+      <select aria-label="Tipo de conexão" value={kind} onChange={e => setKind(e.target.value)}>
         <option value="all">Todos</option><option value="wifi">Wi-Fi</option><option value="lan">LAN</option><option value="dhcp">DHCP</option>
-      </select>}
+      </select>
     </div>
     {loading || !data ? <div className="cpe-empty">Carregando clientes…</div> : data.error ? <div className="error-banner">{data.error}</div>
-    : <div className="cpe-table-scroll"><table aria-label={title} className="cpe-table">
-      <thead><tr><th>Dispositivo</th><th>IP</th><th>MAC</th><th>Fabricante</th><th>{wifiOnly ? 'Sinal' : 'Conexão'}</th><th>Última vez</th></tr></thead>
-      <tbody>{items.map((item, index) => <tr key={item.mac + index}>
-        <td>{item.hostname || '—'}</td><td>{item.ip || '—'}</td><td>{item.mac || '—'}</td>
-        <td>{item.vendor?.trim() || 'Desconhecido'}</td>
-        <td>{wifiOnly ? validSignal(item.rssi) ? `${item.rssi} dBm` : '—' : item.connectionType || item.interfaceType || (item.wifi ? 'Wi-Fi' : '—')}</td>
-        <td title={timeFormat(item.lastSeen || null)}>{relativeTime(item.lastSeen)}</td>
-      </tr>)}
-      {!items.length && <tr><td colSpan={6} className="cpe-empty">{data.items?.length ? 'Nenhum cliente corresponde aos filtros.' : 'A CPE ainda não reportou clientes LAN ou Wi-Fi.'}</td></tr>}
-      </tbody></table></div>}
+    : <div className="local-device-grid" role="list" aria-label={title}>{items.map((item, index) => {
+        const wifi = item.wifi || /wi-?fi|wireless/i.test(item.connectionType || '')
+        const { Icon, label } = clientDevicePresentation(item)
+        const signalDbm = wifi && item.recentlyObserved !== false && validSignal(item.rssi) ? item.rssi : null
+        const signalState = signalDbm == null ? 'off' : signalDbm >= -60 ? 'good' : signalDbm >= -70 ? 'regular' : 'weak'
+        const signalLabel = signalState === 'good' ? 'Bom' : signalState === 'regular' ? 'Regular' : signalState === 'weak' ? 'Fraco' : 'Off'
+        const signalPercent = signalDbm == null ? 0 : Math.max(0, Math.min(100, ((signalDbm + 90) / 40) * 100))
+        const linkType = !wifi ? 'Cabo' : item.wifiBand === '2g' ? '2,4 GHz' : item.wifiBand === '5g' ? '5 GHz' : 'Wi-Fi'
+        return <article className="local-device-card" role="listitem" key={item.mac + index}>
+          <div className="local-device-icon" aria-hidden="true"><Icon size={22} strokeWidth={1.8} /></div>
+          <div className="local-device-content">
+            <header><div><h3 title={item.hostname?.trim() || undefined}>{item.hostname?.trim() || 'Hostname não reportado'}</h3><span>{label}</span></div><span className={`local-device-link ${wifi ? 'wifi' : 'wired'}`}>{wifi ? <Wifi size={13} /> : <Network size={13} />}{linkType}</span></header>
+            <div className={`local-device-wifi-state ${signalState}`} role="img" aria-label={`Sinal Wi-Fi: ${signalLabel}${signalDbm == null ? '' : `, ${signalDbm} dBm`}`} title={signalDbm == null ? (wifi ? 'Sem leitura recente de sinal Wi-Fi' : 'Conectado por cabo') : `${signalLabel}: ${signalDbm} dBm`}>
+              <Thermometer size={16} aria-hidden="true" />
+              <span className="local-device-wifi-track" aria-hidden="true"><i style={{ width: `${signalPercent}%` }} /></span>
+              <strong>{signalLabel}</strong>
+              <small>{signalDbm == null ? (wifi ? 'Sem leitura' : 'Cabo') : `${signalDbm} dBm`}</small>
+            </div>
+            <time className="local-device-last-seen" dateTime={item.lastSeen || undefined} title={timeFormat(item.lastSeen || null)}>Visto {relativeTime(item.lastSeen)}</time>
+          </div>
+        </article>
+      })}
+      {!items.length && <div className="cpe-empty local-device-empty" role="status">{data.items?.length ? 'Nenhum dispositivo corresponde aos filtros.' : 'A CPE ainda não reportou dispositivos LAN ou Wi-Fi.'}</div>}
+    </div>}
   </section>
 }
 
@@ -726,21 +799,52 @@ function ConfigurationView({ data, loading }: { data: { fields?: Record<string, 
   </div>
 }
 
-function DiagnosticView({ data, loading }: { data: { status?: string; ageMinutes?: number | null; staleAfterMinutes?: number; lastInform?: string | null; cpu?: { value: number; path: string } | null; uptime?: string | number | null; login?: string | null; wanIp?: string | null; dnsServers?: string[]; wifiClientCount?: number; neighborCount?: number; error?: string } | null; loading: boolean }) {
+function DiagnosticView({ data, loading }: { data: { status?: string; ageMinutes?: number | null; staleAfterMinutes?: number; lastInform?: string | null; cpu?: { value: number; path: string } | null; opticalRxDbm?: number | null; uptime?: string | number | null; login?: string | null; wanIp?: string | null; dnsServers?: string[]; wifiClientCount?: number; neighborCount?: number; error?: string } | null; loading: boolean }) {
   if (loading) return <div className="panel cpe-empty">Montando diagnóstico…</div>
   if (data?.error) return <div className="error-banner">{data.error}</div>
   const status = data?.status === 'recent' ? 'Inform recente' : data?.status === 'stale' ? `Sem Inform recente há ${data.ageMinutes} min` : 'Último Inform não reportado'
   return <section className="panel cpe-cpu-panel"><header className="cpe-panel-heading"><div><h2>Diagnóstico reportado pela CPE</h2><p>{status}; limite operacional local de {data?.staleAfterMinutes ?? 180} minutos. É uma leitura do último Inform, não um teste de conectividade em tempo real.</p></div></header>
     <div className="cpe-detail-grid">
       <DetailValue label="Último Inform" value={timeFormat(data?.lastInform || null)} />
-      <DetailValue label="CPU reportada" value={data?.cpu ? `${data.cpu.value}%` : null} />
+      <DetailValue label="RX óptico" value={data?.opticalRxDbm == null ? null : `${data.opticalRxDbm.toLocaleString('pt-BR', { maximumFractionDigits: 1 })} dBm`} />
       <DetailValue label="Uptime reportado" value={data?.uptime ?? null} />
       <DetailValue label="Login PPPoE" value={data?.login || null} />
       <DetailValue label="IP WAN" value={data?.wanIp || null} />
-      <DetailValue label="Clientes Wi-Fi" value={data?.wifiClientCount ?? 0} />
-      <DetailValue label="Hosts da rede local" value={data?.neighborCount ?? 0} />
+      <DetailValue label="Clientes Wi-Fi" value={data?.wifiClientCount ?? null} />
+      <DetailValue label="Hosts da rede local" value={data?.neighborCount ?? null} />
       <DetailValue label="DNS reportado" value={data?.dnsServers?.length ? data.dnsServers.join(', ') : null} />
     </div>
+  </section>
+}
+
+function IdMapView({ data, loading }: { data: any; loading: boolean }) {
+  if (loading) return <section className="panel cpe-cpu-panel"><h2>Mapa de IDs</h2><div className="cpe-empty">Carregando identificadores…</div></section>
+  if (!data || data.error) return <section className="panel cpe-cpu-panel"><h2>Mapa de IDs</h2><div className={data?.error ? 'error-banner' : 'cpe-empty'}>{data?.error || 'Dados do mapa de IDs indisponíveis.'}</div></section>
+  const current = data.current || {}
+  const identifiers = Array.isArray(data.identifiers) ? data.identifiers : []
+  const logins = Array.isArray(data.logins) ? data.logins : []
+  const location = data.location || null
+  const idStatus = current.idsDiffer === true ? 'Divergência: o ID salvo pelo coletor é diferente do documento atual.'
+    : current.idsDiffer === false ? 'O ID atual e o último ID salvo pelo coletor coincidem.'
+      : 'Ainda não existe um ID anterior salvo pelo coletor para comparar.'
+  return <section className="panel cpe-cpu-panel id-map-panel">
+    <header><h2>Mapa de IDs</h2><p>O SN é a chave da ficha. A comparação usa o documento atual do GenieACS e o último vínculo gravado pelo coletor.</p></header>
+    <div className="cpe-detail-grid">
+      <DetailValue label="Número de série (SN)" value={data.sn || null} />
+      <DetailValue label="ID atual do GenieACS" value={current.genieacsId || null} />
+      <DetailValue label="Último ID salvo pelo coletor" value={current.lastCollectorGenieacsId || null} />
+      <DetailValue label="Comparação dos IDs" value={idStatus} />
+      <DetailValue label="MAC atual" value={current.mac || null} />
+      <DetailValue label="IP WAN" value={current.wanIp || null} />
+      <DetailValue label="Login atual" value={current.login || null} />
+      <DetailValue label="Chave da localização" value={current.locationKey || null} />
+      <DetailValue label="Login usado na importação" value={current.importLogin || null} />
+      <DetailValue label="IP de gerência" value={current.managementIp || 'Não cadastrado'} />
+    </div>
+    <p className="id-map-note">{data.managementIpSource || 'O IP de gerência precisa de uma origem própria.'} O IP WAN não é usado como IP de gerência.</p>
+    {location && <section className="id-map-section"><h3>Localização cadastrada</h3><p>{[location.street, location.complement, location.neighborhood, location.city, location.state, location.cep].filter(Boolean).join(' · ') || 'Endereço sem detalhes'}</p><small>Origem: {location.source || 'não informada'}{location.estimated ? ' · posição estimada' : ''}{location.updatedAt ? ` · atualizada ${timeFormat(location.updatedAt)}` : ''}</small></section>}
+    <section className="id-map-section"><h3>Identificadores observados</h3>{identifiers.length ? <div className="id-map-records">{identifiers.map((item: any, index: number) => <article key={`${item.identityType}-${item.identityValue}-${index}`}><strong>{item.identityType}: {item.identityValue}</strong><span>Origem: {item.sourcePath || 'não informada'}</span><small>Primeira leitura: {timeFormat(item.firstSeen || null)} · Última leitura: {timeFormat(item.lastSeen || null)}</small></article>)}</div> : <p>O coletor ainda não registrou histórico de identificadores.</p>}</section>
+    <section className="id-map-section"><h3>Logins observados</h3>{logins.length ? <div className="id-map-records">{logins.map((item: any, index: number) => <article key={`${item.loginType}-${item.loginValue}-${index}`}><strong>{item.loginValue}</strong><span>Tipo: {item.loginType || 'não informado'} · Origem: {item.sourcePath || 'não informada'}</span><small>Primeira leitura: {timeFormat(item.firstSeen || null)} · Última leitura: {timeFormat(item.lastSeen || null)}</small></article>)}</div> : <p>O coletor ainda não registrou histórico de logins.</p>}</section>
   </section>
 }
 
@@ -783,9 +887,7 @@ type TimelineRecord = { occurredAt: string; eventType: string; category: Categor
 type TimelineData = { error?: string; periodDays?: number; items?: TimelineRecord[]; events?: TimelineRecord[] }
 
 const timelineTitles: Record<string, string> = {
-  first_seen: 'Primeira aparição', mac_changed: 'MAC alterado', firmware_changed: 'Firmware alterado',
-  login_changed: 'Login alterado', went_offline: 'CPE ficou offline', returned: 'Retorno da CPE',
-  abandoned: 'CPE marcada como abandonada', archived: 'CPE arquivada', missing_from_inventory: 'CPE ausente do inventário',
+  login_changed: 'Login alterado',
   parameter_changed: 'Parâmetro alterado', wifi_channel_changed: 'Canal Wi-Fi observado',
   reboot_detected: 'Reinicialização detectada'
 }
@@ -797,10 +899,6 @@ function timelineDetail(item: TimelineRecord) {
   if (item.eventType === 'wifi_channel_changed') return `Rádio ${show(details.radioIndex)} · canal ${show(details.channel)}${details.bandwidth == null ? '' : ` · largura ${show(details.bandwidth)} MHz`}`
   if (item.eventType === 'reboot_detected') return `Motivo informado pela CPE · ${show(details.reason)}. Uptime caiu de ${uptimeLabel(show(details.previousUptimeSeconds))} para ${uptimeLabel(show(details.uptimeSeconds))}${details.parameterPath ? ` · ${show(details.parameterPath)}` : ''}`
   if (details.from !== undefined || details.to !== undefined) return `De ${show(details.from)} para ${show(details.to)}`
-  if (details.days !== undefined) return `Limite observado: ${show(details.days)} dias`
-  if (item.eventType === 'returned') return details.source === 'inventory' ? 'A CPE voltou ao inventário.' : 'O GenieACS recebeu um novo Inform.'
-  if (item.eventType === 'missing_from_inventory') return 'A última leitura completa do inventário não encontrou este SN.'
-  if (item.eventType === 'first_seen') return 'A CPE passou a ser acompanhada pelo Analytics.'
   return Object.entries(details).map(([key, value]) => `${key}: ${show(value)}`).join(' · ') || 'Sem detalhe adicional reportado.'
 }
 
@@ -814,14 +912,14 @@ function TimelineView({ data, loading, history }: { history: boolean; data: Time
   const items = history
     ? records.filter(row => row.eventType !== 'parameter_changed' && row.eventType !== 'wifi_channel_changed')
         .map(row => ({ ...row, category: row.eventType === 'reboot_detected' ? 'telemetry' as const : 'lifecycle' as const }))
-    : records.filter(row => (row.category === 'configuration' || row.category === 'wifi'))
+    : records.filter(row => ['configuration', 'wifi', 'telemetry', 'lifecycle'].includes(row.category) && row.details?.fieldPath !== 'QA.SIM60.RxDbm')
   const visible = category === 'all' ? items : items.filter(item => item.category === category)
-  const filters = history ? { all: 'Todos', lifecycle: 'Ciclo de vida', telemetry: 'Reinicializações' }
-    : { all: 'Todos', configuration: 'Parâmetros', wifi: 'Canais Wi-Fi' }
+  const filters = history ? { all: 'Todos', lifecycle: 'Trocas de login' }
+    : { all: 'Todos', lifecycle: 'Logins', configuration: 'Parâmetros', wifi: 'Canais Wi-Fi', telemetry: 'Reinicializações' }
   return <section className="panel cpe-cpu-panel diagnostic-timeline-panel">
     <header className="cpe-panel-heading">
-      <div><h2>{history ? 'Histórico da CPE' : 'Linha do tempo de configurações'}</h2>
-        <p>{history ? 'Ciclo de vida e reinicializações' : `Alterações nos últimos ${data.periodDays ?? 7} dias`}</p>
+      <div><h2>{history ? 'Histórico de logins' : 'Linha do tempo de configurações'}</h2>
+        <p>{history ? 'Trocas de login observadas. Reinicializações aparecem na linha do tempo.' : `Alterações nos últimos ${data.periodDays ?? 7} dias`}</p>
       </div>
     </header>
     {items.length === 0 ? <div className="cpe-empty">{history ? 'Sem eventos registrados.' : 'Nenhuma alteração de configuração no período.'}</div> : <>
@@ -861,52 +959,4 @@ function SafeData({ value }: { value: any }) {
     const title = row.fieldPath || row.eventType || row.loginValue || row.ssid || row.mac || row.field || row._section || `Registro ${index + 1}`
     return <article key={row.id || `${row._section || ''}-${index}`}><strong>{title}</strong><dl>{entries.map(([key, item]) => <div key={key}><dt>{labels[key] || key}</dt><dd>{key === 'rssi' ? validSignal(item) ? `${item} dBm` : 'Não informado' : item == null || item === '' ? 'Não informado' : typeof item === 'object' ? JSON.stringify(item) : String(item)}</dd></div>)}</dl></article>
   })}</div>
-}
-
-type TrafficRow = {
-  sampled_at: string; network: string; source: string; direction: string; delta: string | null; reset: boolean
-}
-type LanInterval = { time: string; source: string; RX?: TrafficRow; TX?: TrafficRow }
-
-function lanIntervals(items: TrafficRow[]) {
-  const intervals = new Map<string, LanInterval>()
-  for (const row of items) {
-    if (row.network !== 'LAN' || (row.direction !== 'RX' && row.direction !== 'TX')) continue
-    const key = row.sampled_at + '/' + row.source
-    const interval: LanInterval = intervals.get(key) ?? { time: row.sampled_at, source: row.source }
-    interval[row.direction] = row
-    intervals.set(key, interval)
-  }
-  return [...intervals.values()].sort((a, b) => Date.parse(b.time) - Date.parse(a.time))
-}
-
-const mbFormat = new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-function volume(row?: TrafficRow) {
-  if (row?.reset) return 'Reinício do contador'
-  if (row?.delta == null) return '—'
-  const mb = Number(row.delta) / 1_000_000
-  return mb > 0 && mb < 0.005 ? '< 0,01' : mbFormat.format(mb)
-}
-
-function TrafficView({ data, loading }: { data: { items?: TrafficRow[], error?: string, truncated?: boolean } | null, loading: boolean }) {
-  const [limit, setLimit] = useState(100)
-  const rows = useMemo(() => lanIntervals(data?.items ?? []), [data])
-  const multiple = new Set(rows.map(row => row.source)).size > 1
-  return <section className="panel cpe-compact">
-    <h2>Tráfego LAN</h2>
-    {loading || !data ? <p>Carregando…</p> : data.error ? <p role="alert">{data.error}</p> : !rows.length ?
-      <p className="cpe-empty">Sem dados de tráfego LAN neste período.</p> :
-      <>
-        <p>Volume desde a leitura anterior de cada interface.</p>
-        {data.truncated && <p>A consulta atingiu o limite de leituras. Selecione um período menor.</p>}
-        <div className="cpe-table-scroll"><table className="cpe-table" aria-label="Tráfego LAN">
-          <thead><tr><th>Leitura</th>{multiple && <th>Interface</th>}<th>RX (MB)</th><th>TX (MB)</th></tr></thead>
-          <tbody>{rows.slice(0, limit).map(row => <tr key={row.time + '/' + row.source}>
-            <td>{timeFormat(row.time)}</td>{multiple && <td>{row.source}</td>}
-            <td>{volume(row.RX)}</td><td>{volume(row.TX)}</td>
-          </tr>)}</tbody>
-        </table></div>
-        {rows.length > limit && <button className="secondary-action" onClick={() => setLimit(limit + 100)}>Mostrar mais ({limit} de {rows.length})</button>}
-      </>}
-  </section>
 }

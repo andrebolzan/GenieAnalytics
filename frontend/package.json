@@ -4,7 +4,8 @@
   "version": "0.21.0-preview",
   "type": "module",
   "scripts": {
-    "build": "tsc -b && vite build"
+    "build": "tsc -b && vite build",
+    "test": "node --test test/*.test.mjs src/*.test.mjs"
   },
   "dependencies": {
     "@genieanalytics/cpe-map": "file:../map-ui",

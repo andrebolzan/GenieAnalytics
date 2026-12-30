@@ -20,16 +20,17 @@ export function cpeHash(id: string, tab: string, manufacturer: string, model: st
 
 export type InventoryKind = 'devices' | 'tasks' | 'faults' | 'virtualParameters'
 export type MainPage = 'dashboard' | 'cpes' | 'map' | 'inventory' | 'reports' | 'atendimento' | 'analista'
-const cpeTabs = new Set(['overview', 'cpu', 'traffic', 'wifi-analysis', 'reboots', 'timeline', 'clients', 'diagnostic', 'history', 'configuration', 'logins', 'neighbors', 'wifi'])
+const cpeTabs = new Set(['overview', 'telemetry', 'wifi-analysis', 'local-network', 'diagnostic', 'history', 'configuration', 'logins', 'neighbors', 'ids'])
 
 export function parseAnalyticsHash(hash: string) {
   const parts = hash.split('?')[0].replace(/^#\/?/, '').split('/').filter(Boolean)
-  if (parts[0] === 'atendimento') return { page: 'cpes' as MainPage, cpeId: '', cpeTab: 'overview', inventoryKind: null as InventoryKind | null }
-  if (parts[0] === 'analista') return { page: 'cpes' as MainPage, cpeId: '', cpeTab: 'overview', inventoryKind: null as InventoryKind | null }
+  if (parts[0] === 'atendimento') return { page: 'atendimento' as MainPage, cpeId: '', cpeTab: 'overview', inventoryKind: null as InventoryKind | null }
+  if (parts[0] === 'analista') return { page: 'analista' as MainPage, cpeId: '', cpeTab: 'overview', inventoryKind: null as InventoryKind | null }
   if (parts[0] === 'cpe' && parts[1]) {
     let id = parts[1]
     try { id = decodeURIComponent(id) } catch { /* hash inválido cai no identificador literal */ }
-    return { page: 'cpes' as MainPage, cpeId: id, cpeTab: cpeTabs.has(parts[2]) ? parts[2] : 'overview', inventoryKind: null as InventoryKind | null }
+    const legacyTab = parts[2] === 'clients' || parts[2] === 'wifi' ? 'local-network' : parts[2] === 'reboots' ? 'history' : parts[2] === 'timeline' ? 'wifi-analysis' : parts[2]
+    return { page: 'cpes' as MainPage, cpeId: id, cpeTab: cpeTabs.has(legacyTab) ? legacyTab : 'overview', inventoryKind: null as InventoryKind | null }
   }
   if (parts[0] === 'inventory' && ['devices', 'tasks', 'faults', 'virtualParameters'].includes(parts[1])) {
     return { page: 'inventory' as MainPage, cpeId: '', cpeTab: 'overview', inventoryKind: parts[1] as InventoryKind }

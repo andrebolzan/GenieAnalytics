@@ -1,6 +1,20 @@
-# Backend e estrutura dos dados
+# Arquitetura
 
-A interface chama /analytics/api/ no mesmo host. Nginx encaminha a requisição para analytics:3080 dentro da rede Docker. O endpoint GET /analytics/api/health informa a conectividade, sem atestar a atualidade das leituras.
+## Processos e confiança
+
+O navegador usa a SPA React publicada pelo Nginx em `/analytics/`. A interface é compilada com Vite. `map-ui` fornece o mapa Leaflet e as ações de arquivamento como pacote local do frontend. O backend Fastify atende `/analytics/api/` e executa o coletor no mesmo processo. Mantenha uma instância por banco. As sessões, a prévia de importação e o bloqueio de arquivamento ficam em memória.
+
+Ambas as imagens usam Node.js 24.24.0 no build e instalam dependências com `npm ci`. O estágio final da interface contém Nginx 1.27.5 e os estáticos. O driver PostgreSQL local em `backend/vendor` é uma dependência declarada no lockfile.
+
+| Camada | QA | PRD |
+|---|---|---|
+| Entrada | HTTP em 127.0.0.1:3082 | HTTPS em 8030 |
+| API | analytics:3080 na rede interna | Gateway Docker em 3085 com rede host |
+| PostgreSQL 16 | history-db:5432 em volume isolado | 127.0.0.1:5434 em volume persistente |
+| MongoDB 7 | mongo:27017 sintético | Serviço GenieACS existente, leitura |
+| NBI | Bloqueada | Tarefas explícitas e autorizadas, porta 7557 |
+
+O login Analytics usa o PostgreSQL. O login GenieACS valida o usuário da coleção `users` e conserva a origem na sessão. A sondagem de saúde verifica conectividade. Para avaliar a coleta, consulte também a hora do último ciclo completo e as contagens de falhas.
 
 ## Fluxo de coleta
 
@@ -15,7 +29,7 @@ O backend normaliza as leituras, compara o estado anterior e persiste as diferen
 | Acesso | app_users, app_acl, cpe_list_profiles | Usuário, perfis de acesso ao mapa e preferências de lista. |
 | Controle | app_settings, mongo_connections, app_migrations, saved_reports | Configuração, conexões protegidas, migrações e relatórios. Preserve a chave de configuração com os volumes. |
 | Inventário | cpe_current_state, cpe_snapshots, cpe_changes | Estado atual, fotografias e diferenças por sn. Mudanças DNS por 90 dias e demais diferenças por 7 dias por padrão. |
-| Identidade | cpe_lifecycle_events, cpe_login_history, cpe_identity_history | Entrada e saída do inventário, logins e identificadores observados. |
+| Identidade | cpe_lifecycle_events, cpe_login_history, cpe_identity_history | Trocas de login e identificadores observados. |
 | Disponibilidade | cpe_uptime_state, cpe_reboot_events | Queda do uptime e motivo opcional reported_reason. |
 | Telemetria | cpe_cpu_samples, cpe_traffic_samples | CPU de 0 a 100 por device_id com amostras por 30 dias. Tráfego por sn, rede, origem, sentido e instante. |
 | Rede local | cpe_neighbors, cpe_wifi_clients | Vizinhos e estações associadas com primeira e última observação. |
@@ -23,4 +37,6 @@ O backend normaliza as leituras, compara o estado anterior e persiste as diferen
 | Arquivo | cpe_archives | Ficha e linha de inventário congeladas pelo SN com autoria e horário. |
 | Geografia | cpe_locations | Um registro por device_id associado ao serial, com CEP, endereço, coordenadas, autor e horário. |
 
-O esquema é inicializado por backend/src/history.mjs. Consulte [Endereços](ENDERECOS.md) e [Arquivo](ARQUIVADOS.md) para detalhes de gravação e migração. O MongoDB do GenieACS permanece somente leitura.
+O esquema é inicializado em `backend/src/history.mjs`. A migração de controle e as permissões ficam em `control.mjs`. Preserve a chave de configuração junto com as conexões cifradas. A migração histórica de eventos de login em `backend/scripts` é manual e não faz parte da instalação.
+
+O [catálogo de parâmetros](cpe-mappings.json) está vazio. Registre somente caminhos TR-069 observados para a combinação exata de fabricante, modelo e firmware, com evidência e data de homologação. Não deduza parâmetros a partir de outra CPE.

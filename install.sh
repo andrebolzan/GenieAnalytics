@@ -48,6 +48,46 @@ raise SystemExit(1)
 PYENV
 }
 
+read_app_env() {
+  python3 - "$ENV_FILE" "$1" <<'PYENV'
+from pathlib import Path
+import sys
+try:
+    lines = Path(sys.argv[1]).read_text(encoding="utf-8").splitlines()
+except FileNotFoundError:
+    raise SystemExit(1)
+for line in lines:
+    key, sep, value = line.partition("=")
+    if sep and key.strip() == sys.argv[2]:
+        print(value.strip().strip("\"'"), end="")
+        raise SystemExit(0)
+raise SystemExit(1)
+PYENV
+}
+
+set_app_env() {
+  APP_ENV_KEY="$1" APP_ENV_VALUE="$2" python3 - "$ENV_FILE" <<'PYENV'
+from pathlib import Path
+import os, sys
+path = Path(sys.argv[1])
+lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+mode = path.stat().st_mode & 0o777 if path.exists() else 0o600
+key, value = os.environ["APP_ENV_KEY"], os.environ["APP_ENV_VALUE"]
+replacement = f"{key}={value}"
+for index, line in enumerate(lines):
+    current, sep, _ = line.partition("=")
+    if sep and current.strip() == key:
+        lines[index] = replacement
+        break
+else:
+    lines.append(replacement)
+temporary = path.with_name(path.name + ".tmp")
+temporary.write_text("\n".join(lines) + "\n", encoding="utf-8")
+temporary.chmod(mode)
+temporary.replace(path)
+PYENV
+}
+
 GENIEACS_MONGODB_CONNECTION_URL="$(read_genieacs_env GENIEACS_MONGODB_CONNECTION_URL)" || fail "GENIEACS_MONGODB_CONNECTION_URL ausente em $GENIEACS_ENV."
 [ -n "$GENIEACS_MONGODB_CONNECTION_URL" ] || fail "GENIEACS_MONGODB_CONNECTION_URL está vazio."
 
@@ -88,7 +128,43 @@ install_docker() {
 install_docker
 command -v curl >/dev/null 2>&1 || DEBIAN_FRONTEND=noninteractive apt-get install -y curl
 command -v openssl >/dev/null 2>&1 || DEBIAN_FRONTEND=noninteractive apt-get install -y openssl
-[ -f "$SOURCE_DIR/docker-compose.prod.yml" ] || fail "docker-compose.prod.yml não existe na origem do clone."
+command -v ss >/dev/null 2>&1 || DEBIAN_FRONTEND=noninteractive apt-get install -y iproute2
+[ -f "$SOURCE_DIR/docker-compose.production.yml" ] || fail "docker-compose.production.yml não existe na origem do clone."
+[ -f "$SOURCE_DIR/deploy/nginx/production.conf" ] || fail "deploy/nginx/production.conf não existe no pacote."
+[ -f "$SOURCE_DIR/deploy/nginx/production-http.conf" ] || fail "deploy/nginx/production-http.conf não existe no pacote."
+[ -f "$SOURCE_DIR/deploy/nginx/render-config.sh" ] || fail "deploy/nginx/render-config.sh não existe no pacote."
+[ -f "$SOURCE_DIR/deploy/certbot/50-genieanalytics-reload" ] || fail "Hook de renovação TLS ausente no pacote."
+
+# If the stack exists, its database mount takes precedence over defaults.
+HISTORY_VOLUME_NAME="$(read_app_env HISTORY_VOLUME_NAME 2>/dev/null || true)"
+db_container="$(docker ps -aq --filter label=com.docker.compose.project=genieanalytics-production --filter label=com.docker.compose.service=history-db)"
+if [ -n "$db_container" ]; then
+  current_volume="$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/var/lib/postgresql/data"}}{{.Name}}{{end}}{{end}}' "$db_container")"
+  [ -n "$current_volume" ] || fail "Mount PostgreSQL sem volume nomeado. Verifique a implantação."
+  [ -z "$HISTORY_VOLUME_NAME" ] || [ "$HISTORY_VOLUME_NAME" = "$current_volume" ] || fail "Volume configurado diverge do PostgreSQL existente."
+  HISTORY_VOLUME_NAME="$current_volume"
+fi
+if [ -f "$ENV_FILE" ]; then
+  if [ -z "$HISTORY_VOLUME_NAME" ]; then
+    for candidate in genieanalytics-production_history_data genieanalytics-production-history; do
+      if docker volume inspect "$candidate" >/dev/null 2>&1; then
+        [ -z "$HISTORY_VOLUME_NAME" ] || fail "Dois volumes existentes. Identifique HISTORY_VOLUME_NAME em $ENV_FILE."
+        HISTORY_VOLUME_NAME="$candidate"
+      fi
+    done
+  fi
+  [ -n "$HISTORY_VOLUME_NAME" ] && docker volume inspect "$HISTORY_VOLUME_NAME" >/dev/null 2>&1 ||
+    fail "Volume de histórico ausente. Atualização interrompida antes de criar um banco vazio."
+else
+  [ -z "$db_container" ] || fail "PostgreSQL existente sem $ENV_FILE. Recupere a configuração original."
+  HISTORY_VOLUME_NAME=genieanalytics-production_history_data
+  for candidate in "$HISTORY_VOLUME_NAME" genieanalytics-production-history; do
+    if docker volume inspect "$candidate" >/dev/null 2>&1; then
+      fail "Histórico existente sem $ENV_FILE. Recupere a configuração original."
+    fi
+  done
+fi
+export HISTORY_VOLUME_NAME
 
 if [ "$SOURCE_DIR" != "$APP_DIR" ]; then
   log "Copiando apenas os arquivos do projeto para $APP_DIR; os dados do GenieACS ficam no lugar."
@@ -96,6 +172,55 @@ if [ "$SOURCE_DIR" != "$APP_DIR" ]; then
   tar --no-same-owner -C "$SOURCE_DIR" --exclude=.git --exclude=.env --exclude=node_modules --exclude=dist -cf - . |
     tar --no-same-owner -C "$APP_DIR" -xf -
 fi
+
+DOCKER_GATEWAY="$(docker network inspect bridge --format '{{(index .IPAM.Config 0).Gateway}}' 2>/dev/null || true)"
+[ -n "$DOCKER_GATEWAY" ] || fail "Não foi possível detectar o gateway da rede bridge do Docker."
+case "$DOCKER_GATEWAY" in *[!0-9.]*|'') fail "Gateway Docker inválido: $DOCKER_GATEWAY" ;; esac
+
+GENIEACS_SSL_CERT="$(read_genieacs_env GENIEACS_UI_SSL_CERT 2>/dev/null || true)"
+GENIEACS_SSL_KEY="$(read_genieacs_env GENIEACS_UI_SSL_KEY 2>/dev/null || true)"
+ANALYTICS_TLS_ENABLED="false"
+ANALYTICS_SSL_DIR="/etc/letsencrypt/live/acs.fixfibra.net.br"
+ANALYTICS_SSL_HOST_ROOT="/etc/letsencrypt"
+ANALYTICS_SSL_CERT_FILE="fullchain.pem"
+ANALYTICS_SSL_KEY_FILE="privkey.pem"
+ANALYTICS_SERVER_NAME="_"
+ANALYTICS_FRONTEND_CONTAINER_PORT="80"
+if [ -n "$GENIEACS_SSL_CERT" ] || [ -n "$GENIEACS_SSL_KEY" ]; then
+  [ -n "$GENIEACS_SSL_CERT" ] && [ -n "$GENIEACS_SSL_KEY" ] || fail "GENIEACS_UI_SSL_CERT e GENIEACS_UI_SSL_KEY precisam estar definidos juntos."
+  [ -r "$GENIEACS_SSL_CERT" ] && [ -r "$GENIEACS_SSL_KEY" ] || fail "Os certificados configurados no GenieACS não estão acessíveis: $GENIEACS_SSL_CERT / $GENIEACS_SSL_KEY."
+  [ "$(dirname "$GENIEACS_SSL_CERT")" = "$(dirname "$GENIEACS_SSL_KEY")" ] || fail "Certificado e chave do GenieACS precisam estar no mesmo diretório para montagem do frontend."
+  ANALYTICS_TLS_ENABLED="true"
+  ANALYTICS_SSL_DIR="$(dirname "$GENIEACS_SSL_CERT")"
+  ANALYTICS_SSL_CERT_FILE="$(basename "$GENIEACS_SSL_CERT")"
+  ANALYTICS_SSL_KEY_FILE="$(basename "$GENIEACS_SSL_KEY")"
+  ANALYTICS_FRONTEND_CONTAINER_PORT="443"
+  case "$GENIEACS_SSL_CERT" in
+    /etc/letsencrypt/*) ANALYTICS_SSL_HOST_ROOT="/etc/letsencrypt" ;;
+    *) ANALYTICS_SSL_HOST_ROOT="$(dirname "$GENIEACS_SSL_CERT")" ;;
+  esac
+  case "$ANALYTICS_SSL_DIR" in
+    */live/*) ANALYTICS_SERVER_NAME="$(basename "$ANALYTICS_SSL_DIR")" ;;
+  esac
+fi
+
+ANALYTICS_API_PORT="$(read_app_env ANALYTICS_API_PORT 2>/dev/null || true)"
+[ -n "$ANALYTICS_API_PORT" ] || ANALYTICS_API_PORT="3085"
+case "$ANALYTICS_API_PORT" in *[!0-9]*|'') fail "ANALYTICS_API_PORT inválida em $ENV_FILE." ;; esac
+analytics_container_owns_port() {
+  local container
+  for container in $(docker ps -q --filter label=com.docker.compose.project=genieanalytics-production --filter label=com.docker.compose.service=analytics); do
+    if docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$container" 2>/dev/null | grep -Fxq "PORT=$ANALYTICS_API_PORT"; then
+      return 0
+    fi
+  done
+  return 1
+}
+while ss -H -ltn "sport = :$ANALYTICS_API_PORT" 2>/dev/null | grep -q . && ! analytics_container_owns_port; do
+  log "Porta API $ANALYTICS_API_PORT ocupada por outro processo; escolhendo uma porta livre sem interrompê-lo."
+  ANALYTICS_API_PORT=$((ANALYTICS_API_PORT + 1))
+  [ "$ANALYTICS_API_PORT" -le 3199 ] || fail "Não encontrei porta livre para a API entre 3085 e 3199."
+done
 
 if [ ! -f "$ENV_FILE" ]; then
   ANALYTICS_RO_PASSWORD="$(openssl rand -hex 32)"
@@ -137,8 +262,7 @@ PYMONGO
   if [ -z "$NBI_PORT" ]; then NBI_PORT="7557"; fi
   case "$NBI_PORT" in *[!0-9]*|'') fail "NBI_PORT inválida em $GENIEACS_ENV." ;; esac
 
-  API_BIND_HOST="127.0.0.1"
-  ANALYTICS_API_PORT="3085"
+  API_BIND_HOST="$DOCKER_GATEWAY"
 
   POSTGRES_PASSWORD="$(openssl rand -hex 24)"
   ANALYTICS_CONFIG_KEY="$(openssl rand -hex 32)"
@@ -152,12 +276,12 @@ PYMONGO
   trap 'if [ -n "$MONGO_BOOTSTRAP_ENV" ]; then rm -f "$MONGO_BOOTSTRAP_ENV"; fi' EXIT
   {
     printf 'GENIEACS_MONGO_URI=%s\n' "$GENIEACS_MONGODB_CONNECTION_URL"
-        printf 'ANALYTICS_RO_PASSWORD=%s\n' "$ANALYTICS_RO_PASSWORD"
+    printf 'ANALYTICS_RO_PASSWORD=%s\n' "$ANALYTICS_RO_PASSWORD"
     printf 'MONGODB_DATABASE=%s\n' "$MONGODB_DATABASE"
   } > "$MONGO_BOOTSTRAP_ENV"
 
   log "Criando analytics_ro com role read no banco $MONGODB_DATABASE."
-  if MONGO_BOOTSTRAP_RESULT="$(docker run --rm --network host --env-file "$MONGO_BOOTSTRAP_ENV" mongo:7 mongosh --nodb --quiet <<'MONGOJS'
+  if MONGO_BOOTSTRAP_RESULT="$(docker run --rm --network host --env-file "$MONGO_BOOTSTRAP_ENV" mongo:7@sha256:3210401160ca092340cc794e2c26a428032b9b7b17cefc96a7e347d894bb1e02 mongosh --nodb --quiet --eval "$(cat <<'MONGOJS'
 const source = new Mongo(process.env.GENIEACS_MONGO_URI);
 const admin = source.getDB("admin");
 const created = admin.runCommand({
@@ -175,7 +299,7 @@ if (created.ok !== 1) {
 }
 print("ACCOUNT_CREATED");
 MONGOJS
-)"; then
+)")"; then
     case "$MONGO_BOOTSTRAP_RESULT" in
       *ACCOUNT_CREATED*) ;;
       *) fail "A resposta do bootstrap MongoDB não confirmou a criação da conta analytics_ro." ;;
@@ -192,9 +316,17 @@ MONGOJS
   TEMP_ENV="$(mktemp "$ENV_DIR/production.env.XXXXXX")"
   trap 'if [ -n "$TEMP_ENV" ]; then rm -f "$TEMP_ENV"; fi; if [ -n "$MONGO_BOOTSTRAP_ENV" ]; then rm -f "$MONGO_BOOTSTRAP_ENV"; fi' EXIT
   {
-    printf 'ANALYTICS_HTTP_BIND_PORT=8030\n'
+    printf 'ANALYTICS_HTTPS_PORT=8030\n'
     printf 'ANALYTICS_API_BIND_HOST=%s\n' "$API_BIND_HOST"
     printf 'ANALYTICS_API_PORT=%s\n' "$ANALYTICS_API_PORT"
+    printf 'ANALYTICS_UPSTREAM_HOST=%s\n' "$DOCKER_GATEWAY"
+    printf 'ANALYTICS_TLS_ENABLED=%s\n' "$ANALYTICS_TLS_ENABLED"
+    printf 'ANALYTICS_SSL_DIR=%s\n' "$ANALYTICS_SSL_DIR"
+    printf 'ANALYTICS_SSL_HOST_ROOT=%s\n' "$ANALYTICS_SSL_HOST_ROOT"
+    printf 'ANALYTICS_SSL_CERT_FILE=%s\n' "$ANALYTICS_SSL_CERT_FILE"
+    printf 'ANALYTICS_SSL_KEY_FILE=%s\n' "$ANALYTICS_SSL_KEY_FILE"
+    printf 'ANALYTICS_SERVER_NAME=%s\n' "$ANALYTICS_SERVER_NAME"
+    printf 'ANALYTICS_FRONTEND_CONTAINER_PORT=%s\n' "$ANALYTICS_FRONTEND_CONTAINER_PORT"
     printf 'POSTGRES_DB=genieanalytics_history\n'
     printf 'POSTGRES_USER=analytics_history\n'
     printf 'POSTGRES_PASSWORD=%s\n' "$POSTGRES_PASSWORD"
@@ -207,35 +339,97 @@ MONGOJS
     printf 'ANALYTICS_INITIAL_ADMIN_PASSWORD=%s\n' "$ANALYTICS_INITIAL_ADMIN_PASSWORD"
     printf 'GENIEACS_NBI_URL=%s\n' "$GENIEACS_NBI_URL"
   } > "$TEMP_ENV"
+  docker volume create "$HISTORY_VOLUME_NAME" >/dev/null
   install -o root -g root -m 0600 "$TEMP_ENV" "$ENV_FILE"
   rm -f "$TEMP_ENV" "$MONGO_BOOTSTRAP_ENV"
   TEMP_ENV=""
   MONGO_BOOTSTRAP_ENV=""
   trap - EXIT
   log "Configuração protegida criada em $ENV_FILE; analytics_ro foi criada com role read."
-  log "Senha inicial do admin (exibida uma vez): $ANALYTICS_INITIAL_ADMIN_PASSWORD"
+  log "Consulte ANALYTICS_INITIAL_ADMIN_PASSWORD em $ENV_FILE e altere a senha no primeiro acesso."
 else
   chmod 0600 "$ENV_FILE"
   log "Ambiente existente preservado; contas e segredos MongoDB não foram alterados."
 fi
 
+# Migra configurações não secretas sem sobrescrever credenciais ou dados do usuário.
+set_app_env "ANALYTICS_API_PORT" "$ANALYTICS_API_PORT"
+set_app_env "ANALYTICS_API_BIND_HOST" "$DOCKER_GATEWAY"
+set_app_env "ANALYTICS_UPSTREAM_HOST" "$DOCKER_GATEWAY"
+PUBLIC_PORT="$(read_app_env ANALYTICS_HTTPS_PORT 2>/dev/null || read_app_env ANALYTICS_HTTP_BIND_PORT 2>/dev/null || true)"
+[ -n "$PUBLIC_PORT" ] || PUBLIC_PORT="8030"
+case "$PUBLIC_PORT" in *[!0-9]*|'') fail "ANALYTICS_HTTPS_PORT inválida em $ENV_FILE." ;; esac
+set_app_env "ANALYTICS_HTTPS_PORT" "$PUBLIC_PORT"
+set_app_env "ANALYTICS_TLS_ENABLED" "$ANALYTICS_TLS_ENABLED"
+set_app_env "ANALYTICS_SSL_DIR" "$ANALYTICS_SSL_DIR"
+set_app_env "ANALYTICS_SSL_HOST_ROOT" "$ANALYTICS_SSL_HOST_ROOT"
+set_app_env "ANALYTICS_SSL_CERT_FILE" "$ANALYTICS_SSL_CERT_FILE"
+set_app_env "ANALYTICS_SSL_KEY_FILE" "$ANALYTICS_SSL_KEY_FILE"
+set_app_env "ANALYTICS_SERVER_NAME" "$ANALYTICS_SERVER_NAME"
+set_app_env "ANALYTICS_FRONTEND_CONTAINER_PORT" "$ANALYTICS_FRONTEND_CONTAINER_PORT"
+
+set_app_env HISTORY_VOLUME_NAME "$HISTORY_VOLUME_NAME"
+
+UFW_STATUS=""
+if command -v ufw >/dev/null 2>&1; then UFW_STATUS="$(ufw status 2>/dev/null || true)"; fi
+if printf '%s\n' "$UFW_STATUS" | grep -qi '^Status: active'; then
+  log "Liberando a API apenas para redes bridge do Docker no UFW."
+  ufw allow from 172.16.0.0/12 to any port "$ANALYTICS_API_PORT" proto tcp comment 'GenieAnalytics Docker bridge' >/dev/null
+  if [ "$ANALYTICS_TLS_ENABLED" = "true" ]; then
+    ufw allow "$PUBLIC_PORT/tcp" comment 'GenieAnalytics HTTPS' >/dev/null
+  else
+    ufw allow "$PUBLIC_PORT/tcp" comment 'GenieAnalytics HTTP' >/dev/null
+  fi
+fi
+
+if [ "$ANALYTICS_TLS_ENABLED" = "true" ] && [ "$ANALYTICS_SSL_HOST_ROOT" = "/etc/letsencrypt" ]; then
+  CERTBOT_HOOK_DIR="/etc/letsencrypt/renewal-hooks/deploy"
+  install -d -o root -g root -m 0755 "$CERTBOT_HOOK_DIR"
+  install -o root -g root -m 0755 "$APP_DIR/deploy/certbot/50-genieanalytics-reload" "$CERTBOT_HOOK_DIR/50-genieanalytics-reload"
+fi
+
 log "Validando Compose."
-docker compose --project-name genieanalytics-production --file "$APP_DIR/docker-compose.prod.yml" --env-file "$ENV_FILE" config --quiet
+docker compose --project-name genieanalytics-production --file "$APP_DIR/docker-compose.production.yml" --env-file "$ENV_FILE" config --quiet
 
 log "Construindo e iniciando o Analytics."
-docker compose --project-name genieanalytics-production --file "$APP_DIR/docker-compose.prod.yml" --env-file "$ENV_FILE" up -d --build
+if ! docker compose --project-name genieanalytics-production --file "$APP_DIR/docker-compose.production.yml" --env-file "$ENV_FILE" up -d --build; then
+  log "O Compose retornou erro durante a inicialização; coletando diagnóstico sem mostrar o arquivo de segredos."
+  docker compose --project-name genieanalytics-production --file "$APP_DIR/docker-compose.production.yml" --env-file "$ENV_FILE" ps -a || true
+  log "Consulte os logs localmente como administrador."
+  docker inspect --format '{{range .State.Health.Log}}{{printf "exit=%d output=%s\n" .ExitCode .Output}}{{end}}' genieanalytics-production-analytics-1 2>/dev/null || true
+  exit 1
+fi
 
-BIND_PORT="$(awk -F= '$1 == "ANALYTICS_HTTP_BIND_PORT" { print $2 }' "$ENV_FILE")"
+BIND_PORT="$(read_app_env ANALYTICS_HTTPS_PORT 2>/dev/null || true)"
 if [ -z "$BIND_PORT" ]; then BIND_PORT="8030"; fi
+TLS_ENABLED="$(read_app_env ANALYTICS_TLS_ENABLED 2>/dev/null || true)"
+if [ "$TLS_ENABLED" = "true" ]; then
+  HEALTH_URL="https://127.0.0.1:$BIND_PORT/analytics/api/health"
+  SCHEME="https"
+else
+  HEALTH_URL="http://127.0.0.1:$BIND_PORT/analytics/api/health"
+  SCHEME="http"
+fi
+health_request() {
+  if [ "$TLS_ENABLED" = "true" ]; then
+    curl --insecure --fail --silent "$HEALTH_URL" >/dev/null
+  else
+    curl --fail --silent "$HEALTH_URL" >/dev/null
+  fi
+}
 log "Aguardando o health endpoint."
 for attempt in $(seq 1 60); do
-  if curl --fail --silent "http://127.0.0.1:$BIND_PORT/analytics/api/health" >/dev/null; then
-    log "Analytics ativo em http://127.0.0.1:$BIND_PORT/analytics/."
-    log "Use o proxy HTTPS existente para acesso externo."
+  if health_request; then
+    log "Analytics ativo em $SCHEME://127.0.0.1:$BIND_PORT/analytics/."
     exit 0
   fi
   sleep 2
 done
 
-log "O health endpoint não respondeu. Consulte docker compose ps e os logs do serviço analytics."
+log "A stack não ficou saudável; estado dos serviços:"
+docker compose --project-name genieanalytics-production --file "$APP_DIR/docker-compose.production.yml" --env-file "$ENV_FILE" ps -a || true
+log "Consulte os logs localmente como administrador."
+log "Resultado recente do healthcheck da API:"
+docker inspect --format '{{range .State.Health.Log}}{{printf "exit=%d output=%s\n" .ExitCode .Output}}{{end}}' genieanalytics-production-analytics-1 2>/dev/null || true
+log "O health endpoint não respondeu. Corrija a causa exibida acima e execute o instalador novamente."
 exit 1

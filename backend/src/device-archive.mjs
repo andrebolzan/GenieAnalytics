@@ -31,6 +31,8 @@ export async function archivedInventory(sql,query,facets=false){
 
 export function registerDeviceArchive(app,{sql,adminOnly,inventoryRow,db,withLock}){
   const allowed=async req=>{
+    if(req.analyticsSession?.role==='admin')return access('gerencia')
+    if(req.analyticsSession?.authSource==='genieacs')return access(req.analyticsSession.deviceProfile||'atendimento')
     const [account]=await sql()`SELECT device_profile FROM app_users WHERE username=${req.analyticsSession.username} AND active`
     return access(account?.device_profile)
   }
@@ -65,12 +67,22 @@ export function registerDeviceArchive(app,{sql,adminOnly,inventoryRow,db,withLoc
 
   async function identifiers(sn,row){
     const [stored]=await sql()`SELECT genieacs_id,login_value,login_path,mac,wan_ip,observed_at FROM cpe_current_state WHERE sn=${sn}`
-    const [link]=await sql()`SELECT import_login FROM cpe_locations WHERE device_id=${sn}`
-    const logins=await sql()`SELECT login_type AS type,login_value AS value,first_seen,last_seen FROM cpe_login_history WHERE sn=${sn} ORDER BY last_seen DESC`
-    const identities=await sql()`SELECT identity_type AS type,identity_value AS value,first_seen,last_seen FROM cpe_identity_history WHERE sn=${sn} ORDER BY last_seen DESC`
+    const [location]=await sql()`SELECT device_id AS sn,source,import_login AS "importLogin",estimated,updated_at AS "updatedAt",
+      cep,street,complement,neighborhood,city,state,latitude,longitude FROM cpe_locations WHERE device_id=${sn}`
+    const logins=await sql()`SELECT login_type AS type,login_value AS value,login_type AS "loginType",login_value AS "loginValue",
+      source_path AS "sourcePath",first_seen AS "firstSeen",last_seen AS "lastSeen" FROM cpe_login_history WHERE sn=${sn} ORDER BY last_seen DESC`
+    const identifiers=await sql()`SELECT identity_type AS "identityType",identity_value AS "identityValue",source_path AS "sourcePath",
+      first_seen AS "firstSeen",last_seen AS "lastSeen" FROM cpe_identity_history WHERE sn=${sn} ORDER BY last_seen DESC`
+    const login=row.item.login||stored?.login_value||null
+    const mac=row.item.mac||stored?.mac||null
+    const wanIp=row.item.wanIp||stored?.wan_ip||null
+    const idsDiffer=stored?.genieacs_id?stored.genieacs_id!==row.genieacsId:null
     return {sn,genieacsId:row.genieacsId,storedId:stored?.genieacs_id,observedAt:stored?.observed_at,
-      login:row.item.login||stored?.login_value,loginPath:stored?.login_path,mac:row.item.mac||stored?.mac,wanIp:row.item.wanIp||stored?.wan_ip,
-      locationKey:link?sn:null,importLogin:link?.import_login,logins,identities}
+      login,loginPath:stored?.login_path,mac,wanIp,locationKey:location?sn:null,importLogin:location?.importLogin||null,
+      current:{genieacsId:row.genieacsId,lastCollectorGenieacsId:stored?.genieacs_id||null,idsDiffer,login,mac,wanIp,
+        locationKey:location?sn:null,importLogin:location?.importLogin||null,managementIp:null},
+      logins,identities:identifiers,identifiers,location:location||null,
+      managementIpSource:'Não cadastrado. O IP WAN não é usado como IP de gerência.'}
   }
   app.get('/analytics/api/cpes/:id/ids',async(req,reply)=>{
     const sn=req.params.id.trim()
@@ -87,7 +99,7 @@ export function registerDeviceArchive(app,{sql,adminOnly,inventoryRow,db,withLoc
       const row=await inventoryRow(sn)
       if(!row)return reply.code(409).send({error:'Serial ausente ou duplicado.'})
       const views={ids:await identifiers(sn,row)}
-      const hours=[24,168,720]
+      const hours=process.env.APP_MODE==='qa'?[24,168,720,1440]:[24,168,720]
       for(const suffix of [...snapshotTabs,...hours.map(n=>'traffic?hours='+n)]){
         const response=await app.inject({method:'GET',url:'/analytics/api/cpes/'+encodeURIComponent(sn)+(suffix?'/'+suffix:''),
           headers:{cookie:req.headers.cookie||''}})

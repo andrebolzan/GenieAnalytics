@@ -3,6 +3,13 @@ const roots = ["Device.DeviceInfo.", "InternetGatewayDevice.DeviceInfo."];
 export const cpuPaths = roots.flatMap(root =>
   ["CPUUsage", "CPUUsagePercentage", "CPUUtilization", "ProcessorLoad", "ProcessorUsage"]
     .flatMap(field => [root + field, root + "ProcessStatus." + field]));
+export const memoryPaths = roots.flatMap(root => [
+  root + "MemoryStatus.Total", root + "MemoryStatus.Free", root + "MemoryStatus.Available"
+]);
+export const temperaturePaths = roots.flatMap(root => [
+  root + "TemperatureStatus.Temperature",
+  ...Array.from({ length: 8 }, (_, index) => root + `TemperatureStatus.TemperatureSensor.${index + 1}.Value`)
+]);
 export const reasonPaths = roots.flatMap(root => ["LastRebootReason", "RebootReason"].map(field => root + field));
 
 export function readCpu(entries, now, interval) {

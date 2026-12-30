@@ -36,12 +36,12 @@ export const DEFAULT_PREFERENCES: ProfilePreferences = {
 
 export const PROFILE_LABELS: Record<UserProfileMode, { label: string; icon: string; description: string }> = {
   supervisao: {
-    label: 'Supervisão',
+    label: 'Gerência',
     icon: 'LineChart',
     description: 'Foco executivo em KPIs agregados, estabilidade e tráfego'
   },
   analista: {
-    label: 'Analista de Rede',
+    label: 'Redes',
     icon: 'Router',
     description: 'Foco técnico em parque, conformidade de firmware e espectro'
   },

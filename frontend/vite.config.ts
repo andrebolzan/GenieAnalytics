@@ -3,5 +3,6 @@ import { defineConfig } from 'vite'
 
 export default defineConfig({
   plugins: [react()],
+  optimizeDeps: { exclude: ['@genieanalytics/cpe-map'], include: ['leaflet'] },
   base: '/analytics/',
 })

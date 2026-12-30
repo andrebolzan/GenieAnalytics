@@ -10,8 +10,14 @@ export type Neighbor = {
   ssid?: string | null; bssid: string; rssi?: number | null; collectedAt: string
   channel?: number; bandwidth?: number | null
 }
+export type ChannelRecommendation = {
+  radioIndex: number; band: '2g' | '5g'; currentChannel: number; suggestedChannel: number | null
+  candidatesCompared: number; neighborsConsidered: number
+  status: 'recommended' | 'current-best' | 'no-alternative' | 'no-survey' | 'stale-radio'
+}
 export type Analysis = {
-  channels: Channel[]; survey: Neighbor[]; generatedAt?: string; surveyTruncated?: boolean
+  channels: Channel[]; survey: Neighbor[]; recommendations?: ChannelRecommendation[]
+  generatedAt?: string; surveyTruncated?: boolean
 }
 const date = (iso: string) => new Date(iso).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })
 const width = (n?: number | null) => n ? n + ' MHz' : '—'

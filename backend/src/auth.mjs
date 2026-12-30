@@ -3,6 +3,7 @@ import {postgresClient} from './history.mjs'
 import {
   randomBytes,
   scryptSync,
+  pbkdf2Sync,
   timingSafeEqual
 } from "node:crypto";
 
@@ -66,7 +67,15 @@ function verifyPassword(password, user) {
     timingSafeEqual(calculated, stored);
 }
 
-export function installAuth(app) {
+function verifyGenieacsPassword(password, user) {
+  if (typeof user?.salt !== "string" || typeof user?.password !== "string") return false;
+  const stored = Buffer.from(user.password, "hex");
+  if (stored.length !== 128) return false;
+  const calculated = pbkdf2Sync(password, user.salt, 10000, 128, "sha512");
+  return timingSafeEqual(calculated, stored);
+}
+
+export function installAuth(app, { findGenieacsUser } = {}) {
   app.addHook("preHandler", async (request, reply) => {
     if (!request.url.startsWith("/analytics/api/")) return;
 
@@ -106,17 +115,57 @@ export function installAuth(app) {
       return reply.code(429).send({ error: "Muitas tentativas. Aguarde alguns minutos." });
     }
 
-    const username = String(request.body?.username || "").trim().toLowerCase();
+    const requestedSource = request.body?.source;
+    const source = requestedSource === undefined || requestedSource === "analytics"
+      ? "analytics"
+      : requestedSource === "genieacs" ? "genieacs" : null;
+    const rawUsername = String(request.body?.username || "").trim();
+    const username = source === "analytics" ? rawUsername.toLowerCase() : rawUsername;
     const password = String(request.body?.password || "");
+    const validUsername = source === "genieacs"
+      ? /^[A-Za-z0-9_.@-]{1,80}$/.test(username)
+      : /^[a-z0-9_-]{3,40}$/.test(username);
 
-    if (!/^[a-z0-9_-]{3,40}$/.test(username) ||
-        password.length < 1 || password.length > 256) {
+    if (!source || !validUsername || password.length < 1 || password.length > 256) {
       return reply.code(401).send({ error: "Usuário ou senha inválidos." });
     }
 
-    const user = await getAppUser(username);
+    let role = "viewer";
+    let deviceProfile = "atendimento";
+    let mustChangePassword = false;
+    let authenticatedUser = false;
 
-    if (!user || !verifyPassword(password, user)) {
+    if (source === "analytics") {
+      const user = await getAppUser(username);
+      authenticatedUser = Boolean(user && verifyPassword(password, user));
+      if (authenticatedUser) {
+        role = user.role;
+        mustChangePassword = Boolean(user.mustChangePassword);
+      }
+    } else {
+      if (typeof findGenieacsUser !== "function") {
+        return reply.code(503).send({ error: "Login GenieACS não está disponível neste ambiente." });
+      }
+      let user;
+      try {
+        user = await findGenieacsUser(username);
+      } catch (error) {
+        request.log.error({ err: error }, "Falha ao consultar usuário GenieACS");
+        return reply.code(503).send({ error: "Não foi possível validar o login no GenieACS." });
+      }
+      authenticatedUser = Boolean(user && verifyGenieacsPassword(password, user));
+      if (authenticatedUser) {
+        const roles = Array.isArray(user.roles)
+          ? user.roles.map(value => String(value).trim())
+          : String(user.roles || "").split(",").map(value => value.trim());
+        if (roles.includes("admin")) {
+          role = "admin";
+          deviceProfile = "gerencia";
+        }
+      }
+    }
+
+    if (!authenticatedUser) {
       attempt.count++;
       if (attempt.count >= 5) {
         attempt.count = 0;
@@ -127,38 +176,48 @@ export function installAuth(app) {
     }
 
     attempts.delete(ip);
-
     const id = randomBytes(32).toString("base64url");
     sessions.set(id, {
-      username: user.username,
-      role: user.role,
-      mustChangePassword: Boolean(user.mustChangePassword),
+      username,
+      role,
+      deviceProfile,
+      authSource: source,
+      mustChangePassword,
       expiresAt: Date.now() + TTL
     });
-
     setCookie(reply, id);
-
     return {
       authenticated: true,
-      mustChangePassword: Boolean(user.mustChangePassword),
-      username: user.username
+      username,
+      authSource: source,
+      mustChangePassword
     };
   });
 
   app.get("/analytics/api/auth/session", async (request, reply) => {
     const session = getSession(request);
-
     if (!session || session.mustChangePassword) {
       return reply.code(401).send({ authenticated: false });
     }
 
-    const [account]=await postgresClient()`SELECT device_profile FROM app_users WHERE username=${session.username} AND active`
-    const mapAcl = session.role === "admin" ? { canRead: true, canWrite: true } : await getUserResourceAcl(session.username, "map");
+    let deviceProfile = session.deviceProfile || "atendimento";
+    let mapAcl = { canRead: false, canWrite: false };
+    if (session.authSource !== "genieacs") {
+      const [account] = await postgresClient()`SELECT device_profile FROM app_users WHERE username=${session.username} AND active`;
+      deviceProfile = account?.device_profile || "atendimento";
+      mapAcl = session.role === "admin" ? { canRead: true, canWrite: true }
+        : deviceProfile === "atendimento" ? { canRead: false, canWrite: false }
+        : await getUserResourceAcl(session.username, "map");
+    } else if (session.role === "admin") {
+      mapAcl = { canRead: true, canWrite: true };
+    }
+
     return {
       authenticated: true,
       username: session.username,
       role: session.role,
-      ...access(account?.device_profile),
+      authSource: session.authSource || "analytics",
+      ...access(session.role === "admin" ? "gerencia" : deviceProfile),
       mapCanRead: mapAcl.canRead,
       mapCanWrite: mapAcl.canWrite
     };
@@ -166,6 +225,9 @@ export function installAuth(app) {
 
   app.post("/analytics/api/auth/change-password", async (request, reply) => {
     const session = request.analyticsSession;
+    if (session?.authSource === "genieacs") {
+      return reply.code(403).send({ error: "Altere esta senha pela interface do GenieACS." });
+    }
     const password = String(request.body?.password || "");
 
     if (!session) {
