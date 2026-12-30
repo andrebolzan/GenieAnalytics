@@ -7,7 +7,7 @@ import { readPending, faultCode } from "./nbi-inventory.mjs";
 import {registerDeviceArchive,archiveSerials,withInventoryLock} from './device-archive.mjs'
 import { registerAddressImports } from './address-import.mjs'
 import { postgresClient } from './history.mjs'
-import { cpuPaths, memoryPaths, readCpu, reasonPaths, temperaturePaths, normalizeWifiChannels, normalizeSiteSurvey } from "./telemetry.mjs";
+import { localDevices, readHardware, sampleTime, sensorNames, cpuPaths, memoryPaths, readCpu, reasonPaths, temperaturePaths, normalizeWifiChannels, normalizeSiteSurvey } from "./telemetry.mjs";
 import { registerClientsRoute } from "./clients-route.mjs";
 import { scanSerials, serialSummary } from "./serial-inventory.mjs";
 import { runInventoryCycle } from "./collector.mjs";
@@ -286,7 +286,7 @@ app.get("/analytics/api/system-metrics", async () => {
 });
 
 app.get("/analytics/api/admin/about", { preHandler: adminOnly }, async () => ({
-  application: "GenieACS Analytics", version: "0.21.0-rc.5", startedAt: new Date(startedAt).toISOString(),
+  application: "GenieACS Analytics", version: "0.21.0-rc.6", startedAt: new Date(startedAt).toISOString(),
   nodeVersion: process.version, activeDatabase: database.databaseName, runtimeMode: APP_MODE,
   historyStore: "PostgreSQL",
   accessMode: "read-only queries"
@@ -297,9 +297,10 @@ app.get("/analytics/api/sessions",{preHandler:technicalProfileOnly},async (_,rep
   return loggedUsers();
 });
 
+let opticalEnabled=false;
 async function applicationSettings() {
   const settings=await getAppSetting("application");
-  return {siteName:settings?.siteName || "GenieACS Analytics",refreshSeconds:settings?.refreshSeconds || 60,
+  return {opticalEnabled:settings?.opticalEnabled===true,siteName:settings?.siteName || "GenieACS Analytics",refreshSeconds:settings?.refreshSeconds || 60,
     timezone:settings?.timezone || "America/Sao_Paulo"};
 }
 
@@ -334,8 +335,9 @@ app.put("/analytics/api/admin/settings", { preHandler: adminOnly }, async (reque
   let validTimezone = true;
   try { new Intl.DateTimeFormat("pt-BR", { timeZone: timezone }).format(); } catch { validTimezone = false; }
   if (!siteName || !Number.isInteger(refreshSeconds) || refreshSeconds < 15 || refreshSeconds > 3600 || !validTimezone) return reply.code(400).send({ error: "Configuração inválida." });
-  const value = { siteName, refreshSeconds, timezone };
+  const value = { siteName, refreshSeconds, timezone, opticalEnabled:request.body?.opticalEnabled===undefined ? opticalEnabled : request.body.opticalEnabled===true };
   await saveAppSetting("application", value, request.analyticsSession.username);
+  configureOptics(value.opticalEnabled);
   return value;
 });
 
@@ -845,7 +847,8 @@ const CPE_SAFE_PARAMETER_PATHS = new Set([
   ...uptimePaths,
   "InternetGatewayDevice.DeviceInfo.Manufacturer","InternetGatewayDevice.DeviceInfo.ProductClass","InternetGatewayDevice.DeviceInfo.SerialNumber","InternetGatewayDevice.DeviceInfo.SoftwareVersion","InternetGatewayDevice.DeviceInfo.HardwareVersion",
   "Device.DeviceInfo.Manufacturer","Device.DeviceInfo.ProductClass","Device.DeviceInfo.SerialNumber","Device.DeviceInfo.SoftwareVersion","Device.DeviceInfo.HardwareVersion","Device.DeviceInfo.MACAddress",
-  ...cpuPaths, ...memoryPaths, ...temperaturePaths,
+  ...cpuPaths, ...memoryPaths, ...temperaturePaths, ...sensorNames,
+  "InternetGatewayDevice.LANDevice.1.Hosts.HostNumberOfEntries","Device.Hosts.HostNumberOfEntries",
   "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANIPConnection.1.ExternalIPAddress","InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANIPConnection.1.MACAddress","InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANIPConnection.1.DNSServers","InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANIPConnection.1.DNSServer1","InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANIPConnection.1.DNSServer2",
   "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.ExternalIPAddress","InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.MACAddress","InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.Username","InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.ConnectionStatus","InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.DNSServers","InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.DNSServer1","InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.DNSServer2",
   "Device.PPP.Interface.1.Username","Device.PPP.Interface.1.ConnectionStatus","Device.PPP.Interface.1.IPCP.IPCPAddress","Device.PPP.Interface.1.LowerLayers",
@@ -898,11 +901,15 @@ for (let i = 1; i <= 4; i++) {
 }
 for (let i = 1; i <= 64; i++) {
   const result = `Device.WiFi.NeighboringWiFiDiagnostic.Result.${i}`;
+  for (const field of ["SSID","BSSID","Channel","SignalStrength","OperatingChannelBandwidth"])
+    CPE_SAFE_PARAMETER_PATHS.add(`InternetGatewayDevice.LANDevice.1.WiFi.NeighboringWiFiDiagnostic.Result.${i}.${field}`);
   for (const field of ["SSID","BSSID","Channel","SignalStrength","OperatingChannelBandwidth","BeaconPeriod","Noise"]) CPE_SAFE_PARAMETER_PATHS.add(`${result}.${field}`);
 }
 for (let index = 1; index <= 64; index++) {
   const tr181Host = `Device.Hosts.Host.${index}`;
   const igdHost = `InternetGatewayDevice.LANDevice.1.Hosts.Host.${index}`;
+  for (const field of ["MACAddress","Layer2Interface","X_HW_RSSI"]) CPE_SAFE_PARAMETER_PATHS.add(`${igdHost}.${field}`);
+  CPE_SAFE_PARAMETER_PATHS.add(`${tr181Host}.Layer2Interface`);
   for (const field of ["IPAddress","PhysAddress","HostName","Active","InterfaceType","LeaseTime"]) {
     CPE_SAFE_PARAMETER_PATHS.add(`${tr181Host}.${field}`);
     CPE_SAFE_PARAMETER_PATHS.add(`${igdHost}.${field}`);
@@ -910,7 +917,10 @@ for (let index = 1; index <= 64; index++) {
   const dhcpClient = `Device.DHCPv4.Server.Pool.1.Client.${index}`;
   for (const field of ["IPAddress","Chaddr","Hostname","Active","LeaseTimeRemaining"]) CPE_SAFE_PARAMETER_PATHS.add(`${dhcpClient}.${field}`);
 }
-for (let ap = 1; ap <= 4; ap++) {
+for (let ap = 1; ap <= 8; ap++) {
+  CPE_SAFE_PARAMETER_PATHS.add(`Device.WiFi.AccessPoint.${ap}.AssociatedDeviceNumberOfEntries`);
+  for (const field of ["TotalAssociations","AutoChannelEnable","ChannelsInUse","OperatingChannelBandwidth","CurrentOperatingChannelBandwidth"])
+    CPE_SAFE_PARAMETER_PATHS.add(`InternetGatewayDevice.LANDevice.1.WLANConfiguration.${ap}.${field}`);
   CPE_SAFE_PARAMETER_PATHS.add(`Device.WiFi.AccessPoint.${ap}.SSIDReference`);
   CPE_SAFE_PARAMETER_PATHS.add(`Device.WiFi.AccessPoint.${ap}.Enable`);
   CPE_SAFE_PARAMETER_PATHS.add(`Device.WiFi.AccessPoint.${ap}.Status`);
@@ -922,6 +932,7 @@ for (let ap = 1; ap <= 4; ap++) {
   for (let client = 1; client <= 16; client++) {
     const tr181Client = `Device.WiFi.AccessPoint.${ap}.AssociatedDevice.${client}`;
     const igdClient = `InternetGatewayDevice.LANDevice.1.WLANConfiguration.${ap}.AssociatedDevice.${client}`;
+    for (const field of ["AssociatedDeviceMACAddress","AssociatedDeviceIPAddress","X_HW_RSSI"]) CPE_SAFE_PARAMETER_PATHS.add(`${igdClient}.${field}`);
     for (const field of ["MACAddress","IPAddress","SignalStrength","X_RSSI","LastDataDownlinkRate","LastDataUplinkRate","Active","AuthenticationState"]) {
       CPE_SAFE_PARAMETER_PATHS.add(`${tr181Client}.${field}`);
       CPE_SAFE_PARAMETER_PATHS.add(`${igdClient}.${field}`);
@@ -933,27 +944,32 @@ const INVENTORY_RADIOS = radioProjection(CPE_SAFE_PARAMETER_PATHS);
 const CPE_DETAIL_PROJECTION = { ...identityProjection, _id: 1, _lastInform: 1, _tags: 1, "_deviceId._Manufacturer": 1, "_deviceId._ProductClass": 1, "_deviceId._SerialNumber": 1, "_deviceId._OUI": 1 };
 for (const path of CPE_SAFE_PARAMETER_PATHS) CPE_DETAIL_PROJECTION[`${path}._value`] = 1;
 for (const path of reasonPaths) CPE_DETAIL_PROJECTION[`${path}._value`] = 1;
-for (const path of [...cpuPaths, ...memoryPaths, ...temperaturePaths, ...reasonPaths]) CPE_DETAIL_PROJECTION[`${path}._timestamp`] = 1;
+for (const path of CPE_SAFE_PARAMETER_PATHS)
+  if (/\.(?:MACAddress|AssociatedDeviceMACAddress|PhysAddress|Active|Chaddr|Channel|vSinal_RX)$/.test(path)) CPE_DETAIL_PROJECTION[path+"._timestamp"]=1;
+for (const path of [...uptimePaths,...cpuPaths, ...memoryPaths, ...temperaturePaths, ...reasonPaths]) CPE_DETAIL_PROJECTION[`${path}._timestamp`] = 1;
+
+function configureOptics(enabled) {
+  opticalEnabled=enabled;
+  const path="VirtualParameters.vSinal_RX";
+  for (const projection of [CPE_DETAIL_PROJECTION,inventoryListConfig.devices.projection]) {
+    if (enabled) projection[path+"._value"]=1;
+    else delete projection[path+"._value"];
+  }
+  if (!enabled) delete CPE_DETAIL_PROJECTION[path+"._timestamp"];
+  else CPE_DETAIL_PROJECTION[path+"._timestamp"]=1;
+}
 
 function safeCpeDetails(document, collector = false) {
   const entries = leafValues(document);
   const values = entries.filter(item => CPE_SAFE_PARAMETER_PATHS.has(item.path));
   const find = (pattern) => values.find(item => pattern.test(item.path))?.value ?? null;
   const { cpu, cpuStatus } = readCpu(values, Date.now(), cpuSampleIntervalMs());
-  const numericValue = item => {
-    if (!item) return null;
-    if (typeof item.value === "number" && Number.isFinite(item.value)) return item.value;
-    if (typeof item.value === "string" && /^-?\d+(?:\.\d+)?$/.test(item.value.trim())) return Number(item.value);
-    return null;
-  };
-  const memoryTotal = numericValue(values.find(item => memoryPaths.includes(item.path) && item.path.endsWith(".Total")));
-  const memoryFree = numericValue(values.find(item => memoryPaths.includes(item.path) && /\.(?:Free|Available)$/.test(item.path)));
-  const ramUsedPercent = memoryTotal != null && memoryFree != null && memoryTotal > 0 && memoryFree >= 0 && memoryFree <= memoryTotal
-    ? Math.round(((memoryTotal - memoryFree) / memoryTotal) * 1000) / 10 : null;
-  const temperatureValues = values.filter(item => temperaturePaths.includes(item.path) && numericValue(item) != null);
-  temperatureValues.sort((a, b) => (Date.parse(b.timestamp || "") || 0) - (Date.parse(a.timestamp || "") || 0));
-  const temperatureCandidate = numericValue(temperatureValues[0]);
-  const temperatureC = temperatureCandidate != null && temperatureCandidate >= -40 && temperatureCandidate <= 150 ? temperatureCandidate : null;
+  const now=Date.now(), interval=cpuSampleIntervalMs();
+  const hardwareMetrics=readHardware(values,now,interval);
+  const {ramUsedPercent,temperatureC}=hardwareMetrics;
+  const uptime=readUptime(values);
+  const uptimeAt=sampleTime(values.find(x=>x.path===uptime.uptimeMetric?.path)?.timestamp,now);
+  if (uptime.uptimeMetric) uptime.uptimeMetric.timestamp=uptimeAt;
   const serial = document._deviceId?._SerialNumber || find(/(?:^|\.)(?:SerialNumber|Serial)(?:\.|$)/i);
   const manufacturer = document._deviceId?._Manufacturer || find(/(?:^|\.)(?:Manufacturer)(?:\.|$)/i);
   const model = document._deviceId?._ProductClass || find(/(?:^|\.)(?:ProductClass|ModelName)(?:\.|$)/i);
@@ -973,9 +989,11 @@ function safeCpeDetails(document, collector = false) {
       if (wanIp) break;
     }
   }
-  const macEntry = values.find(item => /(?:^|\.)(?:MACAddress|PhysAddress)$/i.test(item.path) && !/AssociatedDevice|Hosts\.Host/.test(item.path));
+  const macEntry = values.find(item => /(?:^|\.)(?:MACAddress|PhysAddress)$/i.test(item.path) && !/AssociatedDevice|Hosts\.Host|DHCPv4/.test(item.path));
   const tags = Array.isArray(document._tags) ? [...new Set(document._tags.filter(tag => typeof tag === "string").map(tag => tag.trim()).filter(Boolean))] : [];
-  const opticalRxDbm = opticalRx(find(/^VirtualParameters\.vSinal_RX$/));
+  const optical=opticalEnabled && values.find(item=>item.path==="VirtualParameters.vSinal_RX");
+  const opticalAt=sampleTime(optical?.timestamp,now);
+  const opticalRxDbm=opticalAt && now-Date.parse(opticalAt)<=interval*2 ? opticalRx(optical.value) : null;
   const dnsValues = values.filter(item => /(?:DNSServer\d*|\.DNSServer|\.DNSServers)$/i.test(item.path) && String(item.value || "").trim());
   const safeFields = {
     "Identity.Manufacturer": manufacturer || "",
@@ -985,53 +1003,37 @@ function safeCpeDetails(document, collector = false) {
     "Identity.Hardware": hardware || "",
     "Identity.MAC": macEntry?.value || "",
     "WAN.ExternalIPAddress": wanIp || "",
-    "Optical.RX": opticalRxDbm
+    ...(opticalEnabled?{"Optical.RX":opticalRxDbm}:{})
   };
   if (loginEntry) safeFields["Identity.Login"] = String(loginEntry.value).trim();
   if (cpu && cpuStatus === "ready") safeFields["Hardware.CPUPercent"] = cpu.value;
-  if (ramUsedPercent != null) safeFields["Hardware.RAMUsedPercent"] = ramUsedPercent;
-  if (temperatureC != null) safeFields["Hardware.TemperatureC"] = temperatureC;
+  if (ramUsedPercent != null) {safeFields["Hardware.RAMUsedPercent"]=ramUsedPercent;safeFields["Hardware.RAMReadAt"]=hardwareMetrics.ram.timestamp;}
+  if (temperatureC != null) {safeFields["Hardware.TemperatureC"]=temperatureC;safeFields["Hardware.TemperatureReadAt"]=hardwareMetrics.sensors[0].timestamp;}
   for (const item of values) {
     const category = /DNSServer/i.test(item.path) ? "DNS" : /AssociatedDevice/i.test(item.path) ? "WiFi" : /Hosts\.Host|DHCPv4\.Server\.Pool/i.test(item.path) ? "Hosts" : /WANIPConnection|WANPPPConnection|PPP\.Interface|IP\.Interface/i.test(item.path) ? "WAN" : "CPE";
     const scalar = typeof item.value === "string" || typeof item.value === "number" || typeof item.value === "boolean";
     if (scalar) safeFields[`${category}.${item.path}`] = item.value;
   }
   for (const item of dnsValues) safeFields[`DNS.${item.path}`] = item.value;
-  const wifiClients = normalizeWifiClients(safeFields);
-  const neighbors = normalizeNeighbors(safeFields);
-  const wifiChannels = normalizeWifiChannels(safeFields);
+  const local=localDevices(values,normalizeWifiClients(safeFields),now,interval);
+  const wifiChannels=normalizeWifiChannels(safeFields).map(r=>{
+    const path=r.radioIndex>100 ? `InternetGatewayDevice.LANDevice.1.WLANConfiguration.${r.radioIndex-100}.Channel` : `Device.WiFi.Radio.${r.radioIndex}.Channel`;
+    return {...r,observedAt:sampleTime(values.find(x=>x.path===path)?.timestamp,now)};
+  });
   const wifiSiteSurvey = normalizeSiteSurvey(safeFields);
   return {
     id: serial || null, genieacsId: String(document._id),
     manufacturer, model, serial,
     firmware, hardware,
-    mac: macEntry?.value || null, macPath: macEntry?.path || null, tags, opticalRxDbm,
+    opticalEnabled, opticalAt, mac: macEntry?.value || null, macPath: macEntry?.path || null, tags, opticalRxDbm,
     login: loginEntry ? { type: /WANPPPConnection|PPP\.Interface/i.test(loginEntry.path) ? "pppoe" : "unknown", value: String(loginEntry.value).trim(), path: loginEntry.path } : null,
     wanIp,
     dns: dnsValues.map(item => ({ path: item.path, value: item.value })),
-    ...readUptime(values),
+    uptime:uptime.uptimeMetric?.seconds ?? null, uptimeMetric:uptime.uptimeMetric, uptimeAt,
     lastInform: document._lastInform ? new Date(document._lastInform).toISOString() : null,
     ...(collector === true ? { reasons: entries.filter(item => reasonPaths.includes(item.path)) } : {}),
-    cpu, cpuStatus, ramUsedPercent, temperatureC, fields: safeFields, wifiClients, neighbors, wifiChannels, wifiSiteSurvey
+    cpu, cpuStatus, ...hardwareMetrics, fields: safeFields, ...local, wifiChannels, wifiSiteSurvey
   };
-}
-
-function normalizeNeighbors(fields) {
-  const neighbors = new Map();
-  for (const [path, value] of Object.entries(fields)) {
-    const match = path.match(/^Hosts\.(.*(?:Hosts\.Host|DHCPv4\.Server\.Pool\.\d+\.Client)\.(\d+)\.(PhysAddress|MACAddress|Chaddr|IPAddress|HostName|Hostname|InterfaceType))$/);
-    if (!match) continue;
-    const [, fullPath, index, field] = match;
-    const source = fullPath.startsWith("Device.") ? "tr181_hosts" : fullPath.startsWith("InternetGatewayDevice.") ? "tr098_hosts" : "dhcp_client";
-    const key = `${source}:${index}`;
-    if (!neighbors.has(key)) neighbors.set(key, { source, mac: "", ip: null, hostname: null, interfaceType: null });
-    const item = neighbors.get(key);
-    if (["PhysAddress","MACAddress","Chaddr"].includes(field)) item.mac = String(value);
-    if (field === "IPAddress") item.ip = String(value);
-    if (["HostName","Hostname"].includes(field)) item.hostname = String(value);
-    if (field === "InterfaceType") item.interfaceType = String(value);
-  }
-  return [...neighbors.values()].filter(item => item.mac);
 }
 
 function collectCpeCpuSnapshots() { return withInventoryLock(runCollector) }
@@ -1058,13 +1060,13 @@ async function runCollector() {
     collect: async (document, serial) => {
       const detail = safeCpeDetails(document, true);
       const lastInformMs = detail.lastInform ? new Date(detail.lastInform).getTime() : NaN;
-      const online = Number.isFinite(lastInformMs) ? Date.now() - lastInformMs <= CPE_ONLINE_MINUTES * 60000 : null;
+      const online = Number.isFinite(lastInformMs) && lastInformMs<=Date.now() ? Date.now() - lastInformMs <= CPE_ONLINE_MINUTES * 60000 : null;
       await captureCpeSnapshot({
         sn: serial, genieacsId: detail.genieacsId, manufacturer: detail.manufacturer, model: detail.model,
         firmware: detail.firmware, hardware: detail.hardware, mac: detail.mac, macPath: detail.macPath,
         login: detail.login, wanIp: detail.wanIp, lastInform: detail.lastInform, online, uptime: detail.uptimeMetric,
-        reasons: detail.reasons, fields: detail.fields, wifiClients: detail.wifiClients, neighbors: detail.neighbors,
-        wifiChannels: detail.wifiChannels, wifiSiteSurvey: detail.wifiSiteSurvey
+        reasons: detail.reasons, fields: detail.fields, wifiClients: detail.wifiClients.filter(x=>x.recentlyObserved), neighbors: detail.neighbors.filter(x=>x.active!==false && x.recentlyObserved),
+        wifiChannels: detail.wifiChannels.filter(x=>x.observedAt && Date.now()-Date.parse(x.observedAt)<=staleAfterMs), wifiSiteSurvey: detail.wifiSiteSurvey
       });
       snapshotCount++;
       await recordTraffic(serial, trafficSamples(document, Date.now(), staleAfterMs), detail.uptimeMetric);
@@ -1072,8 +1074,7 @@ async function runCollector() {
         cpuSkipped[detail.cpuStatus]++;
         return;
       }
-      await recordCpuSample(serial, detail.cpu);
-      sampled++;
+      if (await recordCpuSample(serial, detail.cpu)) sampled++;
     },
     markMissing: (seen, context) => markCpesMissingFromInventory(seen, context.duplicateSerials),
     cleanup: () => purgeOldHistoryData(),
@@ -1119,14 +1120,19 @@ app.get("/analytics/api/cpes/:id", async (request, reply) => {
       : [[], null, []];
     const technical = request.analyticsSession.role==="admin" || ["gerencia","redes"].includes(await requestDeviceProfile(request));
     const commercial = technical ? classifier(await readCatalog(postgresClient()))(identity(result.document)) : undefined;
+    const fields = sanitizeSnapshotFields(cpe.fields);
+    if (!opticalEnabled) {
+      delete fields["Optical.RX"];
+      delete fields["CPE.VirtualParameters.vSinal_RX"];
+    }
     return {
-      cpe: { ...cpe, ...stored, commercial, genieacsId: undefined, wifiScore: calculateWifiScore(cpe), id: sn, serial: sn },
-      cpuHistory: (samples || []).map(sample => ({
-        timestamp: new Date(sample.collectedAt).toISOString(), value: Number(sample.value), path: sample.parameterPath,
-        ram: sample.ram, temperature: sample.temperature, rxDbm: sample.rxDbm, rssi: sample.rssi,
+      cpe: { ...stored, ...cpe, fields, commercial, genieacsId: undefined, wifiScore: calculateWifiScore(cpe), id: sn, serial: sn },
+      cpuHistory: [...new Map((samples || []).map(s=>[String(s.parameterTimestamp||s.collectedAt),s])).values()].map(sample => ({
+        timestamp: new Date(sample.parameterTimestamp||sample.collectedAt).toISOString(), value: Number(sample.value), path: sample.parameterPath,
+        ram: sample.ram, temperature: sample.temperature, rxDbm: opticalEnabled ? sample.rxDbm : null, rssi: sample.rssi,
         parameterTimestamp: sample.parameterTimestamp ? new Date(sample.parameterTimestamp).toISOString() : null
       })),
-      hardwareHistory,
+      hardwareHistory:opticalEnabled?hardwareHistory:hardwareHistory.map(({opticalRxDbm,...rest})=>rest),
       historyAvailable: historyAvailable(), sampleIntervalMinutes: Math.round(cpuSampleIntervalMs() / 60000), retentionDays: cpuSampleRetentionDays(),
       actionsAvailable: await allowRemoteActions(request)
     };
@@ -1187,10 +1193,12 @@ app.get("/analytics/api/cpes/:id/diagnostic", async (request, reply) => {
     const ageMinutes = Number.isFinite(lastInformMs) ? Math.max(0, Math.floor((Date.now() - lastInformMs) / 60000)) : null;
     return {
       sn, status: ageMinutes == null ? "unknown" : ageMinutes <= staleAfterMinutes ? "recent" : "stale",
-      lastInform: cpe.lastInform, ageMinutes, staleAfterMinutes, cpu: cpe.cpu, opticalRxDbm: cpe.opticalRxDbm,
+      lastInform: cpe.lastInform, ageMinutes, staleAfterMinutes, cpu: cpe.cpu, cpuStatus:cpe.cpuStatus, opticalEnabled, opticalAt:cpe.opticalAt, opticalRxDbm: cpe.opticalRxDbm,
+      ram:cpe.ram, sensors:cpe.sensors, ramUsedPercent:cpe.ramUsedPercent, temperatureC:cpe.temperatureC, uptimeAt:cpe.uptimeAt,
+      wifiChannels:cpe.wifiChannels, activeHosts:cpe.activeHosts,
       uptime: cpe.uptime, login: cpe.login?.value || null, wanIp: cpe.wanIp,
-      dnsServers: cpe.dns.map(item => item.value), wifiClientCount: cpe.wifiClients.length,
-      neighborCount: cpe.neighbors.length, generatedAt: new Date().toISOString()
+      dnsServers: cpe.dns.map(item => item.value), wifiClientCount: cpe.wifiClientCount,
+      neighborCount: cpe.neighborCount, generatedAt: new Date().toISOString()
     };
   } catch (error) {
     request.log.error(error);
@@ -1273,7 +1281,10 @@ app.get("/analytics/api/cpes/:id/logins", { preHandler: requireUniqueSerial }, a
   catch (error) { request.log.error(error); return reply.code(503).send({ error: "Não foi possível carregar o histórico de logins." }); }
 });
 
-registerClientsRoute(app, { requireUniqueSerial, getCpeNeighbors, getCpeWifiClients, getCpeWifiChannelHistory, cpuSampleIntervalMs });
+registerClientsRoute(app, { current:async sn=>{
+  const result=await findUniqueCpeBySn(sn);
+  return result.document ? safeCpeDetails(result.document) : null;
+}, requireUniqueSerial, getCpeNeighbors, getCpeWifiClients, getCpeWifiChannelHistory, cpuSampleIntervalMs });
 
 app.get("/analytics/api/cpes/:id/neighbors", { preHandler: requireUniqueSerial }, async (request, reply) => {
   const sn = String(request.params.id || "").trim().slice(0, 160);
@@ -1290,8 +1301,9 @@ app.get("/analytics/api/cpes/:id/wifi", { preHandler: requireUniqueSerial }, asy
 app.get("/analytics/api/cpes/:id/wifi-analysis", { preHandler: requireUniqueSerial }, async (request, reply) => {
   const sn = String(request.params.id || "").trim().slice(0, 160);
   try {
-    const [channels, survey] = await Promise.all([getCpeWifiChannelHistory(sn), getCpeWifiSiteSurvey(sn)]);
-    return { sn, channels, survey: survey.slice(0, 15000), surveyTruncated: survey.length > 15000,
+    const [channels, survey, device] = await Promise.all([getCpeWifiChannelHistory(sn), getCpeWifiSiteSurvey(sn),findUniqueCpeBySn(sn)]);
+    const currentChannels=device.document ? safeCpeDetails(device.document).wifiChannels : [];
+    return { sn, channels, currentChannels, survey: survey.slice(0, 15000), surveyTruncated: survey.length > 15000,
       recommendations: recommendWifiChannels(channels, survey),
       generatedAt: new Date().toISOString(), surveyDays: 7 };
   } catch (error) { request.log.error(error); return reply.code(503).send({ error: "Erro ao carregar análise de rádio." }); }
@@ -1378,7 +1390,7 @@ app.get("/analytics/api/profile/cpe-list", async (request, reply) => {
     const columns = preferences?.columns
       ? preferences.version === 2 ? preferences.columns : [...new Set([...preferences.columns, "login", "wanIp"])]
       : DEFAULT_CPE_LIST_COLUMNS;
-    return { columns };
+    return { columns, opticalEnabled };
   } catch (error) {
     request.log.error(error);
     return reply.code(503).send({ error: "Não foi possível carregar as colunas do perfil." });
@@ -1797,6 +1809,7 @@ try {
   }
   if (legacyControlClient) await legacyControlClient.close();
   if (legacyControlUri) app.log.info("Migração de dados administrativos MongoDB → PostgreSQL concluída/verificada");
+  configureOptics((await applicationSettings()).opticalEnabled);
   const collectOnce = process.argv.includes("--collect-once");
   if (collectOnce) {
     if (!historyAvailable()) throw new Error("Coleta requer histórico configurado");

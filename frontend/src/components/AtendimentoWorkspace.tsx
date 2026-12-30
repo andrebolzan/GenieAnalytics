@@ -1,3 +1,4 @@
+import { reportedValue, reportedAt, channelLabels, type ReportedTelemetry } from '../cpeDisplay'
 import { useEffect, useState, type FormEvent } from 'react';
 import {
   Activity,
@@ -24,12 +25,11 @@ interface InventoryCpe {
   lastInform?: string;
 }
 
-interface QuickDiagnostic {
+interface QuickDiagnostic extends ReportedTelemetry {
   status?: 'recent' | 'stale' | 'unknown';
   ageMinutes?: number | null;
   staleAfterMinutes?: number;
   lastInform?: string | null;
-  cpu?: { value: number; path: string } | null;
   opticalRxDbm?: number | null;
   uptime?: string | number | null;
   login?: string | null;
@@ -48,6 +48,8 @@ interface InventoryResponse {
 }
 
 interface WifiSignalClient {
+  recentlyObserved?: boolean;
+  active?: boolean | null;
   wifi?: boolean;
   connectionType?: string;
   rssi?: number | null;
@@ -84,7 +86,7 @@ function verdictFor(diagnostic: QuickDiagnostic | null) {
     };
   }
 
-  if (diagnostic.opticalRxDbm != null && diagnostic.opticalRxDbm <= -27) {
+  if (diagnostic.opticalEnabled && diagnostic.opticalRxDbm != null && diagnostic.opticalRxDbm <= -27) {
     return {
       kind: 'critical',
       title: 'RX óptico em faixa crítica',
@@ -92,7 +94,7 @@ function verdictFor(diagnostic: QuickDiagnostic | null) {
     };
   }
 
-  if (diagnostic.opticalRxDbm != null && diagnostic.opticalRxDbm <= -25) {
+  if (diagnostic.opticalEnabled && diagnostic.opticalRxDbm != null && diagnostic.opticalRxDbm <= -25) {
     return {
       kind: 'attention',
       title: 'RX óptico requer atenção',
@@ -285,7 +287,7 @@ export default function AtendimentoWorkspace({ onOpenCpe, username }: Atendiment
   const serial = selectedCpe?.serial || selectedCpe?.id || '';
   const observedWifiSignals = wifiClients.flatMap(client => {
     const isWifi = client.wifi === true || /wi-?fi|wireless/i.test(client.connectionType || '');
-    return isWifi && typeof client.rssi === 'number' && Number.isFinite(client.rssi) && client.rssi >= -100 && client.rssi < 0 ? [client.rssi] : [];
+    return isWifi && client.active !== false && client.recentlyObserved !== false && typeof client.rssi === 'number' && Number.isFinite(client.rssi) && client.rssi >= -100 && client.rssi < 0 ? [client.rssi] : [];
   });
   const weakestWifiSignal = observedWifiSignals.length ? Math.min(...observedWifiSignals) : null;
 
@@ -368,35 +370,40 @@ export default function AtendimentoWorkspace({ onOpenCpe, username }: Atendiment
           </article>
 
           <div className="atendimento-steps-grid">
-            <article className="atendimento-step-card">
+            {diagnostic?.opticalEnabled && <article className="atendimento-step-card">
               <header><span className="step-number">01</span><Cable size={18} /><h3>Fibra óptica</h3></header>
               <strong>{diagnostic?.opticalRxDbm == null ? 'Sem leitura' : `${diagnostic.opticalRxDbm.toLocaleString('pt-BR', { maximumFractionDigits: 1 })} dBm`}</strong>
               <p>{diagnostic?.opticalRxDbm == null ? 'Potência óptica não informada pela CPE.' : diagnostic.opticalRxDbm <= -27 ? 'Valor em faixa crítica para a triagem.' : diagnostic.opticalRxDbm <= -25 ? 'Valor requer atenção durante a triagem.' : 'Valor reportado pela CPE, sem alerta pelo limite configurado.'}</p>
-            </article>
+            </article>}
 
             <article className="atendimento-step-card">
-              <header><span className="step-number">02</span><Router size={18} /><h3>CPE</h3></header>
+              <header><span className="step-number">{diagnostic?.opticalEnabled ? '02' : '01'}</span><Router size={18} /><h3>CPE</h3></header>
               <strong>{diagnostic?.status === 'recent' ? 'Inform recente' : diagnostic?.status === 'stale' ? 'Inform atrasado' : 'Estado desconhecido'}</strong>
               <p>{diagnostic?.lastInform ? `Último contato: ${formatInform(diagnostic.lastInform)}` : 'Horário do último contato não informado.'}</p>
-              <small>Uptime: {formatUptime(diagnostic?.uptime)}</small>
+              <small>Uptime {formatUptime(diagnostic?.uptime)} · {reportedAt(diagnostic?.uptimeAt)}</small>
+              <p>CPU {reportedValue(diagnostic?.cpu, '%')}<br />RAM {reportedValue(diagnostic?.ram, '%')}</p>
+              {diagnostic?.sensors?.map(sensor => <p key={sensor.path}>{sensor.name} {reportedValue(sensor, ' °C')}</p>)}
+              <button type="button" className="atendimento-step-link" onClick={() => onOpenCpe(serial, 'telemetry')}>Análise técnica da CPE <ExternalLink size={13} /></button>
             </article>
 
             <article className="atendimento-step-card">
-              <header><span className="step-number">03</span><Wifi size={18} /><h3>Wi-Fi</h3></header>
+              <header><span className="step-number">{diagnostic?.opticalEnabled ? '03' : '02'}</span><Wifi size={18} /><h3>Wi-Fi</h3></header>
               <strong>{diagnostic?.wifiClientCount == null ? 'Sem leitura' : `${diagnostic.wifiClientCount} cliente(s)`}</strong>
-              <p>Quantidade de clientes Wi-Fi reportada pela CPE. Não há nota de qualidade disponível nesta triagem.</p>
+              <p>Últimas associações reportadas pela CPE.</p>
+              {diagnostic?.wifiChannels?.length ? channelLabels(diagnostic.wifiChannels).map(label => <p key={label}>{label}</p>) : <p>Sem leitura de canal.</p>}
               <button type="button" className="atendimento-step-link" onClick={() => onOpenCpe(serial, 'wifi-analysis')}>Abrir Wi-Fi Analyzer <ExternalLink size={13} /></button>
             </article>
 
             <article className="atendimento-step-card">
-              <header><span className="step-number">04</span><MonitorSmartphone size={18} /><h3>Rede local</h3></header>
+              <header><span className="step-number">{diagnostic?.opticalEnabled ? '04' : '03'}</span><MonitorSmartphone size={18} /><h3>Rede local</h3></header>
               <strong>{diagnostic?.neighborCount == null ? 'Sem leitura' : `${diagnostic.neighborCount} host(s)`}</strong>
-              <p>Hosts observados pela CPE. O dado depende do último estado coletado pelo GenieACS.</p>
+              <p>{diagnostic?.activeHosts == null ? 'Atividade não informada' : `${diagnostic.activeHosts} ativo(s) na última leitura`}</p>
+              <button type="button" className="atendimento-step-link" onClick={() => onOpenCpe(serial, 'local-network')}>Ver rede local <ExternalLink size={13} /></button>
             </article>
           </div>
 
           <footer className="atendimento-home-footer">
-            <span><Clock3 size={15} /> Dados referentes ao último Inform recebido pelo GenieACS.</span>
+            <span><Clock3 size={15} /> Últimos valores recebidos pelo GenieACS. Cada parâmetro pode ter um horário diferente.</span>
           </footer>
           <aside className={`atendimento-repeater-alert ${weakestWifiSignal != null && weakestWifiSignal <= -71 ? 'weak' : ''}`} role="status">
             {weakestWifiSignal != null && weakestWifiSignal <= -71 ? <AlertTriangle size={17} aria-hidden="true" /> : <Wifi size={17} aria-hidden="true" />}

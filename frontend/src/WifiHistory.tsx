@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { validSignal } from './cpeDisplay'
+import { validSignal, type ReportedChannel } from './cpeDisplay'
 import './WifiHistory.css'
 
 export type Channel = {
@@ -16,6 +16,7 @@ export type ChannelRecommendation = {
   status: 'recommended' | 'current-best' | 'no-alternative' | 'no-survey' | 'stale-radio'
 }
 export type Analysis = {
+  currentChannels?: ReportedChannel[]
   channels: Channel[]; survey: Neighbor[]; recommendations?: ChannelRecommendation[]
   generatedAt?: string; surveyTruncated?: boolean
 }

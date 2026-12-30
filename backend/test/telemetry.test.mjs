@@ -53,3 +53,43 @@ test("mantém DNS TR-181 no diff sem abrir exceção para senhas", () => {
   const key = "DNS.Device.DNS.Client.Server.1.DNSServer";
   assert.deepEqual(sanitizeSnapshotFields({[key]:"192.0.2.1","DNS.Device.DNS.Client.Password":"x","CPE.Auth.Token":"x"}),{[key]:"192.0.2.1"});
 });
+
+import { localDevices, readHardware } from "../src/telemetry.mjs";
+import { normalizeWifiClients } from "../src/wifi-score.mjs";
+
+test("TR-098 separa hosts inativos, associações zero e ausência de leitura", () => {
+  const now = Date.now(), root = "InternetGatewayDevice.LANDevice.1.";
+  const host = root+"Hosts.Host.1.", wlan = root+"WLANConfiguration.5.";
+  const leaf = (path,value) => ({path,value,timestamp:new Date(now)});
+  const rows = [leaf(host+"MACAddress","02:00:00:00:00:01"),leaf(host+"Active",false),
+    leaf(host+"Layer2Interface",wlan),leaf(host+"X_HW_RSSI",0)];
+  const read = (...extra) => localDevices([...rows,...extra],[],now,60000);
+  assert.equal(read().neighborCount,1);
+  assert.equal(read().activeHosts,0);
+  assert.equal(read().wifiClientCount,null);
+  assert.equal(read(leaf(wlan+"TotalAssociations",0)).wifiClientCount,0);
+  assert.equal(read(leaf(host+"Active",true)).wifiClients[0].rssi,null);
+  const client="WiFi."+wlan+"AssociatedDevice.1.";
+  const clients=normalizeWifiClients({[client+"AssociatedDeviceMACAddress"]:rows[0].value,[client+"X_HW_RSSI"]:-61});
+  assert.equal(clients[0].rssi,-61);
+  assert.equal(localDevices(rows,clients,now,60000).wifiClientCount,1);
+  const fields = Object.fromEntries([1,4,5,8].map(i=>["CPE."+root+"WLANConfiguration."+i+".Channel",i<5?4:149]));
+  assert.deepEqual([...new Set(normalizeWifiChannels(fields).map(c=>c.channel))],[4,149]);
+});
+
+test("TR-098 prioriza CPU padrão e distingue sensores, RAM e amostras antigas", () => {
+  const now=Date.now(), rows=Object.entries({
+    X_HW_CpuUsed:7,"ProcessStatus.CPUUsage":25,"MemoryStatus.Total":262144,"MemoryStatus.Free":96993,
+    "TemperatureStatus.TemperatureSensor.1.Name":"OPTIC","TemperatureStatus.TemperatureSensor.1.Value":54,
+    "TemperatureStatus.TemperatureSensor.2.Name":"CPU","TemperatureStatus.TemperatureSensor.2.Value":78
+  }).map(([field,value])=>({path:"InternetGatewayDevice.DeviceInfo."+field,value,timestamp:new Date(now)}));
+  assert.equal(readCpu(rows,now,60000).cpu.value,25);
+  const metrics=readHardware(rows,now,60000);
+  assert.equal(metrics.ramUsedPercent,63);
+  assert.equal(metrics.temperatureC,78);
+  assert.equal(metrics.sensors[1].name,"OPTIC");
+  const stale=readHardware(rows,now+120001,60000);
+  assert.equal(stale.temperatureC,null);
+  assert.equal(stale.ramUsedPercent,null);
+  assert.equal(stale.ram.value,63);
+});

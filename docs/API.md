@@ -189,3 +189,9 @@ O serviço de CEP recebe somente o CEP no caminho. O retorno deve incluir o mesm
 3. Revisar os registros antes de confirmar. A prévia em memória vale cinco minutos, pertence ao administrador e à conexão consultada e é substituída pela prévia seguinte. Em múltiplas instâncias, as duas requisições precisam chegar ao mesmo processo.
 4. POST /analytics/api/admin/locations/apply recebe apenas o token devolvido na prévia. O servidor revalida o vínculo, usa o SN como device_id e grava as linhas prontas em uma transação. Alterações concorrentes no destino invalidam o lote.
 5. Em Pendentes de posição, selecione a CPE, complete o endereço e clique no mapa. Salvar troca a origem para manual e impede que a próxima importação sobrescreva o ponto. Confirme também as posições aproximadas. A origem e o autor da última gravação não substituem a trilha de auditoria.
+
+## Leituras da CPE
+
+`GET cpes/:id` e `GET cpes/:id/diagnostic` retornam `cpu`, `ram`, `sensors`, `uptime` em segundos, `uptimeAt` e `wifiChannels`. Cada leitura inclui o horário disponível no GenieACS. `neighborCount` conta hosts identificados, `activeHosts` indica os ativos e `wifiClientCount` usa clientes observados ou o contador de associações. `null` indica ausência de leitura. `GET cpes/:id/clients` informa `active`, `lastSeen` e `recentlyObserved`. `GET cpes/:id/wifi-analysis` separa `currentChannels`, `channels` históricos e `survey`.
+
+`PUT admin/settings` aceita `opticalEnabled` booleano, inicialmente falso. A omissão preserva a configuração.

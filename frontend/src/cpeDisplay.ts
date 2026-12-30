@@ -32,3 +32,32 @@ export function scoreText(value?: number | null, status?: keyof typeof scoreLabe
   if (!Number.isFinite(value) || status === 'unavailable') return 'Indisponível'
   return status ? `${value}/100 · ${scoreLabels[status]}` : `${value}/100`
 }
+
+type Reading = { value: number; path: string; timestamp?: string | null }
+export type ReportedChannel = { radioIndex: number; channel: number; observedAt: string | null; isAuto?: boolean | null }
+export type ReportedTelemetry = {
+  opticalEnabled?: boolean
+  uptimeAt?: string | null
+  cpu?: Reading | null
+  ram?: Reading | null
+  sensors?: (Reading & { name: string })[]
+  activeHosts?: number | null
+  wifiChannels?: ReportedChannel[]
+}
+
+export function reportedValue(reading: Reading | null | undefined, unit: string) {
+  if (!reading) return 'Sem leitura'
+  return `${reading.value.toLocaleString('pt-BR')}${unit} · ${reportedAt(reading.timestamp)}`
+}
+
+export function reportedAt(timestamp?: string | null) {
+  return timestamp ? new Date(timestamp).toLocaleString('pt-BR') : 'sem horário de origem'
+}
+
+export function channelLabels(rows: ReportedChannel[] = []) {
+  const labels = rows.map(row => {
+    const mode = row.isAuto == null ? '' : row.isAuto ? ' automático' : ' manual'
+    return `Canal ${row.channel}${mode} · ${reportedAt(row.observedAt)}`
+  })
+  return [...new Set(labels)]
+}

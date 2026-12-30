@@ -1,5 +1,11 @@
 # Alterações
 
+## 0.21.0-rc.6
+
+- Rede local e diagnóstico distinguem atividade dos hosts, associações Wi-Fi, contagem zero e ausência de leitura em TR-098 e TR-181.
+- Ficha e Atendimento exibem canais, uptime, CPU, RAM e sensores com hora de origem. O Wi-Fi Analyzer separa canais próprios de redes vizinhas.
+- Coleta evita repetir a mesma amostra de CPU. Sinal óptico RX opcional, desativado por padrão. Sem migração de banco.
+
 ## 0.21.0-rc.5
 
 - Painel Executivo unificado com população avaliada, cobertura, rankings, recorrência e geografia conforme ACL.

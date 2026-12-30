@@ -3,7 +3,9 @@ export const validRssi = value => Number.isFinite(value) && value >= -100 && val
 export function normalizeWifiClients(fields) {
   const clients = new Map();
   for (const [path, value] of Object.entries(fields ?? {})) {
-    const match = path.match(/^WiFi\.(.*AssociatedDevice\.(\d+)\.(Active|MACAddress|IPAddress|SignalStrength|X_RSSI|LastDataDownlinkRate|LastDataUplinkRate))$/);
+    const canonical = path.replace(/\.AssociatedDeviceMACAddress$/, ".MACAddress")
+      .replace(/\.AssociatedDeviceIPAddress$/, ".IPAddress").replace(/\.X_HW_RSSI$/, ".X_RSSI");
+    const match = canonical.match(/^WiFi\.(.*AssociatedDevice\.(\d+)\.(Active|MACAddress|IPAddress|SignalStrength|X_RSSI|LastDataDownlinkRate|LastDataUplinkRate))$/);
     if (!match) continue;
     const [, fullPath, , field] = match;
     const apMatch = fullPath.match(/(?:AccessPoint|WLANConfiguration)\.(\d+)\.AssociatedDevice/);

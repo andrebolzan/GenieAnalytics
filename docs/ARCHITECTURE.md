@@ -68,3 +68,7 @@ A confirmação valida revisão e impacto, serializa alterações em transação
 O esquema é inicializado em `backend/src/history.mjs`. A migração de controle e as permissões ficam em `control.mjs`. Preserve a chave de configuração junto com as conexões cifradas. A migração histórica de eventos de login em `backend/scripts` é manual e não faz parte da instalação.
 
 O [catálogo de parâmetros](cpe-mappings.json) está vazio. Registre somente caminhos TR-069 observados para a combinação exata de fabricante, modelo e firmware, com evidência e data de homologação. Não deduza parâmetros a partir de outra CPE.
+
+## Origem da telemetria
+
+A projeção de leitura usa folhas TR-098 e TR-181. A rede local cruza Hosts e AssociatedDevice pelo MAC. A análise separa canais configurados de varreduras vizinhas. CPU, RAM e sensores usam o horário do parâmetro e uma janela de dois intervalos para leituras recentes. A coleta evita duplicar CPU pelo identificador, caminho e horário. Os snapshots preservam os horários de RAM e temperatura sem mudança de esquema. A leitura de `VirtualParameters.vSinal_RX` depende da opção administrativa.

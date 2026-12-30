@@ -11,7 +11,9 @@ export function opticalRx(input) {
 export function radioProjection(paths) {
   const projection = { _id: 1, "_deviceId._SerialNumber": 1 };
   for (const path of paths) {
-    if (/\.AssociatedDevice\.\d+\.(Active|MACAddress|SignalStrength|X_RSSI)$/.test(path) ||
+    if (/\.AssociatedDevice\.\d+\.(Active|MACAddress|AssociatedDeviceMACAddress|SignalStrength|X_RSSI|X_HW_RSSI)$/.test(path) ||
+        /\.(TotalAssociations|AssociatedDeviceNumberOfEntries)$/.test(path) ||
+        /\.Hosts\.Host\.\d+\.(Active|MACAddress|PhysAddress|InterfaceType|Layer2Interface|X_HW_RSSI)$/.test(path) ||
         /\.(Radio|WLANConfiguration)\.\d+\.Channel$/.test(path) ||
         /\.NeighboringWiFiDiagnostic\.Result\.\d+\.(BSSID|Channel)$/.test(path)) {
       projection[path + "._value"] = 1;

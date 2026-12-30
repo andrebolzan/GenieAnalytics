@@ -18,7 +18,9 @@ Inventário, ficha e relatórios conservam os dados técnicos originais. O firmw
 
 Administradores e Redes podem pesquisar tarefas e falhas por equipamento, consultar parâmetros sanitizados e acompanhar a fila e o histórico na aba **Operações** da ficha. A confirmação abrange até cinco itens da mesma ação. Cancelar remove uma tarefa pendente. Reprocessar libera uma tarefa com falha para o próximo contato. Limpar uma falha também pode excluir a tarefa vinculada.
 
-A candidata 0.21.0-rc.5 registra cada tentativa no PostgreSQL antes do envio pela NBI. A atualização usa as migrações aditivas `nbi-operations-v1` e `equipment-catalog-v1`. QA usa dados sintéticos e bloqueia comandos reais. Um resultado indeterminado exige conferência no GenieACS antes de repetir a operação.
+A ficha e o diagnóstico rápido mostram hosts LAN, canais Wi-Fi e leituras de hardware com horário de origem. O sinal óptico RX vem desativado e pode ser habilitado nas configurações da Administração.
+
+A candidata 0.21.0-rc.6 registra cada tentativa no PostgreSQL antes do envio pela NBI. A atualização usa as migrações aditivas `nbi-operations-v1` e `equipment-catalog-v1`. QA usa dados sintéticos e bloqueia comandos reais. Um resultado indeterminado exige conferência no GenieACS antes de repetir a operação.
 
 ## Execução local
 
@@ -41,4 +43,4 @@ Execute `sh test/qa.sh` para validar QA. A suíte utiliza containers temporário
 - [Pendências de homologação](docs/ROADMAP.md)
 - [Mudanças](CHANGELOG.md) e [regras do repositório](AGENTS.md)
 
-A única branch de trabalho é `main`. O instalador é exclusivo de PRD. A versão candidata é 0.21.0-rc.5. Use o hash Git para identificar o código exato.
+A única branch de trabalho é `main`. O instalador é exclusivo de PRD. A versão candidata é 0.21.0-rc.6. Use o hash Git para identificar o código exato.

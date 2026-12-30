@@ -62,6 +62,7 @@ test('Rede local mostra sinal recente somente nos clientes Wi-Fi', async () => {
   }))
   assert.doesNotMatch(render({ wifi: false }), /-66 dBm/)
   assert.doesNotMatch(render({ recentlyObserved: false }), /-66 dBm/)
+  assert.doesNotMatch(render({ active: false }), /-66 dBm/)
   assert.match(render({}), /-66 dBm/)
 })
 

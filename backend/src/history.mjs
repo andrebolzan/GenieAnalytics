@@ -124,9 +124,13 @@ export async function recordCpuSample(deviceId, metric) {
   if (!sql || !metric) return;
   const cleanDeviceId = sanitizeMongoValue(deviceId);
   const cleanMetric = sanitizeMongoValue(metric);
-  await sql`
+  const inserted=await sql`
     INSERT INTO cpe_cpu_samples (device_id,value,parameter_path,parameter_timestamp,collected_at)
-    VALUES (${cleanDeviceId},${cleanMetric.value},${cleanMetric.path},${cleanMetric.timestamp},NOW())`;
+    SELECT ${cleanDeviceId},${cleanMetric.value},${cleanMetric.path},${cleanMetric.timestamp},NOW()
+    WHERE NOT EXISTS (SELECT 1 FROM cpe_cpu_samples WHERE device_id=${cleanDeviceId}
+      AND parameter_path=${cleanMetric.path} AND parameter_timestamp=${cleanMetric.timestamp}
+      AND collected_at>=NOW()-interval '1 day') RETURNING id`;
+  return inserted.length>0;
 }
 
 export async function getCpuSamples(deviceId, hours = 720) {
@@ -248,7 +252,7 @@ export async function captureCpeSnapshot(input) {
       const before = previous.current_fields || {};
       const paths = new Set([...Object.keys(before), ...Object.keys(safeFields)]);
       for (const path of paths) {
-        if (!isSnapshotPathAllowed(path)) continue;
+        if (!isSnapshotPathAllowed(path) || path.startsWith("Hardware.")) continue;
         const oldValue = Object.hasOwn(before, path) ? before[path] : null;
         const newValue = Object.hasOwn(safeFields, path) ? safeFields[path] : null;
         if (JSON.stringify(oldValue) === JSON.stringify(newValue)) continue;
@@ -261,17 +265,19 @@ export async function captureCpeSnapshot(input) {
       }
     }
     const uptimeSeconds = uptime?.seconds;
-    if (canSampleUptime(online, lastInformAt, observedAt, uptime, cpuSampleIntervalMs() * 2)) {
+    const measuredAt=uptime && Object.hasOwn(uptime,"timestamp") ? (uptime.timestamp ? new Date(uptime.timestamp) : null) : observedAt;
+    if (measuredAt && measuredAt<=observedAt && observedAt-measuredAt<=cpuSampleIntervalMs()*2 &&
+        canSampleUptime(online, lastInformAt, observedAt, uptime, cpuSampleIntervalMs() * 2)) {
       const uptimeRows = await tx`SELECT uptime_seconds AS "uptimeSeconds",parameter_path AS "parameterPath",sampled_at AS "sampledAt" FROM cpe_uptime_state WHERE sn=${sn} FOR UPDATE`;
       const lastUptime = uptimeRows[0];
-      const droppedSeconds = rebootDrop(lastUptime, uptime, observedAt, cpuSampleIntervalMs() * 3);
+      const droppedSeconds = rebootDrop(lastUptime, uptime, measuredAt, cpuSampleIntervalMs() * 3);
       if (droppedSeconds !== null) {
         await tx`INSERT INTO cpe_reboot_events (sn,detected_at,previous_uptime_seconds,uptime_seconds,dropped_seconds,parameter_path,reported_reason)
-          VALUES (${sn},${observedAt},${Number(lastUptime.uptimeSeconds)},${uptimeSeconds},${droppedSeconds},${uptime.path},${reportedReason(reasons, lastUptime.sampledAt, observedAt)})`;
+          VALUES (${sn},${measuredAt},${Number(lastUptime.uptimeSeconds)},${uptimeSeconds},${droppedSeconds},${uptime.path},${reportedReason(reasons, lastUptime.sampledAt, measuredAt)})`;
       }
       await tx`INSERT INTO cpe_uptime_state (sn,uptime_seconds,parameter_path,sampled_at)
-        VALUES (${sn},${uptimeSeconds},${uptime.path},${observedAt})
-        ON CONFLICT (sn) DO UPDATE SET uptime_seconds=EXCLUDED.uptime_seconds,parameter_path=EXCLUDED.parameter_path,sampled_at=EXCLUDED.sampled_at`;
+        VALUES (${sn},${uptimeSeconds},${uptime.path},${measuredAt})
+        ON CONFLICT (sn) DO UPDATE SET uptime_seconds=EXCLUDED.uptime_seconds,parameter_path=EXCLUDED.parameter_path,sampled_at=EXCLUDED.sampled_at WHERE EXCLUDED.sampled_at>cpe_uptime_state.sampled_at`;
     }
     await tx`INSERT INTO cpe_current_state (sn,genieacs_id,manufacturer,model,firmware,hardware,mac,login_value,login_path,wan_ip,last_inform,online,in_inventory,current_fields,observed_at)
       VALUES (${sn},${genieacsId},${manufacturer || null},${model || null},${firmware || null},${hardware || null},${mac || null},${login?.value || null},${login?.path || null},${wanIp || null},${lastInformAt},${online},TRUE,${tx.json(safeFields)},${observedAt})
@@ -292,30 +298,32 @@ export async function captureCpeSnapshot(input) {
     for (const item of wifiFresh ? wifiRows(wifiClients) : []) {
       if (!item.mac) continue;
       await tx`INSERT INTO cpe_wifi_clients (sn,access_point,client_mac,ip_address,rssi,downlink_rate,uplink_rate,first_seen,last_seen)
-        VALUES (${sn},${item.accessPoint || "desconhecido"},${item.mac},${item.ip || null},${validRssi(item.rssi) ? item.rssi : null},${Number.isFinite(item.downlinkRate) ? item.downlinkRate : null},${Number.isFinite(item.uplinkRate) ? item.uplinkRate : null},${observedAt},${observedAt})
+        VALUES (${sn},${item.accessPoint || "desconhecido"},${item.mac},${item.ip || null},${validRssi(item.rssi) ? item.rssi : null},${Number.isFinite(item.downlinkRate) ? item.downlinkRate : null},${Number.isFinite(item.uplinkRate) ? item.uplinkRate : null},${item.lastSeen || observedAt},${item.lastSeen || observedAt})
         ON CONFLICT (sn,access_point,client_mac) DO UPDATE SET ip_address=EXCLUDED.ip_address,rssi=EXCLUDED.rssi,downlink_rate=EXCLUDED.downlink_rate,uplink_rate=EXCLUDED.uplink_rate,last_seen=EXCLUDED.last_seen`;
     }
     for (const item of wifiRows(neighbors)) {
       if (!item.mac) continue;
       await tx`INSERT INTO cpe_neighbors (sn,source,neighbor_mac,ip_address,hostname,interface_type,first_seen,last_seen)
-        VALUES (${sn},${item.source},${item.mac},${item.ip || null},${item.hostname || null},${item.interfaceType || null},${observedAt},${observedAt})
+        VALUES (${sn},${item.source},${item.mac},${item.ip || null},${item.hostname || null},${item.interfaceType || null},${item.lastSeen || observedAt},${item.lastSeen || observedAt})
         ON CONFLICT (sn,source,neighbor_mac) DO UPDATE SET ip_address=EXCLUDED.ip_address,hostname=EXCLUDED.hostname,interface_type=EXCLUDED.interface_type,last_seen=EXCLUDED.last_seen`;
     }
     // Uma CPE offline pode manter os mesmos parâmetros no Mongo por dias.
     if (online === false) return;
     for (const channel of wifiRows(wifiChannels)) {
+      const seen=channel.observedAt ? new Date(channel.observedAt) : observedAt;
       if (!Number.isInteger(channel.radioIndex) || !Number.isInteger(channel.channel) || channel.channel <= 0) continue;
       const [prev] = await tx`SELECT id,channel,bandwidth,is_auto,COALESCE(last_seen,changed_at) AS seen
         FROM cpe_wifi_channel_history WHERE sn=${sn} AND radio_index=${channel.radioIndex}
         ORDER BY changed_at DESC,id DESC LIMIT 1`;
+      if (prev && seen<=new Date(prev.seen)) continue;
       // Uma lacuna longa interrompe o intervalo. Não supor uso enquanto a CPE estava ausente.
       if (prev && prev.channel === channel.channel && prev.bandwidth === (channel.bandwidth ?? null)
           && prev.is_auto === (channel.isAuto ?? null)
-          && observedAt >= new Date(prev.seen) && observedAt - new Date(prev.seen) <= 2 * cpuSampleIntervalMs()) {
-        await tx`UPDATE cpe_wifi_channel_history SET last_seen=${observedAt} WHERE id=${prev.id}`;
+          && seen - new Date(prev.seen) <= 2 * cpuSampleIntervalMs()) {
+        await tx`UPDATE cpe_wifi_channel_history SET last_seen=${seen} WHERE id=${prev.id}`;
       } else {
         await tx`INSERT INTO cpe_wifi_channel_history (sn,radio_index,channel,bandwidth,is_auto,is_dfs,changed_at,last_seen)
-          VALUES (${sn},${channel.radioIndex},${channel.channel},${channel.bandwidth ?? null},${channel.isAuto ?? null},${channel.isDfs ?? null},${observedAt},${observedAt})`;
+          VALUES (${sn},${channel.radioIndex},${channel.channel},${channel.bandwidth ?? null},${channel.isAuto ?? null},${channel.isDfs ?? null},${seen},${seen})`;
       }
     }
     for (const sample of wifiRows(wifiSiteSurvey)) {
@@ -532,6 +540,7 @@ export async function getCpeHardwareHistory(sn, hours = 24) {
   return rows.map(row => ({
     timestamp: new Date(row.timestamp).toISOString(),
     cpuPercent: metric(row.fields, "Hardware.CPUPercent"),
+    ramAt: row.fields["Hardware.RAMReadAt"] || null, temperatureAt:row.fields["Hardware.TemperatureReadAt"] || null,
     ramUsedPercent: metric(row.fields, "Hardware.RAMUsedPercent"),
     temperatureC: metric(row.fields, "Hardware.TemperatureC"),
     opticalRxDbm: metric(row.fields, "Optical.RX")
