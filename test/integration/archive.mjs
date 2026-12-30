@@ -38,7 +38,7 @@ const server=pathToFileURL(folder+'/backend/src/server.mjs').href
 registerHooks({
  resolve(id,ctx,next){
     if(id==='postgres')return {url:'data:text/javascript,export default ()=>globalThis.pgtest',shortCircuit:true}
-    if(id==='mongodb')return {url:'data:text/javascript,export class MongoClient {connect(){} db(){return globalThis.fakeDb} async close(){}}',shortCircuit:true}
+    if(id==='mongodb' && ctx.parentURL===server)return {url:'data:text/javascript,export class MongoClient {connect(){} db(){return globalThis.fakeDb} async close(){}}',shortCircuit:true}
     return next(id,ctx)
  },
  load(url,ctx,next){

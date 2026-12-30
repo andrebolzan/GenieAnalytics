@@ -105,7 +105,7 @@ fingerprint() {
     sql <<'SQL'
 SELECT md5(string_agg(u::text,',' ORDER BY username)) FROM app_users u;
 SELECT md5(string_agg(a::text,',' ORDER BY username)) FROM app_acl a;
-SELECT md5(string_agg(m::text,',' ORDER BY migration_key)) FROM app_migrations m;
+SELECT md5(string_agg(m::text,',' ORDER BY migration_key)) FROM app_migrations m WHERE migration_key <> 'nbi-operations-v1';
 SELECT value FROM cpe_cpu_samples WHERE device_id='fixture';
 SQL
 }
@@ -176,7 +176,12 @@ new_id=$(docker inspect -f '{{.Id}}' "$project-analytics-1")
 "$cli" update
 [[ $new_id == "$(docker inspect -f '{{.Id}}' "$project-analytics-1")" ]]
 echo 'OK atualização, reexecução e preservação do banco, dados, ACL e credenciais'
+[[ $(sql -c "SELECT count(*) FROM app_migrations WHERE migration_key='nbi-operations-v1'") == 1 ]]
+sql -c "INSERT INTO nbi_operations(id,sn,device_id,command,username,role,profile,auth_source,target,status)
+    VALUES ('fixture','synthetic','synthetic','reboot','fixture','admin','gerencia','analytics','reboot','unknown')"
 "$app/install.sh" rollback
+[[ $(sql -c "SELECT status FROM nbi_operations WHERE id='fixture'") == unknown ]]
+echo 'OK migração incremental e preservação da auditoria após rollback'
 "$app/install.sh" status
 [[ $old_images == "$(docker inspect -f '{{.Image}}' "$project-analytics-1" "$project-frontend-1")" && $before == "$(fingerprint)" ]]
 echo 'OK rollback manual, mesmas imagens e dados'

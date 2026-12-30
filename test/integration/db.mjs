@@ -139,5 +139,115 @@ if(process.argv.includes('--load')){
   console.log('OK importação HTTP, controle de lote, preservação manual e reversão transacional')
 }
 
+{
+  const {migrateNbi,checkPending,operationHistory,recordOperation}=await import('../../backend/src/nbi-audit.mjs')
+  const {registerNbi}=await import('../../backend/src/nbi-routes.mjs')
+  const {default:Fastify}=await import('../../backend/node_modules/fastify/fastify.js')
+  const sql=h.postgresClient()
+  await migrateNbi(sql)
+  await migrateNbi(sql)
+  const api=Fastify()
+  const device='qa-device',taskId='a'.repeat(24),faultId=device+':task_'+taskId
+  const task={_id:taskId,device,name:'reboot',timestamp:new Date(),parameterValues:[['Device.Password','never-store']]}
+  const fault={_id:faultId,code:'cwmp.9005',timestamp:new Date()}
+  let faulted=false,missing=false,timeout=false,postCount=0,observations=0
+  const source={collection:kind=>({
+    find:()=>({limit:()=>({toArray:async()=>[{_id:device}]})}),
+    countDocuments:async()=>1,
+    aggregate:()=>({toArray:async()=>{
+      const tasks=kind==='tasks'
+      const row={...(tasks?task:fault),identity:{_SerialNumber:sn},key:tasks?taskId:faultId,
+        deviceId:device,related:tasks?(faulted?[fault]:[]):[task]}
+      return [{items:missing?[]:[row],total:[{count:1}]}]
+    }})
+  })}
+  api.addHook('preHandler',async req=>{
+    req.analyticsSession={username:'operator',role:req.headers.role||'viewer',authSource:'analytics'}
+  })
+  const send=async (url,opts)=>{
+    postCount++
+    const [sent]=await sql`SELECT * FROM nbi_operations WHERE status='sent'`
+    assert.ok(sent && sent.sent_at && sent.requested_at)
+    observations++
+    if(timeout)throw new DOMException('never-store','TimeoutError')
+    if(opts.method==='DELETE'||url.pathname.endsWith('/retry'))return new Response(null,{status:200})
+    return Response.json({_id:taskId,token:'never-store'},{status:202})
+  }
+  registerNbi(api,{db:()=>source,sql:()=>sql,profileFor:req=>req.headers.profile||'redes',mode:'production',baseFor:()=>new URL('http://nbi.invalid'),send})
+  const call=async(path,code,payload,headers={})=>{
+    const response=await api.inject({method:payload?'POST':'GET',url:'/analytics/api/'+path,payload,headers})
+    assert.equal(response.statusCode,code,response.body)
+    assert.doesNotMatch(response.body,/never-store/)
+    return response.json()
+  }
+  const start='cpes/'+sn+'/actions/reboot'
+  const body={operationId:'1'.repeat(32),confirm:'reboot'}
+  for(const profile of ['atendimento','gerencia']){
+    await call(start,403,body,{profile})
+    await call('inventory/tasks',403,null,{profile})
+    await call('cpes/'+sn+'/operations',403,null,{profile})
+    await call('inventory/faults/actions/clear',403,body,{profile})
+  }
+  await call(start,400,{...body,confirm:false})
+  assert.equal(postCount,0)
+  assert.equal((await call(start,202,body)).status,'queued')
+  await call(start,409,body)
+  await call(start,409,{...body,operationId:'2'.repeat(32)})
+  assert.equal(postCount,1)
+  const [item]=(await call('inventory/tasks',200)).items
+  assert.equal(item.username,'operator')
+  const cancel='inventory/tasks/actions/cancel'
+  const selection={id:item.id,revision:item.revision,operationId:'3'.repeat(32),confirm:'cancel'}
+  await call(cancel,400,{...selection,id:'*'})
+  await call(cancel,400,{...selection,confirm:false})
+  missing=true
+  await call(cancel,409,selection)
+  missing=false
+  faulted=true
+  await call(cancel,409,selection)
+  assert.equal(postCount,1)
+  const history=async()=> (await operationHistory(sql,sn,1,false)).items
+  const poll=async(tasks,faults)=>{
+    await sql`UPDATE nbi_operations SET checked_at=now()-interval '5 minutes'`
+    await checkPending(sql,async()=>({tasks:new Map(tasks),faults:new Map(faults)}))
+  }
+  await checkPending(sql,async()=>assert.fail('verificação prematura'))
+  await poll([],[])
+  assert.equal((await history())[0].status,'unknown')
+  await poll([[taskId,device]],[])
+  assert.equal((await history())[0].status,'queued')
+  await poll([],[[faultId,{code:fault.code}]])
+  assert.equal((await history())[0].status,'failed')
+  const [failed]=(await call('inventory/tasks',200)).items
+  await call('inventory/tasks/actions/retry',202,{...selection,confirm:'retry',revision:failed.revision})
+  faulted=false
+  assert.equal((await call(cancel,200,{...selection,operationId:'4'.repeat(32)})).status,'cancelled')
+  assert.equal((await history()).find(r=>r.command==='retry').status,'cancelled')
+  faulted=true
+  const [failure]=(await call('inventory/faults',200)).items
+  const clear={...selection,id:faultId,operationId:'5'.repeat(32),revision:failure.revision,confirm:'clear'}
+  await call('inventory/faults/actions/clear',400,{...clear,confirm:''})
+  await call('inventory/faults/actions/clear',200,clear,{role:'admin',profile:'gerencia'})
+  missing=true
+  timeout=true
+  const uncertain={...body,operationId:'6'.repeat(32)}
+  await call(start,504,uncertain)
+  await call(start,409,uncertain)
+  await poll([],[])
+  await migrateNbi(sql)
+  const audit=await call('cpes/'+sn+'/operations',200)
+  assert.equal(audit.total,5)
+  assert.equal(audit.items[0].status,'unknown')
+  assert.equal(audit.items.find(row=>row.command==='clear').role,'admin')
+  assert.ok(audit.items.every(row=>row.sent_at && row.requested_at && row.username==='operator' && row.auth_source==='analytics'))
+  assert.equal((await call('cpes/'+sn+'/operations?pending=1',200)).total,1)
+  assert.equal(postCount,5)
+  assert.equal(observations,5)
+  let unsafe=false
+  await assert.rejects(recordOperation(async()=>{throw Error('no database')},{},async()=>{unsafe=true}))
+  assert.equal(unsafe,false)
+  await api.close()
+  console.log('OK NBI simulada, auditoria prévia, permissões, duplicidade, confirmação, fila, falha, retry, cancelamento, limpeza e timeout')
+}
 await db.close()
 console.log('OK PostgreSQL em memória: schema, DNS 7/8/90/91, CPU, canais, modos, vizinhos e reboot')

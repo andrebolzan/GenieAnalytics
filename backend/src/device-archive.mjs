@@ -52,7 +52,7 @@ export function registerDeviceArchive(app,{sql,adminOnly,inventoryRow,db,withLoc
       if(!(await allowed(req)).canReadArchive)return denied(reply)
       return reply.send(await archivedInventory(sql(),req.query,route.endsWith('device-facets')))
     }
-    if(!route.startsWith('/analytics/api/cpes/:id'))return
+    if(!route.startsWith('/analytics/api/cpes/:id') || route.endsWith('/operations'))return
     const sn=String(req.params.id||'').trim()
     if(route.endsWith('/ids') && !(await allowed(req)).canReadIds)return denied(reply)
     const suffix=route.slice('/analytics/api/cpes/:id'.length).replace(/^\//,'')

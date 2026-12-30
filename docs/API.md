@@ -26,6 +26,23 @@ A [API do GenieACS](https://docs.genieacs.com/en/latest/api-reference.html#post-
 
 Se a resposta do Analytics se perder, trate o resultado como indeterminado. Não repita automaticamente o POST. Confira tarefas, falhas e último contato pelo ID da tarefa ou pelo equipamento e horário. A leitura periódica da ficha não dispara comandos.
 
+## Gerenciamento e auditoria
+
+A consulta operacional exige sessão de administrador ou perfil Redes. Em QA a escrita retorna 403. Em PRD a NBI deve corresponder ao MongoDB principal configurado. Conexões alternativas ficam sem ações remotas. A API determina usuário, papel, perfil e origem da autenticação pela sessão e pelo cadastro.
+
+- `GET inventory/tasks` e `GET inventory/faults` aceitam `sn`, `search`, `type`, `days` (mais de 1, 7 ou 30 dias), `sort` (date, serial, manufacturer, model, type), `order` (asc, desc), `page` e `limit` (até 50). Em tarefas, `status` aceita queued, failed ou expired. Os itens incluem `action`, `revision`, referências da tarefa e falha, origem e até 50 parâmetros sanitizados.
+- `GET cpes/:id/operations?page=1` devolve 25 tentativas por página em ordem decrescente. Use `pending=1` para a fila de solicitações, envios, tarefas enfileiradas e resultados indeterminados. A interface operacional não edita nem remove auditoria.
+- Cada POST requer JSON com `operationId` aleatório de 32 caracteres hexadecimais minúsculos e `confirm` igual à ação exata. Para gerir tarefas ou falhas, inclua também o `id` e a `revision` da linha consultada. O backend aceita um único destino e confere novamente a identidade, a situação e o vínculo da tarefa. A seleção múltipla envia até cinco requisições sequenciais após confirmação e para na primeira falha ou incerteza. Não há exclusão por filtro.
+- Confirmação inválida retorna 400, acesso negado 403 e conflito ou chave duplicada 409. Um 409 de duplicidade não altera o resultado do primeiro pedido. Auditoria inicial indisponível bloqueia o envio. A resposta de um envio inclui o identificador local.
+
+| POST do Analytics | [Operação oficial da NBI](https://docs.genieacs.com/en/latest/api-reference.html) | Resultado esperado |
+|---|---|---|
+| `inventory/tasks/actions/cancel` | `DELETE /tasks/<id>` | 200, `cancelled` para uma tarefa pendente |
+| `inventory/tasks/actions/retry` | `POST /tasks/<id>/retry` | 202, `queued` para nova tentativa no próximo contato |
+| `inventory/faults/actions/clear` | `DELETE /faults/<id>` | 200, `completed` para a limpeza |
+
+**Atenção.** Na [implementação do GenieACS 1.2.13](https://github.com/genieacs/genieacs/blob/v1.2.13/lib/api-functions.ts#L374-L385), limpar uma falha do canal `task_<id>` também exclui a tarefa correspondente. Use reprocessamento para preservar a tarefa e tentar novamente. A limpeza não comprova a execução do comando original.
+
 ## Rotas
 
 | Método | Caminho relativo | Implementação |
@@ -57,7 +74,10 @@ Se a resposta do Analytics se perder, trate o resultado como indeterminado. Não
 | POST | `auth/logout` | `auth.mjs` |
 | GET | `auth/session` | `auth.mjs` |
 | GET | `cpes/:id` | `server.mjs` |
-| POST | `cpes/:id/actions/:action` | `server.mjs` |
+| POST | `cpes/:id/actions/:action` | `nbi-routes.mjs` |
+| GET | `cpes/:id/operations` | `nbi-routes.mjs` |
+| GET | `inventory/tasks`, `inventory/faults` | `nbi-routes.mjs` |
+| POST | `inventory/tasks/actions/:action`, `inventory/faults/actions/clear` | `nbi-routes.mjs` |
 | POST | `cpes/:id/archive` | `device-archive.mjs` |
 | GET | `cpes/:id/clients` | `clients-route.mjs` |
 | GET | `cpes/:id/configuration` | `server.mjs` |

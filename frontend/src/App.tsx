@@ -1,3 +1,4 @@
+import { NbiInventory } from './Operations.tsx'
 import { stabilityIndex, type StabilityGroup } from './stabilityIndex'
 import SerialWarning from './SerialWarning'
 import { DashboardLayout } from './SkinLayout'
@@ -87,7 +88,7 @@ const uptimeFormat = (value: number | null | undefined) => {
   const hours = Math.floor((seconds % 86400) / 3600)
   return days ? `${days} d ${hours} h` : `${hours} h ${Math.floor((seconds % 3600) / 60)} min`
 }
-const inventoryTitles: Record<InventoryKind, string> = { devices: 'Lista de CPEs', tasks: 'Lista de Tasks', faults: 'Lista de Faults', virtualParameters: 'Lista de Virtual Parameters' }
+const inventoryTitles: Record<InventoryKind, string> = { devices: 'Lista de CPEs', tasks: 'Tarefas', faults: 'Falhas', virtualParameters: 'Lista de Virtual Parameters' }
 type AccountDeviceProfile = 'atendimento' | 'redes' | 'gerencia'
 function uiProfileForAccount(profile: AccountDeviceProfile): UserProfileMode {
   return profile === 'redes' ? 'analista' : profile === 'gerencia' ? 'supervisao' : 'atendimento'
@@ -123,6 +124,9 @@ function App() {
   const [authSource, setAuthSource] = useState<'analytics' | 'genieacs'>('analytics')
   const [role, setRole] = useState('viewer')
   const [deviceProfile, setDeviceProfile] = useState<AccountDeviceProfile>('atendimento')
+  const canOperate = role === 'admin' || deviceProfile === 'redes'
+  const [operationsRevision,refreshOperations] = useState(0)
+  const operationsKind = inventoryDialog?.kind === 'tasks' || inventoryDialog?.kind === 'faults' ? inventoryDialog.kind : null
   const [adminOpen, setAdminOpen] = useState(false)
   const [adminInitialTab, setAdminInitialTab] = useState<'users' | 'services'>('users')
   const [refreshSeconds, setRefreshSeconds] = useState(60)
@@ -284,6 +288,7 @@ function App() {
   }, [])
 
   const loadInventoryList = useCallback(async (kind: InventoryKind, page: number, search: string) => {
+    if (kind === 'tasks' || kind === 'faults') { refreshOperations(v=>v+1); return }
     setInventoryLoading(true)
     setInventoryError('')
     try {
@@ -608,10 +613,15 @@ function App() {
             <button className={`nav-item ${activePage === 'dashboard' ? 'active' : ''}`} onClick={() => setActivePage('dashboard')}><LayoutDashboard size={16} /> Painel Geral</button>
             <button className={`nav-item ${activePage === 'map' ? 'active' : ''}`} onClick={() => openMap()}><MapPinned size={16} /> Mapa</button>
             <button className={`nav-item ${activePage === 'reports' ? 'active' : ''}`} onClick={() => setActivePage('reports')}><FileBarChart2 size={16} /> Relatórios</button>
+          </>}
+          {canOperate && activeProfile!=='atendimento' && <>
+              <div className="side-label secondary-label">OPERAÇÕES GENIEACS</div>
+              <button className={`nav-item ${operationsKind==='tasks' && activePage==='inventory' ? 'active' : ''}`} onClick={()=>openInventoryList('tasks','Tarefas')}><Server size={16}/> Tarefas</button>
+              <button className={`nav-item ${operationsKind==='faults' && activePage==='inventory' ? 'active' : ''}`} onClick={()=>openInventoryList('faults','Falhas')}><AlertTriangle size={16}/> Falhas</button>
+          </>}
+          {activeProfile==='analista' && <>
             {showRawData && <>
               <div className="side-label secondary-label">DADOS BRUTOS (MONGO / ACS)</div>
-              <button className={`nav-item ${activePage === 'inventory' && inventoryDialog?.kind === 'tasks' ? 'active' : ''}`} onClick={() => openInventoryList('tasks', 'Lista de Tasks')}><Server size={16} /> Tasks</button>
-              <button className={`nav-item ${activePage === 'inventory' && inventoryDialog?.kind === 'faults' ? 'active' : ''}`} onClick={() => openInventoryList('faults', 'Lista de Faults')}><AlertTriangle size={16} /> Faults</button>
               <button className={`nav-item ${activePage === 'inventory' && inventoryDialog?.kind === 'virtualParameters' ? 'active' : ''}`} onClick={() => openInventoryList('virtualParameters', 'Virtual Parameters')}><Database size={16} /> Virtual Parameters</button>
             </>}
           </>}
@@ -711,8 +721,8 @@ function App() {
           <div className="section-caption gaos-section-caption"><span>INVENTÁRIO</span><i /></div>
           <div className="dashboard-kpis gaos-kpi-grid">
             <StatCard className="stat-card-devices" icon={<Wifi />} label="CPEs identificadas" value={cpeInventoryCount} accent="purple" loading={loading} detail="Abrir inventário" onClick={() => openManufacturerCpes('')} />
-            <StatCard icon={<Server />} label="Tasks" value={overview?.inventory.tasks} accent="blue" loading={loading} detail="Ver fila GenieACS" onClick={() => openInventoryList('tasks', 'Lista de Tasks')} />
-            <StatCard icon={<AlertTriangle />} label="Faults" value={overview?.inventory.faults} accent="orange" loading={loading} detail="Ver falhas reportadas" onClick={() => openInventoryList('faults', 'Lista de Faults')} />
+            <StatCard icon={<Server />} label="Tarefas" disabled={!canOperate} value={overview?.inventory.tasks} accent="blue" loading={loading} detail="Ver fila GenieACS" onClick={() => openInventoryList('tasks', 'Tarefas')} />
+            <StatCard icon={<AlertTriangle />} label="Falhas" disabled={!canOperate} value={overview?.inventory.faults} accent="orange" loading={loading} detail="Ver falhas reportadas" onClick={() => openInventoryList('faults', 'Falhas')} />
             <StatCard icon={<Zap />} label="Virtual Parameters" value={overview?.inventory.virtualParameters} accent="pink" loading={loading} detail="Ver parâmetros virtuais" onClick={() => openInventoryList('virtualParameters', 'Lista de Virtual Parameters')} />
           </div>
 
@@ -853,7 +863,7 @@ function App() {
 
         {(activePage === 'cpes' || activePage === 'map') && <CpeWorkspace
           key={listRevision}
-          technical={activeProfile!=='atendimento'}
+          technical={activeProfile!=='atendimento'} canOperate={canOperate}
           view={activePage}
           role={role}
           filters={context}
@@ -868,10 +878,12 @@ function App() {
         />}
 
         {activePage === 'inventory' && inventoryDialog && <section className="page-content inventory-page">
-          <div className="inventory-page-heading"><div className="cpe-breadcrumbs"><span>GenieACS</span><ChevronRight size={14} /><strong>Operação</strong><ChevronRight size={14} /><strong>{inventoryDialog.title}</strong></div><div className="page-heading"><div><div className="eyebrow">DADOS OPERACIONAIS</div><h1>{inventoryDialog.title}</h1><p>Registros atuais do GenieACS em modo somente leitura.</p></div><strong className="inventory-page-count">{numberFormat.format(inventoryList?.total ?? 0)} registros</strong></div></div>
+          <div className="inventory-page-heading"><div className="cpe-breadcrumbs"><span>GenieACS</span><ChevronRight size={14} /><strong>Operação</strong><ChevronRight size={14} /><strong>{inventoryDialog.title}</strong></div><div className="page-heading"><div><div className="eyebrow">DADOS OPERACIONAIS</div><h1>{inventoryDialog.title}</h1><p>{operationsKind ? 'Fila do GenieACS e origem dos comandos.' : 'Consulta do inventário GenieACS.'}</p></div>{!operationsKind && <strong className="inventory-page-count">{numberFormat.format(inventoryList?.total ?? 0)} registros</strong>}</div></div>
           <nav className="inventory-type-nav" aria-label="Listas GenieACS">
-            {([['devices', 'CPEs'], ['tasks', 'Tasks'], ['faults', 'Faults'], ['virtualParameters', 'Virtual Parameters']] as const).map(([kind, label]) => <button key={kind} type="button" className={inventoryDialog.kind === kind ? 'active' : ''} onClick={() => openInventoryList(kind, `Lista de ${label}`)}>{label}</button>)}
+            {([['devices', 'CPEs'], ['tasks', 'Tarefas'], ['faults', 'Falhas'], ['virtualParameters', 'Virtual Parameters']] as const).filter(([kind])=>canOperate || !['tasks','faults'].includes(kind)).map(([kind, label]) => <button key={kind} type="button" className={inventoryDialog.kind === kind ? 'active' : ''} onClick={() => openInventoryList(kind, `Lista de ${label}`)}>{label}</button>)}
           </nav>
+          {operationsKind ? canOperate ? <NbiInventory key={operationsKind} kind={operationsKind} revision={operationsRevision}
+            open={id=>{setSelectedCpeId(id);setSelectedCpeTab('operations');setActivePage('cpes')}}/> : <p>Acesso restrito.</p> :
           <section className="panel inventory-page-panel">
             {inventoryDialog.kind === 'devices' && <SerialWarning />}
             <form className="inventory-search" onSubmit={event => { event.preventDefault(); void loadInventoryList(inventoryDialog.kind, 1, inventorySearch) }}>
@@ -889,7 +901,7 @@ function App() {
               <button type="button" disabled={inventoryLoading || !inventoryList || inventoryList.page <= 1} onClick={() => void loadInventoryList(inventoryDialog.kind, inventoryList!.page - 1, inventorySearch)}>Anterior</button>
               <button type="button" disabled={inventoryLoading || !inventoryList || inventoryList.page >= inventoryList.pages} onClick={() => void loadInventoryList(inventoryDialog.kind, inventoryList!.page + 1, inventorySearch)}>Próxima</button>
             </div></footer>
-          </section>
+          </section>}
         </section>}
 
         {activePage === 'reports' && <ReportsWorkspace />}
@@ -969,7 +981,7 @@ function LifecycleMetric({ label, value, detail, tone, loading }: { label: strin
 }
 
 function StatCard({
-  icon, label, value, accent, loading, detail, onClick, className = '',
+  icon, label, value, accent, loading, detail, onClick, className = '', disabled = false,
 }: {
   icon: React.ReactNode
   label: string
@@ -979,14 +991,15 @@ function StatCard({
   detail: string
   onClick: () => void
   className?: string
+  disabled?: boolean
 }) {
   return (
-    <button type="button" className={`stat-card ${className}`} onClick={onClick} aria-label={`${label}: ${numberFormat.format(value ?? 0)}. ${detail}`}>
+    <button disabled={disabled} type="button" className={`stat-card ${className}`} onClick={onClick} aria-label={`${label}: ${numberFormat.format(value ?? 0)}. ${detail}`}>
       <div className={`stat-icon ${accent}`}>{icon}</div>
       <div className="stat-label">{label}</div>
       <div className="stat-value">{loading && value === undefined ? '—' : numberFormat.format(value ?? 0)}</div>
       <div className="stat-detail">{detail}</div>
-      <span className="stat-open-hint">Abrir lista <ChevronRight size={13} /></span>
+      {!disabled && <span className="stat-open-hint">Abrir lista <ChevronRight size={13} /></span>}
     </button>
   )
 }

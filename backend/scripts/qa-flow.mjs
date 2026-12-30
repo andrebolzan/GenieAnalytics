@@ -87,6 +87,12 @@ export async function verify(port, password) {
     assert.equal(blocked.accepted, false);
     assert.equal(blocked.taskId, null);
   }
+  for (const kind of ["tasks","faults"]) {
+    const list = await request("inventory/" + kind + "?sn=cpe-demo-001&search=QA&order=asc");
+    assert.equal(list.writable, false);
+    await request("inventory/" + kind + "/actions/" + (kind === "tasks" ? "retry" : "clear"), 403, {});
+  }
+  assert.ok(Array.isArray((await request("cpes/cpe-demo-001/operations")).items));
   const report = await request("admin/services");
   assert.equal(report.services.filter(s => s.status === "up").length, 2);
   await request("admin/connections/test", 403, { uri: "mongodb://blocked.invalid/other" });
@@ -105,6 +111,9 @@ export async function verify(port, password) {
   assert.equal(acs.authSource, "genieacs");
   assert.equal((await request("auth/session")).deviceProfile, "atendimento");
   await request("admin/services", 403);
+  await request("inventory/tasks", 403);
+  await request("inventory/faults", 403);
+  await request("cpes/cpe-demo-001/operations", 403);
   await request("cpes/map/points", 403);
   await request("cpes/cpe-demo-001/actions/reboot", 403, {});
   await request("auth/logout", 200, {});

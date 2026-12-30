@@ -151,7 +151,8 @@ def package():
         require(read(source/directory/"package.json")["version"] == r["version"],"Versões divergentes")
     # Contrato revisado. Uma mudança de migração exige nova análise explícita.
     require(r["schema"] == 1 and
-        files["backend/src/server.mjs"] == "0bd7bc0df6d8de4ed794a31f50fe3a621a33274eb683b55d81d7bb8c8f5a6c53" and
+        files["backend/src/server.mjs"] == "5eb5a00515228cd1b3d5dae1efe05a73e60e8cac64a0167991bb6cb914a355ef" and
+        files["backend/src/nbi-audit.mjs"] == "541974af1611e50855219f48706d1d7cdf5b917e4d69072d8a65cf0af47c0674" and
         files["backend/src/history.mjs"] == "c2ff443fdbd54b61f91c8492ea2dc21f181fe6bade649231f33e15da04188218" and
         files["backend/src/control.mjs"] == "606b4f883594b7a440af908aa1e1c983af8f5f25b4cf9fbfef4f1c43f984527f",
         "Migração não homologada. Pare e solicite autorização específica.")
@@ -159,7 +160,7 @@ def package():
     text=(source/compose_name).read_text()
     for service, variable in (("analytics","GA_BACKEND_IMAGE"),("frontend","GA_FRONTEND_IMAGE")):
         text=text.replace("${"+variable+":?Use install.sh}",image_tags(r)[service])
-    r.update(compose=text,manifest=digest(manifest))
+    r.update(compose=text,manifest=digest(manifest),nbi_audit=True)
     return r
 
 def envfile(path):
@@ -182,7 +183,7 @@ def history():
     require(len(mounts)==1 and db["State"].get("Health",{}).get("Status")=="healthy","PostgreSQL ou volume indisponível")
     return db["Id"],mounts[0]["Name"]
 
-def check_schema():
+def check_schema(require_nbi=False):
     cid,volume = history()
     sql = r"""
     SET statement_timeout='10s';
@@ -190,13 +191,19 @@ def check_schema():
     SELECT md5(string_agg(concat_ws(':',table_name,column_name,udt_name,is_nullable),',' ORDER BY table_name COLLATE "C",column_name COLLATE "C"))
       FROM information_schema.columns WHERE table_schema='public'
       AND (table_name LIKE 'cpe\_%' OR table_name LIKE 'app\_%' OR table_name IN ('mongo_connections','saved_reports'));
+    SELECT coalesce(md5(string_agg(concat_ws(':',table_name,column_name,udt_name,is_nullable),',' ORDER BY column_name COLLATE "C")),'absent')
+      FROM information_schema.columns WHERE table_schema='public' AND table_name='nbi_operations';
     SELECT migration_key FROM app_migrations ORDER BY migration_key;
     """
     rows = docker("exec","-i","-e","PGOPTIONS=-c default_transaction_read_only=on",cid,"sh","-c",
         'exec psql -qXAt -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"', data=sql).splitlines()
     keys={"cpe-history-device-id-to-sn-v1","cpe-snapshot-safe-fields-v1","mongo-control-to-postgresql-v1"}
-    require(len(rows)>=2 and rows[0].startswith("16") and rows[1]=="436d66157411658bc047d1a47ee83338"
-        and keys <= set(rows[2:]) <= keys | {"login-only-lifecycle-v1"},
+    audit = "nbi-operations-v1" in rows[3:]
+    require(len(rows)>=3 and rows[2]==("fe95780f3262935e914531efe93dfb3a" if audit else "absent")
+        and (audit or not require_nbi),"Tabela e marcador de auditoria NBI incompatíveis")
+    if not audit: print("Migração aditiva nbi-operations-v1 pendente. A implantação requer autorização.")
+    require(rows[0].startswith("16") and rows[1]=="436d66157411658bc047d1a47ee83338"
+        and keys <= set(rows[3:]) <= keys | {"login-only-lifecycle-v1","nbi-operations-v1"},
         "Esquema ou migrações incompatíveis. Interrompido. Solicite autorização específica antes de migrar.")
     print("PostgreSQL",rows[0],"volume",volume,"esquema 1 compatível")
     return cid,volume
@@ -337,7 +344,7 @@ def activate(r):
             *services,stream=True,timeout=150)
     require(history()==before,"Container PostgreSQL alterado")
     inspect_live(r)
-    check_schema()
+    check_schema(r.get("nbi_audit"))
     print(f"Troca e verificação em {time.monotonic()-start:.1f}s",flush=True)
 
 def publish(r,previous):
@@ -420,7 +427,7 @@ def main():
         if action=="check":
             require((app/compose_name).read_text()==r["compose"],"Compose local divergente")
             validate_config(r)
-            check_schema()
+            check_schema(r.get("nbi_audit"))
         return
     if action=="rollback":
         if pending.exists():
@@ -481,7 +488,7 @@ def main():
         require((app/compose_name).read_text()==current["compose"],"Compose instalado divergente")
         require(current["schema"]==r["schema"],"Mudança de esquema exige autorização específica")
         inspect_live(current)
-        db,volume=check_schema()
+        db,volume=check_schema(current.get("nbi_audit"))
         if r["commit"]==current["commit"]:
             require(r["manifest"]==current["manifest"],"Mesmo commit com conteúdo divergente")
             print("Versão já instalada")

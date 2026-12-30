@@ -22,11 +22,20 @@ O GenieACS recebe informações das CPEs e mantém os documentos no MongoDB. A a
 
 O backend normaliza as leituras, compara o estado anterior e persiste as diferenças no PostgreSQL. O intervalo configurado é 3.000.000 ms (50 minutos). A leitura não dispara uma consulta TR-069 à CPE. Uma mudança que ocorrer e for revertida entre leituras pode passar despercebida.
 
+## Operações do GenieACS
+
+A API consulta `devices`, `tasks` e `faults` em modo somente leitura. A associação usa o ID exato da CPE e o canal `task_<id>`. A revisão autenticada da seleção perde validade se os dados conferidos mudarem ou a API reiniciar. A autorização e a revalidação ocorrem no servidor. Apenas a NBI executa alterações no GenieACS. Uma tarefa sem correspondência de criação local aparece como externa, sem atribuição de usuário.
+
+`nbi-audit.mjs` cria a tabela e os índices em uma transação com o marcador `nbi-operations-v1`. Antes de cada requisição, a API persiste `requested` e depois `sent` com o horário de início do envio. Um identificador único impede repetir o mesmo pedido e um índice parcial impede envios simultâneos ao mesmo alvo. O processo não mantém uma transação aberta durante a comunicação com o ACS. Cada cancelamento, limpeza ou nova tentativa cria um registro próprio. A resposta persistida é um resumo controlado, com código HTTP e identificadores disponíveis. O registro não contém os parâmetros nem o corpo bruto da NBI.
+
+O resultado pode ser `queued`, `completed`, `failed`, `unknown` ou `cancelled`. A cada dois minutos, a API em PRD verifica até 50 pendências com ID em duas consultas em lote, sem ciclos concorrentes. Acompanhamento de resultados indeterminados com ID dura até 24 horas após a solicitação. Envios interrompidos há mais de cinco minutos passam a indeterminados. Falha vinculada confirma falha. A ausência da tarefa e da falha não confirma execução. Sem ID, não se tenta associar uma tarefa por coincidência de horário. Nenhum ciclo reenvia comandos. A auditoria permanece após a limpeza no ACS.
+
 ## PostgreSQL
 
 | Domínio | Tabelas | Interpretação |
 |---|---|---|
 | Acesso | app_users, app_acl, cpe_list_profiles | Usuário, perfis de acesso ao mapa e preferências de lista. |
+| Auditoria NBI | nbi_operations | Solicitação, envio, autoria, alvo, referências, resposta sanitizada, verificação e conclusão de cada tentativa. |
 | Controle | app_settings, mongo_connections, app_migrations, saved_reports | Configuração, conexões protegidas, migrações e relatórios. Preserve a chave de configuração com os volumes. |
 | Inventário | cpe_current_state, cpe_snapshots, cpe_changes | Estado atual, fotografias e diferenças por sn. Mudanças DNS por 90 dias e demais diferenças por 7 dias por padrão. |
 | Identidade | cpe_lifecycle_events, cpe_login_history, cpe_identity_history | Trocas de login e identificadores observados. |

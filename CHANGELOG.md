@@ -1,5 +1,12 @@
 # Alterações
 
+## 0.21.0-rc.4
+
+- Tarefas e falhas exibem dados da CPE, antiguidade, parâmetros sanitizados e origem. Administradores e Redes podem filtrar, ordenar e selecionar registros para confirmação individual ou múltipla.
+- Cancelamento, reprocessamento e limpeza passam pela NBI com revalidação do registro. A atualização de dados e o reboot também exigem confirmação.
+- A aba Operações apresenta a fila e a auditoria persistente. O acompanhamento em lote conserva resultados indeterminados sem reenvio automático.
+- Migração aditiva `nbi-operations-v1` com preservação dos registros no rollback. Implantação e validação em PRD pendentes de autorização.
+
 ## 0.21.0-rc.3
 
 - A API e a ficha distinguem conclusão, fila, resultado indeterminado e falha confirmada nas ações de atualização e reinicialização. Prazos alinhados com a sessão CWMP e sem reenvio automático.

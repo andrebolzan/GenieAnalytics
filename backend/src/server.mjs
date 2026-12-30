@@ -1,4 +1,7 @@
-import { canSendTask, submitTask, taskFor } from "./action-policy.mjs";
+import { canSendTask } from "./action-policy.mjs";
+import { migrateNbi, checkPending } from "./nbi-audit.mjs";
+import { nbiBase, registerNbi } from "./nbi-routes.mjs";
+import { readPending, faultCode } from "./nbi-inventory.mjs";
 import {registerDeviceArchive,archiveSerials,withInventoryLock} from './device-archive.mjs'
 import { registerAddressImports } from './address-import.mjs'
 import { postgresClient } from './history.mjs'
@@ -64,6 +67,8 @@ const client = new MongoClient(URI, {
 let activeOperationalClient = client;
 
 let database;
+let primarySource = true;
+const baseFor = () => primarySource ? nbiBase(process.env.GENIEACS_NBI_URL) : null;
 const startedAt = Date.now();
 const collectorStatus = {
   state: "idle", lastStartedAt: null, lastFinishedAt: null, lastCompleteAt: null,
@@ -97,7 +102,7 @@ function validateConnectionUri(uri) {
 
 async function allowRemoteActions(request) {
   const session = request.analyticsSession;
-  return canSendTask(APP_MODE, process.env.GENIEACS_NBI_URL, session.role,
+  return canSendTask(APP_MODE, baseFor(), session.role,
     session.role === "admin" ? null : await requestDeviceProfile(request));
 }
 
@@ -279,7 +284,7 @@ app.get("/analytics/api/system-metrics", async () => {
 });
 
 app.get("/analytics/api/admin/about", { preHandler: adminOnly }, async () => ({
-  application: "GenieACS Analytics", version: "0.21.0-rc.3", startedAt: new Date(startedAt).toISOString(),
+  application: "GenieACS Analytics", version: "0.21.0-rc.4", startedAt: new Date(startedAt).toISOString(),
   nodeVersion: process.version, activeDatabase: database.databaseName, runtimeMode: APP_MODE,
   historyStore: "PostgreSQL",
   accessMode: "read-only queries"
@@ -400,6 +405,7 @@ app.post("/analytics/api/admin/connections/:id/activate", { preHandler: adminOnl
   const previousClient = activeOperationalClient;
   activeOperationalClient = nextClient;
   database = nextClient.db(item.database_name);
+  primarySource = uri === URI && item.database_name === OPERATIONAL_DATABASE;
   if (previousClient && previousClient !== client) await previousClient.close().catch(() => {});
   return { active: true, database: item.database_name };
 });
@@ -547,8 +553,8 @@ const inventoryListConfig = {
   },
   faults: {
     collection: "faults",
-    projection: { _id: 1, device: 1, channel: 1, timestamp: 1, code: 1, message: 1, retries: 1 },
-    searchFields: ["_id", "device", "channel", "code", "message"],
+    projection: { _id: 1, device: 1, channel: 1, timestamp: 1, code: 1, retries: 1 },
+    searchFields: ["_id", "device", "channel", "code"],
     sort: { timestamp: -1, _id: -1 }
   },
   virtualParameters: {
@@ -735,8 +741,8 @@ function inventoryListRow(kind, document) {
     return { id, title: document.name || "Task sem tipo", subtitle: `CPE: ${document.device || "não informada"}`, meta: `Criada: ${date(document.timestamp) || "data não informada"}${document.expiry ? ` · Expira: ${date(document.expiry)}` : ""}` };
   }
   if (kind === "faults") {
-    const summary = document.message || document.code || "Fault sem descrição";
-    return { id, title: String(summary).slice(0, 180), subtitle: `CPE: ${document.device || "não informada"} · Canal: ${document.channel || "não informado"}`, meta: `Código: ${document.code || "não informado"} · ${date(document.timestamp) || "data não informada"}${document.retries == null ? "" : ` · Tentativas: ${document.retries}`}` };
+    const summary = faultCode(document) || "Falha sem código";
+    return { id, title: String(summary).slice(0, 180), subtitle: `CPE: ${document.device || "não informada"} · Canal: ${document.channel || "não informado"}`, meta: `Código: ${faultCode(document) || "não informado"} · ${date(document.timestamp) || "data não informada"}${document.retries == null ? "" : ` · Tentativas: ${document.retries}`}` };
   }
   return { id, title: id, subtitle: "Parâmetro virtual", meta: "Script omitido da lista" };
 }
@@ -1052,42 +1058,7 @@ app.get("/analytics/api/cpes/:id", async (request, reply) => {
   }
 });
 
-app.post("/analytics/api/cpes/:id/actions/:action", async (request, reply) => {
-  const sn = String(request.params.id || "").trim();
-  const action = String(request.params.action || "");
-  const task = taskFor(action);
-  const reject = (code, error) => reply.code(code).send({ action, status: "failed", accepted: false, taskId: null, error });
-  if (!sn || sn.length > 160) return reject(400, "SN inválido.");
-  if (!task) return reject(404, "Ação indisponível.");
-
-  let deviceId, base;
-  try {
-    if (!await allowRemoteActions(request)) {
-      return reject(403, "Ação remota bloqueada pelo ambiente ou perfil.");
-    }
-    if (historyAvailable()) {
-      const archived = await postgresClient()`SELECT 1 FROM cpe_archives WHERE sn=${sn}`;
-      if (archived.length) return reject(409, "CPE arquivada. Ações remotas estão bloqueadas.");
-    }
-
-    const result = await findUniqueCpeBySn(sn);
-    if (result.duplicate) return reject(409, "SN duplicado no GenieACS.");
-    if (!result.document) return reject(404, "CPE não encontrada por SN.");
-    deviceId = String(result.document._id);
-    base = new URL(process.env.GENIEACS_NBI_URL);
-    if (!["http:", "https:"].includes(base.protocol) || base.username || base.password) {
-      return reject(503, "Configuração da NBI inválida.");
-    }
-  } catch {
-    return reject(503, "Não foi possível validar a solicitação. Comando não enviado.");
-  }
-
-  const outcome = await submitTask(base, deviceId, task);
-  const codes = { completed: 200, queued: 202, unknown: 504, failed: 502 };
-  const level = outcome.accepted && outcome.status !== "failed" ? "info" : "warn";
-  request.log[level]({ action, status: outcome.status, taskId: outcome.taskId }, "Resultado da solicitação NBI");
-  return reply.code(codes[outcome.status]).send({ action, ...outcome });
-});
+registerNbi(app,{ db: () => database, sql: postgresClient, profileFor: requestDeviceProfile, mode: APP_MODE, baseFor });
 
 app.get("/analytics/api/cpes/:id/diff", async (request, reply) => {
   const sn = String(request.params.id || "").trim().slice(0, 160);
@@ -1419,6 +1390,7 @@ app.get("/analytics/api/atendimento/cpes", { preHandler: attendanceSearchOnly },
 
 app.get("/analytics/api/inventory/:kind", { preHandler: technicalProfileOnly }, async (request, reply) => {
   const kind = String(request.params.kind || "");
+  if (["tasks","faults"].includes(kind)) return reply.code(403).send({ error: "Lista restrita." });
   const config = inventoryListConfig[kind];
   if (!config) return reply.code(404).send({ error: "Lista de inventário não encontrada." });
 
@@ -1706,6 +1678,7 @@ try {
   await client.connect();
   database = client.db(OPERATIONAL_DATABASE);
   await initHistoryStore();
+  await migrateNbi(postgresClient());
   const legacyControlUri = await controlMigrationComplete() ? "" : process.env.ANALYTICS_LEGACY_CONTROL_URI || process.env.ANALYTICS_AUTH_URI || "";
   let legacyControlClient = null, legacyDatabase = null;
   if (legacyControlUri) {
@@ -1758,6 +1731,7 @@ try {
       await selectedClient.db(selected.database_name).command({ ping: 1 });
       activeOperationalClient = selectedClient;
       database = selectedClient.db(selected.database_name);
+      primarySource = selectedUri === URI && selected.database_name === OPERATIONAL_DATABASE;
     } catch (error) {
       if (collectOnce) throw error;
       app.log.error({ err: error }, "Conexão operacional marcada como ativa indisponível; mantendo MONGODB_URI");
@@ -1772,6 +1746,19 @@ try {
       await closeHistoryStore();
     }
   } else {
+    if (APP_MODE === "production" && process.env.GENIEACS_NBI_URL) {
+      let checking = false;
+      const timer = setInterval(async () => {
+        if (checking || !baseFor()) return;
+        checking = true;
+        const source = database;
+        try { await checkPending(postgresClient(), rows => readPending(source,rows)); }
+        catch { app.log.warn("Verificação de operações NBI indisponível"); }
+        finally { checking = false; }
+      }, 120000);
+      timer.unref();
+      app.addHook("onClose",async () => clearInterval(timer));
+    }
     await app.listen({ port: PORT, host: HOST });
 
     const protocol = process.env.TLS_ENABLED === "false" ? "http" : "https";

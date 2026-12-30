@@ -940,3 +940,27 @@
   .app-shell.design-reset .cpe-facet-nav { max-height: 180px; }
   .app-shell.design-reset .cpe-table { min-width: 880px; }
 }
+
+/* Fila do GenieACS e auditoria da ficha */
+.design-reset .op-panel { min-width:0; max-width:100%; color:var(--ink); font-size:12px; }
+.design-reset .op-tools,.design-reset .op-bar { display:flex; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:14px; }
+.design-reset .op-bar { padding:10px 0; border-block:1px solid var(--line); color:var(--muted); }
+.design-reset .op-bar strong { color:var(--ink); margin-right:auto; }
+.design-reset .op-tools button,.design-reset .op-tools select,.design-reset .op-search,.design-reset .op-action {
+  display:inline-flex; gap:6px; align-items:center; font:inherit; background:var(--surface);
+  color:var(--ink); min-height:34px; border:1px solid var(--line); padding:6px 10px; border-radius:7px; cursor:pointer;
+}
+.design-reset .op-search { flex:1 1 210px; cursor:text; }
+.design-reset .op-search input { width:100%; min-width:0; border:0; color:inherit; background:transparent; font:inherit; }
+.design-reset .op-tools button[aria-pressed=true],.design-reset .op-action:enabled { border-color:var(--accent); color:var(--accent); background:color-mix(in srgb,var(--accent) 8%,var(--surface)); }
+.design-reset .op-panel button:disabled { cursor:not-allowed; opacity:.5; }
+.design-reset .op-panel .inventory-table td:first-child { display:table-cell; }
+.design-reset .op-panel .inventory-table td { max-width:260px; font-size:12px; overflow-wrap:anywhere; line-height:1.5; }
+.design-reset .op-panel .inventory-table small { display:block; font-size:10px; margin-top:4px; }
+.design-reset .op-panel summary { cursor:pointer; color:var(--accent); white-space:nowrap; }
+.design-reset .op-panel details div,.design-reset .op-result { padding:5px; overflow-wrap:anywhere; }
+.design-reset .op-state { display:inline-block; padding:3px 7px; border-radius:6px; color:var(--accent); background:color-mix(in srgb,currentColor 10%,transparent); font-size:11px; font-weight:600; }
+.design-reset .op-failed { color:#df554e; }
+.design-reset .op-unknown,.design-reset .op-expired { color:#be8012; }
+.design-reset .op-completed { color:#149772; }
+.design-reset .op-cancelled { color:var(--muted); }
