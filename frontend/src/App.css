@@ -926,7 +926,7 @@
 }
 @media(max-width:760px){
   .app-shell.design-reset .sidebar .side-nav {display:flex;overflow-x:auto}
-  .app-shell.design-reset .side-nav .nav-item {flex:0 0 95px;text-align:center}
+  .app-shell.design-reset .side-nav .nav-item {flex:0 0 102px;text-align:center;white-space:normal;line-height:1.1;padding:1px 4px}
   .app-shell.design-reset .side-nav .side-label {display:none}
   .catalog-grid {grid-template-columns:minmax(0,1fr)}
 }

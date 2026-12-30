@@ -33,7 +33,8 @@ try {
   assert.doesNotMatch(await page.locator('.dashboard-widgets').innerText(), /tráfego|vazão|download|upload|consumo/i)
   await page.getByRole('button', { name: 'Concluir Organização' }).click()
   await page.setViewportSize({width:390,height:844})
-  assert.equal(await page.evaluate(()=>document.body.scrollWidth<=window.innerWidth),true)
+  await page.waitForFunction(()=>document.body.scrollWidth<=window.innerWidth &&
+    [...document.querySelectorAll('.side-nav button')].every(b=>b.scrollWidth<=b.clientWidth+1))
   await page.setViewportSize({width:1440,height:980})
   console.log('OK painel de CPEs com ordem anterior, padrão restaurado e navegação em 390 px')
   await page.getByRole('button',{name:'Usuários logados'}).click()
