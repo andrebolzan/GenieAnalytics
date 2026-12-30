@@ -21,7 +21,7 @@ const statuses: Record<string,string> = {
   requested: 'Solicitado', sent: 'Enviado', queued: 'Enfileirado', completed: 'Concluído', failed: 'Falhou',
   unknown: 'Indeterminado', cancelled: 'Cancelado', expired: 'Expirado'
 }
-const when = (date?: string) => date ? new Date(date).toLocaleString('pt-BR') : '—'
+const dateLabel = (date?: string, timeZone?: string) => date ? new Date(date).toLocaleString('pt-BR',{timeZone}) : '—'
 function age(date: string) {
   if (!date) return '—'
   const minutes = Math.max(0,Math.floor((Date.now()-Date.parse(date))/60000))
@@ -60,7 +60,8 @@ function Pager({ page, pages, onPage }: { page: number; pages: number; onPage: (
   </div></footer>
 }
 
-export function NbiInventory({ kind, sn, revision = 0, open }: { kind: Kind; sn?: string; revision?: number; open?: (sn:string)=>void }) {
+export function NbiInventory({ kind, sn, timeZone, revision = 0, open }: { kind: Kind; timeZone?: string; sn?: string; revision?: number; open?: (sn:string)=>void }) {
+  const when = (date?: string) => dateLabel(date, timeZone)
   const [query,setQuery] = useState({ search:'', type:'', days:'', status:'', sort:'date', order:'desc', page:'1' })
   const [term,setTerm] = useState('')
   const [selected,select] = useState<Entry[]>([])
@@ -72,6 +73,8 @@ export function NbiInventory({ kind, sn, revision = 0, open }: { kind: Kind; sn?
   useEffect(() => select([]), [revision])
   const action = selected[0]?.action
   const available = data?.items.filter(row => row.action && (!action || row.action === action)) || []
+  const group = available.filter(row=>row.action===available[0]?.action).slice(0,5)
+  const allSelected = group.length>0 && group.length===selected.length && group.every(row=>selected.some(item=>item.id===row.id))
   const disabled = busy || loading
   async function apply(command: Action) {
     if (!selected.length || disabled) return
@@ -91,7 +94,7 @@ export function NbiInventory({ kind, sn, revision = 0, open }: { kind: Kind; sn?
         })
         const value = await response.json()
         results.push(key + (value.error || value.message || statuses[value.status] || 'Resultado indeterminado. Verifique antes de repetir.'))
-        if (value.status === 'unknown' || !response.ok) break
+        if (!response.ok || !['completed','cancelled','queued'].includes(value.status)) break
       } catch {
         results.push(key + 'Resultado indeterminado. Verifique antes de repetir.')
         break
@@ -113,7 +116,7 @@ export function NbiInventory({ kind, sn, revision = 0, open }: { kind: Kind; sn?
       <select aria-label="Antiguidade" value={query.days} onChange={e=>update({days:e.target.value})}><option value="">Qualquer idade</option>{[1,7,30].map(n=><option value={n} key={n}>Mais de {n} {n===1?'dia':'dias'}</option>)}</select>
       <select aria-label="Ordenar por" value={query.sort} onChange={e=>update({sort:e.target.value})}><option value="date">Data e hora</option><option value="serial">Serial</option><option value="manufacturer">Fabricante</option><option value="model">Modelo</option><option value="type">Tipo</option></select>
       <button type="button" aria-label="Inverter ordem" onClick={()=>update({order:query.order==='asc'?'desc':'asc'})}>{query.order==='asc'?'↑ Crescente':'↓ Decrescente'}</button>
-      <button type="button" disabled={disabled} onClick={()=>{select([]);reload(v=>v+1)}}><RefreshCw size={13}/> Atualizar</button>
+      {sn && <button type="button" disabled={disabled} onClick={()=>{select([]);reload(v=>v+1)}}><RefreshCw size={13}/> Atualizar</button>}
     </form>
     <div className="op-bar"><strong>{loading?'Consultando…':(data?.total ?? 0)+' registros'}</strong>
       {data?.writable ? <>
@@ -127,8 +130,9 @@ export function NbiInventory({ kind, sn, revision = 0, open }: { kind: Kind; sn?
     {data && !loading && <>
       <div className="inventory-table-wrap"><table className="inventory-table"><thead><tr>
         {data.writable && <th><input type="checkbox" aria-label="Selecionar até cinco registros da mesma ação" disabled={disabled || !available.length}
-          checked={selected.length>0} onChange={e=>select(e.target.checked ? available.filter(r=>r.action===available[0].action).slice(0,5) : [])}/></th>}
-        <th>Operação</th><th>Equipamento</th><th>Data e idade</th><th>Estado</th><th>Origem</th><th>Detalhes</th>
+          checked={allSelected} ref={node=>{if(node) node.indeterminate=selected.length>0 && !allSelected}}
+          onChange={e=>select(e.target.checked ? group : [])}/></th>}
+        <th>Operação</th><th>Equipamento</th><th>Data e idade<small>{timeZone}</small></th><th>Estado</th><th>Origem</th><th>Detalhes</th>
       </tr></thead><tbody>{data.items.map(row=>{
         const checked = selected.some(item=>item.id===row.id)
         return <tr key={row.id}>
@@ -151,7 +155,8 @@ export function NbiInventory({ kind, sn, revision = 0, open }: { kind: Kind; sn?
   </section>
 }
 
-export function CpeOperations({ sn, archived, revision }: {sn:string; archived:boolean; revision:number}) {
+export function CpeOperations({ sn, archived, timeZone, revision }: {sn:string; timeZone?:string; archived:boolean; revision:number}) {
+  const when = (date?: string) => dateLabel(date, timeZone)
   const [view,setView] = useState<'history'|'pending'|Kind>('history')
   const [page,setPage] = useState(1)
   const [refresh,reload] = useState(0)
@@ -161,12 +166,12 @@ export function CpeOperations({ sn, archived, revision }: {sn:string; archived:b
     <div className="op-tools">{([['history','Histórico'],['pending','Fila de comandos'],['tasks','Tarefas'],['faults','Falhas']] as const).map(([key,label])=>
       (!archived || key==='history' || key==='pending') && <button key={key} aria-pressed={view===key} onClick={()=>{setView(key);setPage(1);reload(n=>n+1)}}>{label}</button>)}
       {!live && <button onClick={()=>reload(n=>n+1)}><RefreshCw size={13}/> Atualizar</button>}</div>
-    {live ? <NbiInventory key={view} sn={sn} kind={view} revision={revision}/> :
+    {live ? <NbiInventory key={view} sn={sn} timeZone={timeZone} kind={view} revision={revision}/> :
       loading ? <p>Consultando histórico…</p> : error ? <p role="alert">{error}</p> : data && <>
-        <div className="inventory-table-wrap"><table className="inventory-table"><thead><tr><th>Solicitação</th><th>Responsável</th><th>Comando</th><th>Estado</th><th>Resultado</th></tr></thead>
+        <div className="inventory-table-wrap"><table className="inventory-table"><thead><tr><th>Solicitação<small>{timeZone}</small></th><th>Responsável</th><th>Comando</th><th>Estado</th><th>Resultado</th></tr></thead>
           <tbody>{data.items.map(row=><tr key={row.id}>
             <td>{when(row.requested_at)}<small>{row.id}</small></td><td>{row.username}<small>{row.role==='admin'?'Administrador · '+row.profile:row.profile} · {row.auth_source}</small></td>
-            <td>{commands[row.command]}<small>{row.task_type && data.labels?.[row.task_type]} · {row.origin}</small></td><td><Status value={row.status}/></td>
+            <td>{commands[row.command]}<small>{[row.task_type && data.labels?.[row.task_type],row.origin].filter(Boolean).join(' · ')}</small></td><td><Status value={row.status}/></td>
             <td>{row.observation || row.response || 'Aguardando resposta'}<details><summary>Rastrear operação</summary>
               <div>CPE · {row.device_id}</div><div>Envio · {when(row.sent_at)}</div><div>Verificação · {when(row.checked_at)}</div><div>Conclusão · {when(row.finished_at)}</div>
               <div>HTTP · {row.http_status || '—'} · {row.response}</div><div>Tarefa · {row.task_id || '—'}</div><div>Falha · {row.fault_id || '—'} {row.fault_code}</div>

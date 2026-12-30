@@ -335,7 +335,7 @@ function App() {
         if (data.role === 'admin') {
           setActiveProfile('supervisao')
           if (initialRoute.page === 'atendimento') setActivePage('dashboard')
-        } else {
+        } else if (data.authenticated) {
           setActiveProfile(uiProfileForAccount(nextDeviceProfile))
           setShowRawData(false)
           if (nextDeviceProfile === 'atendimento' && !(initialRoute.page === 'cpes' && initialRoute.cpeId)) {
@@ -581,6 +581,11 @@ function App() {
               setSelectedCpeTab('overview')
             } else setActivePage(nextDeviceProfile === 'redes' ? 'analista' : 'dashboard')
           }
+          if (nextRole === 'admin' || nextDeviceProfile === 'redes') {
+            const route = parseAnalyticsHash(window.location.hash)
+            if (route.page === 'cpes' && route.cpeTab === 'operations') setActivePage('cpes')
+            if (route.inventoryKind === 'tasks' || route.inventoryKind === 'faults') setActivePage('inventory')
+          }
           setAuthenticated(true)
         })
         .catch(() => {})
@@ -653,7 +658,7 @@ function App() {
       <main className="main-content">
         <header className="topbar">
           <div className="breadcrumb">
-            Analytics <ChevronRight size={14} /> <strong>{activePage === 'dashboard' ? 'Painel Executivo' : activePage === 'atendimento' ? 'Atendimento' : activePage === 'analista' ? 'Engenharia de Redes' : activePage === 'cpes' ? selectedCpeId ? selectedCpeTab === 'diagnostic' ? 'Diagnóstico da CPE' : 'Detalhe da CPE' : 'Dispositivos' : activePage === 'reports' ? 'Relatórios' : 'Mapa'}</strong>
+            Analytics <ChevronRight size={14} /> <strong>{activePage === 'dashboard' ? 'Painel Executivo' : activePage === 'atendimento' ? 'Atendimento' : activePage === 'analista' ? 'Engenharia de Redes' : activePage === 'cpes' ? selectedCpeId ? selectedCpeTab === 'diagnostic' ? 'Diagnóstico da CPE' : 'Detalhe da CPE' : 'Dispositivos' : activePage === 'reports' ? 'Relatórios' : activePage === 'inventory' ? inventoryDialog?.title : 'Mapa'}</strong>
           </div>
           <div className="topbar-right">
             {role === 'admin' ? <ProfileSelector
@@ -863,7 +868,7 @@ function App() {
 
         {(activePage === 'cpes' || activePage === 'map') && <CpeWorkspace
           key={listRevision}
-          technical={activeProfile!=='atendimento'} canOperate={canOperate}
+          technical={activeProfile!=='atendimento'} canOperate={canOperate} timeZone={timezone}
           view={activePage}
           role={role}
           filters={context}
@@ -882,7 +887,7 @@ function App() {
           <nav className="inventory-type-nav" aria-label="Listas GenieACS">
             {([['devices', 'CPEs'], ['tasks', 'Tarefas'], ['faults', 'Falhas'], ['virtualParameters', 'Virtual Parameters']] as const).filter(([kind])=>canOperate || !['tasks','faults'].includes(kind)).map(([kind, label]) => <button key={kind} type="button" className={inventoryDialog.kind === kind ? 'active' : ''} onClick={() => openInventoryList(kind, `Lista de ${label}`)}>{label}</button>)}
           </nav>
-          {operationsKind ? canOperate ? <NbiInventory key={operationsKind} kind={operationsKind} revision={operationsRevision}
+          {operationsKind ? canOperate ? <NbiInventory key={operationsKind} kind={operationsKind} timeZone={timezone} revision={operationsRevision}
             open={id=>{setSelectedCpeId(id);setSelectedCpeTab('operations');setActivePage('cpes')}}/> : <p>Acesso restrito.</p> :
           <section className="panel inventory-page-panel">
             {inventoryDialog.kind === 'devices' && <SerialWarning />}

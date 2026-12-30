@@ -33,6 +33,7 @@ type HardwareSample = { timestamp: string; cpuPercent: number | null; ramUsedPer
 type CpeTab = 'overview' | 'telemetry' | 'wifi-analysis' | 'local-network' | 'diagnostic' | 'history' | 'configuration' | 'logins' | 'neighbors' | 'ids' | 'operations'
 const cpeDetailTabs: { id: CpeTab; label: string }[] = [
   { id: 'overview', label: 'Visão geral' },
+  { id: 'operations', label: 'Operações' },
   { id: 'telemetry', label: 'Telemetria' },
   { id: 'wifi-analysis', label: 'Wi-Fi Analyzer' },
   { id: 'local-network', label: 'Rede Local' },
@@ -52,7 +53,7 @@ function normalizeCpeTab(tab: string): CpeTab {
     : 'overview'
 }
 
-type Props = { canOperate?:boolean; technical?:boolean; view: 'cpes' | 'map'; role: string; selectedCpeId: string; selectedCpeTab: string; mapFocusId: string; filters: { manufacturer: string; model: string }; onFilterChange: (manufacturer: string, model: string) => void; onSelectCpe: (id: string) => void; onCpeTabChange: (tab: string) => void; onOpenMap: (id?: string) => void; onOpenCpe: (id: string) => void }
+type Props = { timeZone?:string; canOperate?:boolean; technical?:boolean; view: 'cpes' | 'map'; role: string; selectedCpeId: string; selectedCpeTab: string; mapFocusId: string; filters: { manufacturer: string; model: string }; onFilterChange: (manufacturer: string, model: string) => void; onSelectCpe: (id: string) => void; onCpeTabChange: (tab: string) => void; onOpenMap: (id?: string) => void; onOpenCpe: (id: string) => void }
 
 const numberFormat = new Intl.NumberFormat('pt-BR')
 const timeFormat = (value: string | null) => value ? new Date(value).toLocaleString('pt-BR') : 'Não informado'
@@ -96,7 +97,7 @@ function inventoryCell(item: InventoryRow, column: CpeColumn, href: string, now:
   return (typeof value === 'string' || typeof value === 'number') && value ? value : missing
 }
 
-export default function CpeWorkspace({ canOperate, technical, view, role, selectedCpeId, selectedCpeTab, mapFocusId, filters, onFilterChange, onSelectCpe, onCpeTabChange, onOpenMap, onOpenCpe }: Props) {
+export default function CpeWorkspace({ timeZone, canOperate, technical, view, role, selectedCpeId, selectedCpeTab, mapFocusId, filters, onFilterChange, onSelectCpe, onCpeTabChange, onOpenMap, onOpenCpe }: Props) {
   const [showArchived,setArchived]=useState(false)
   const archived=!!technical && showArchived
   const [search, setSearch] = useState('')
@@ -364,8 +365,7 @@ export default function CpeWorkspace({ canOperate, technical, view, role, select
       {actionFeedback && <div className={actionFeedback.error ? 'error-banner cpe-action-feedback' : 'cpe-action-feedback'} role={actionFeedback.error ? 'alert' : 'status'} aria-live="polite">{actionFeedback.text}</div>}
       <div className="cpe-detail-layout">
       <nav className="cpe-detail-tabs" role="tablist" aria-label="Guias da CPE">
-        {cpeDetailTabs.map(({ id, label }) => <button key={id} type="button" role="tab" aria-selected={detailTab === id} className={detailTab === id ? 'selected' : ''} onClick={() => { setDetailTab(id); onCpeTabChange(id) }}>{label}</button>)}
-        {canOperate && <button type="button" role="tab" aria-selected={detailTab==='operations'} onClick={()=>{setDetailTab('operations');onCpeTabChange('operations')}}>Operações</button>}
+        {cpeDetailTabs.filter(tab=>tab.id!=='operations' || canOperate).map(({ id, label }) => <button key={id} type="button" role="tab" aria-selected={detailTab === id} className={detailTab === id ? 'selected' : ''} onClick={() => { setDetailTab(id); onCpeTabChange(id) }}>{label}</button>)}
         {technical && <button type="button" role="tab" aria-selected={detailTab === 'ids'} className={detailTab === 'ids' ? 'selected' : ''} onClick={() => { setDetailTab('ids'); onCpeTabChange('ids') }}>Mapa de IDs</button>}
       </nav>
       <div className="cpe-detail-content" role="tabpanel">
@@ -394,7 +394,7 @@ export default function CpeWorkspace({ canOperate, technical, view, role, select
         </details>
       </div> : detailTab === 'telemetry' ? <TelemetryView detail={detail} cpuHistory={cpuHistory} hardwareHistory={hardwareHistory} sampleIntervalMinutes={sampleIntervalMinutes} />
         : detailTab === 'wifi-analysis' ? <WifiAnalysisView key={selectedCpeId} sn={selectedCpeId} />
-        : detailTab === 'operations' ? canOperate ? <CpeOperations key={selectedCpeId} sn={selectedCpeId} archived={!!detail.archivedAt} revision={opRevision}/> : <p>Acesso restrito.</p>
+        : detailTab === 'operations' ? canOperate ? <CpeOperations key={selectedCpeId} sn={selectedCpeId} archived={!!detail.archivedAt} timeZone={timeZone} revision={opRevision}/> : <p>Acesso restrito.</p>
         : detailTab === 'history' ? <TimelineView key={selectedCpeId + detailTab} history data={tabData} loading={tabLoading} />
         : detailTab === 'neighbors' ? <NeighborView key={selectedCpeId} data={tabData} loading={tabLoading} />
         : detailTab === 'local-network' ?

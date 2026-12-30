@@ -964,3 +964,5 @@
 .design-reset .op-unknown,.design-reset .op-expired { color:#be8012; }
 .design-reset .op-completed { color:#149772; }
 .design-reset .op-cancelled { color:var(--muted); }
+.app-shell.design-reset :is(.inventory-page,.cpe-identity) .eyebrow { background:transparent; }
+.design-reset .op-panel th small { display:block; margin-top:3px; font-weight:400; text-transform:none; }
