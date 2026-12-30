@@ -3,7 +3,6 @@ export type UserProfileMode = 'supervisao' | 'analista' | 'atendimento';
 export type DashboardWidgetId =
   | 'stability'
   | 'lifecycle'
-  | 'traffic'
   | 'quality'
   | 'models'
   | 'firmware';
@@ -12,7 +11,6 @@ export type CpeTabId =
   | 'overview'
   | 'wifi-analysis'
   | 'atendimento'
-  | 'traffic'
   | 'cpu'
   | 'reboots'
   | 'timeline'
@@ -30,15 +28,15 @@ export interface ProfilePreferences {
 export const DEFAULT_PREFERENCES: ProfilePreferences = {
   activeProfile: 'supervisao',
   showRawAdminData: false,
-  widgetsOrder: ['stability', 'lifecycle', 'traffic', 'models', 'quality', 'firmware'],
-  cpeTabsOrder: ['overview', 'wifi-analysis', 'atendimento', 'traffic', 'cpu', 'reboots', 'timeline', 'clients', 'configuration']
+  widgetsOrder: ['stability', 'lifecycle', 'models', 'quality', 'firmware'],
+  cpeTabsOrder: ['overview', 'wifi-analysis', 'atendimento', 'cpu', 'reboots', 'timeline', 'clients', 'configuration']
 };
 
 export const PROFILE_LABELS: Record<UserProfileMode, { label: string; icon: string; description: string }> = {
   supervisao: {
     label: 'Gerência',
     icon: 'LineChart',
-    description: 'Foco executivo em KPIs agregados, estabilidade e tráfego'
+    description: 'Disponibilidade das CPEs, estabilidade e versões de firmware'
   },
   analista: {
     label: 'Redes',

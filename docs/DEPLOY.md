@@ -4,7 +4,7 @@ O único instalador é `install.sh`. Use a distribuição extraída fora de `/op
 
 ## Distribuição
 
-Use SemVer e um hash Git completo. A versão do backend, frontend, pacote de mapas e lockfiles precisa coincidir. Aumente a versão a cada publicação. O instalador aceita a transição de `0.21.0-preview` para `0.21.0-rc.1`. Reexecutar a mesma versão exige o mesmo commit e manifesto.
+Use SemVer e um hash Git completo. A versão do backend, frontend, pacote de mapas e lockfiles precisa coincidir. Aumente a versão a cada publicação. A atualização de `0.21.0-rc.1` para `0.21.0-rc.2` mantém o esquema 1 e permite retornar à versão anterior. Reexecutar a mesma versão exige o mesmo commit e manifesto.
 
 Na raiz do repositório, confirme o commit a homologar e use Docker local com BuildKit, Git, Bash, Python 3 e OpenSSL. O teste do instalador exige Debian 13 e usuário não root com acesso ao Docker local.
 

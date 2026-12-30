@@ -1,5 +1,10 @@
 # Alterações
 
+## 0.21.0-rc.2
+
+- O painel exibe estabilidade, presença, modelos, qualidade dos dados e firmware das CPEs. A remoção do bloco de tráfego agregado preserva a ordem dos demais blocos salva no navegador.
+- A ficha identifica a faixa de frequência do Wi-Fi e mantém os diagnósticos de rádio e de potência óptica.
+
 ## 0.21.0-rc.1
 
 - Instalador único com instalação, atualização, verificação, status e rollback. A troca preserva o PostgreSQL e mantém as imagens anteriores.

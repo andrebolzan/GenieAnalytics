@@ -1,6 +1,6 @@
-import { useState, useEffect } from 'react';
-import { ArrowUp, ArrowDown, GripVertical, CheckCircle2, AlertTriangle, ShieldCheck, Wifi, Activity, RotateCcw } from 'lucide-react';
-import type { DashboardWidgetId } from '../types/profile';
+import { useState } from 'react';
+import { ArrowUp, ArrowDown, GripVertical } from 'lucide-react';
+import { DEFAULT_PREFERENCES, type DashboardWidgetId } from '../types/profile';
 import './DashboardWidgets.css';
 
 interface DashboardWidgetsProps {
@@ -14,14 +14,7 @@ interface DashboardWidgetsProps {
   onOpenSection: (section: string) => void;
 }
 
-const DEFAULT_WIDGET_ORDER: DashboardWidgetId[] = [
-  'stability',
-  'lifecycle',
-  'traffic',
-  'models',
-  'quality',
-  'firmware'
-];
+const DEFAULT_WIDGET_ORDER = DEFAULT_PREFERENCES.widgetsOrder;
 
 export default function DashboardWidgets({
   overview,
@@ -36,7 +29,11 @@ export default function DashboardWidgets({
   const [widgetOrder, setWidgetOrder] = useState<DashboardWidgetId[]>(() => {
     try {
       const saved = localStorage.getItem('genieanalytics.widgetsOrder');
-      if (saved) return JSON.parse(saved);
+      const order: unknown = saved && JSON.parse(saved);
+      if (Array.isArray(order)) {
+        const valid = order.filter((id): id is DashboardWidgetId => DEFAULT_WIDGET_ORDER.includes(id));
+        return [...new Set([...valid, ...DEFAULT_WIDGET_ORDER])];
+      }
     } catch {}
     return DEFAULT_WIDGET_ORDER;
   });
@@ -115,30 +112,6 @@ export default function DashboardWidgets({
           </div>
         );
 
-      case 'traffic':
-        return (
-          <div className="widget-body">
-            <div className="widget-kpi-main">
-            <span className="kpi-value text-accent">—</span>
-              <span className="kpi-label">Tráfego Agregado no Parque</span>
-            </div>
-            <div className="widget-kpi-grid">
-              <div>
-                <strong>—</strong>
-                <span>Download (RX)</span>
-              </div>
-              <div>
-                <strong>—</strong>
-                <span>Upload (TX)</span>
-              </div>
-              <div>
-                <strong>—</strong>
-                <span>Latência Média</span>
-              </div>
-            </div>
-          </div>
-        );
-
       case 'models':
         const models = distribution?.models || [];
         return (
@@ -203,7 +176,6 @@ export default function DashboardWidgets({
   const widgetTitles: Record<DashboardWidgetId, string> = {
     stability: 'Estabilidade Global do Parque',
     lifecycle: 'Ciclo de Vida e Presença',
-    traffic: 'Vazão e Tráfego Agregado',
     models: 'Distribuição de Modelos',
     quality: 'Qualidade dos Dados TR-069',
     firmware: 'Fragmentação de Firmware'

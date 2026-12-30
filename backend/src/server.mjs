@@ -245,9 +245,9 @@ app.get("/analytics/api/admin/services", { preHandler: adminOnly }, async (reque
       try {
         if (!historyAvailable()) throw new Error("not configured");
         await pingHistoryStore();
-        return { status: "up", detail: "O PostgreSQL de histórico e controle respondeu ao ping." };
+        return { status: "up", detail: "O PostgreSQL do GenieAnalytics respondeu ao ping." };
       } catch {
-        return { status: "down", detail: "O PostgreSQL de histórico e controle não respondeu ao ping." };
+        return { status: "down", detail: "O PostgreSQL do GenieAnalytics não respondeu ao ping." };
       }
     })()
   ]);
@@ -279,7 +279,7 @@ app.get("/analytics/api/system-metrics", async () => {
 });
 
 app.get("/analytics/api/admin/about", { preHandler: adminOnly }, async () => ({
-  application: "GenieACS Analytics", version: "0.21.0-rc.1", startedAt: new Date(startedAt).toISOString(),
+  application: "GenieACS Analytics", version: "0.21.0-rc.2", startedAt: new Date(startedAt).toISOString(),
   nodeVersion: process.version, activeDatabase: database.databaseName, runtimeMode: APP_MODE,
   historyStore: "PostgreSQL",
   accessMode: "read-only queries"

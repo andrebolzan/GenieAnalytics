@@ -375,7 +375,7 @@ export default function CpeWorkspace({ technical, view, role, selectedCpeId, sel
           <summary>Cobertura e cálculo da nota</summary>
           {detail.wifiScore?.coverage && <p>
             Clientes com RSSI válido: {detail.wifiScore.coverage.withRssi} de {detail.wifiScore.coverage.clients} ·
-            Canais com Site Survey na mesma banda: {detail.wifiScore.coverage.surveyed} de {detail.wifiScore.coverage.channels}
+            Canais com Site Survey na mesma faixa de frequência: {detail.wifiScore.coverage.surveyed} de {detail.wifiScore.coverage.channels}
           </p>}
           <p>Sinal (60%): média dos pontos por cliente associado. De −90 a −50 dBm, a nota sobe de 0 a 100, com limite nos extremos.</p>
           <p>Canal (40%): média dos canais avaliados. Cada BSSID no mesmo canal desconta 20 pontos de 100, até zero. Em 2,4 GHz, redes a 1–4 canais de distância descontam 16, 12, 8 ou 4 pontos. É uma estimativa de concorrência.</p>
@@ -875,7 +875,7 @@ function WifiScorePanel({ score }: { score: CpeDetails['wifiScore'] }) {
     </div>)}
     {score?.total == null && <p>{!score ? 'A CPE não informou dados para o cálculo.' :
       [score.signal == null && 'Sem sinal RSSI válido de clientes associados.',
-       score.channel == null && 'Sem dados de redes vizinhas na banda do canal avaliado.'].filter(Boolean).join(' ')}</p>}
+       score.channel == null && 'Sem dados de redes vizinhas na faixa de frequência do canal avaliado.'].filter(Boolean).join(' ')}</p>}
   </section>
 }
 
