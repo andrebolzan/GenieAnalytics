@@ -1,5 +1,12 @@
 # Alterações
 
+## 0.21.0-rc.8
+
+- Dashboard Geral e Dashboard de KPIs independentes, com testes de navegação, filtro e totais compartilhados.
+- Wi-Fi Analyzer diferencia a frequência do canal primário do centro do bloco e preserva arcos esquemáticos sem RSSI.
+- Rede Local distingue clientes ativos, inativos, históricos e sem estado recente. Atendimento N1 exibe um resumo e mantém as leituras técnicas na ficha.
+- A gravação de CPU considera o serial e o horário de origem, inclusive sob concorrência. Leituras repetidas no histórico são agrupadas sem apagar registros.
+
 ## 0.21.0-rc.7
 
 - Gerência volta a oferecer Dashboard Geral e Dashboard de KPIs com uma única consulta ao parque.

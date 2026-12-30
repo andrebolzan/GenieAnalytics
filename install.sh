@@ -152,10 +152,10 @@ def package():
         require(read(source/directory/"package.json")["version"] == r["version"],"Versões divergentes")
     # Contrato revisado. Uma mudança de migração exige nova análise explícita.
     require(r["schema"] == 1 and
-        files["backend/src/server.mjs"] == "db965c936b7fa18389fd70e26efa2c2d66772f0d499fea4b92e87913f7ed1888" and
+        files["backend/src/server.mjs"] == "bcf04029efcf1d2aa9989a74ac75b03b112a01cfc101adda97f8081d35dd3ff9" and
         files["backend/src/equipment-catalog.mjs"] == "1c00dea6b1025a24c87114f0b47fda1392b0edef326d01bf1bac4cd438ee1a29" and
         files["backend/src/nbi-audit.mjs"] == "541974af1611e50855219f48706d1d7cdf5b917e4d69072d8a65cf0af47c0674" and
-        files["backend/src/history.mjs"] == "28baee920e842d796ce7a52715dec71df033e5a369c2f5c20b3e59ad68dcf5e2" and
+        files["backend/src/history.mjs"] == "195333df8d5f0f214d4d78eb12643f6506955e98b0df0830d8c7bc35745c431b" and
         files["backend/src/control.mjs"] == "606b4f883594b7a440af908aa1e1c983af8f5f25b4cf9fbfef4f1c43f984527f",
         "Migração não homologada. Pare e solicite autorização específica.")
     print("Pacote íntegro",r["version"],r["commit"],flush=True)

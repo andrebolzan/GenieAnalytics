@@ -1,3 +1,4 @@
+import { centerChannel, channelFrequency } from "./wifi-score.mjs";
 // Apenas folhas explícitas. Nunca projetar DeviceInfo ou a configuração inteira.
 const roots = ["Device.DeviceInfo.", "InternetGatewayDevice.DeviceInfo."];
 export const cpuPaths = roots.flatMap(root =>
@@ -83,8 +84,8 @@ export function normalizeWifiChannels(fields) {
     const contiguous = [2,4,8].includes(occupied.length) && occupied.every((n,i)=>n===occupied[0]+4*i);
     const reported = bandwidth(row.CurrentOperatingChannelBandwidth) ?? bandwidth(row.OperatingChannelBandwidth);
     const inferred = contiguous && (band==="5g" || occupied.length===2) ? occupied.length*20 : null;
-    const width = reported ?? inferred;
-    const centerChannel = contiguous && width===inferred ? (occupied[0]+occupied.at(-1))/2 : channel;
+    const width = reported && reported<=(band==="2g"?40:160) ? reported : inferred;
+    const center = centerChannel(channel,width,occupied);
     const networks = [];
     if (radioIndex>100) {
       networks.push({accessPoint:String(radioIndex-100),ssid:row.SSID || null});
@@ -99,8 +100,9 @@ export function normalizeWifiChannels(fields) {
           networks.push({accessPoint:String(i),ssid:fields[`CPE.${ssidPath}.SSID`] || null});
       }
     }
-    return [{radioIndex,channel,primary:primary || null,band,centerChannel,channelsInUse:occupied,
-      bandwidth:width,inferredWidth:!reported && !!inferred,networks,
+    return [{radioIndex,channel,primary:primary || null,band,centerChannel:center,frequencyMHz:channelFrequency(channel),
+      centerMHz:channelFrequency(center),channelsInUse:occupied,
+      bandwidth:width,inferredWidth:reported!==width && !!inferred,networks,
       enabled:automatic(row.Enable)!==false && !/^(down|disabled)$/i.test(row.Status),
       isAuto:automatic(row.AutoChannelEnable),isDfs:channel>=52 && channel<=144}];
   });
@@ -183,18 +185,33 @@ export function readHardware(entries,now,interval) {
   return {ram,sensors,ramUsedPercent:ready(ram)?ram.value:null,temperatureC:ready(sensors[0])?sensors[0].value:null};
 }
 
-const macKey=mac=>String(mac||"").replace(/[:-]/g,"").toLowerCase();
+const macKey=mac=>String(mac||"").trim().replace(/[.:-]/g,"").toLowerCase();
 const bool=value=>/^(true|1|enabled)$/i.test(String(value))?true:/^(false|0|disabled)$/i.test(String(value))?false:null;
 export function localDevices(entries,associated,now,interval) {
   const hosts=new Map(), byMac=new Map(), wifi=new Map(), totals=new Map();
-  const seen=new Map();
+  const stations=new Map();
+  const recent=time=>!!time && now-Date.parse(time)<=2*interval;
+  const counters=[];
   let reportedHosts=null;
   for (const {path,value,timestamp} of entries) {
-    if (/\.AssociatedDevice\.\d+\.(?:MACAddress|AssociatedDeviceMACAddress)$/.test(path))
-      seen.set(macKey(value),sampleTime(timestamp,now));
+    const station=path.match(/\.(?:WLANConfiguration|AccessPoint)\.(\d+)\.AssociatedDevice\.(\d+)\.(\w+)$/);
+    if (station) {
+      const key=station[1]+":"+station[2];
+      if (!stations.has(key)) stations.set(key,{});
+      const info=stations.get(key);
+      const time=sampleTime(timestamp,now);
+      if (["MACAddress","AssociatedDeviceMACAddress"].includes(station[3])) info.seen=time;
+      if (station[3]==="Active") info.activeAt=time;
+      if (["SignalStrength","X_HW_RSSI","X_RSSI"].includes(station[3]) && numeric(value)<0 && numeric(value)>=-100)
+        info[station[3]==="SignalStrength"?"standardAt":"vendorAt"]=time;
+      continue;
+    }
     if (path.endsWith(".Hosts.HostNumberOfEntries")) reportedHosts=numeric(value);
     const count=path.match(/\.(?:WLANConfiguration|AccessPoint)\.(\d+)\.(?:TotalAssociations|AssociatedDeviceNumberOfEntries)$/);
-    if (count && Number.isInteger(numeric(value)) && numeric(value)>=0) totals.set(count[1],numeric(value));
+    if (count && Number.isInteger(numeric(value)) && numeric(value)>=0) {
+      totals.set(count[1],numeric(value));
+      if (recent(sampleTime(timestamp,now))) counters.push(numeric(value));
+    }
     const normalized=path.replace(/\.IPv6Address\.1\.IPAddress$/, ".IPv6Address")
       .replace(/\.IPv4Address\.1\.IPAddress$/, ".IPAddress");
     const match=normalized.match(/^((?:InternetGatewayDevice\.LANDevice\.1|Device)\.Hosts\.Host|Device\.DHCPv4\.Server\.Pool\.\d+\.Client)\.(\d+)\.(\w+)$/);
@@ -216,7 +233,7 @@ export function localDevices(entries,associated,now,interval) {
     const active=bool(host.Active), ap=String(host.Layer2Interface||"").match(/(?:WLANConfiguration|AccessPoint)\.(\d+)/)?.[1];
     const wireless=!!ap || /wi-?fi|wireless|802\.11|wlan/i.test(host.InterfaceType||"");
     host.lastSeen=host.activeAt || host.lastSeen;
-    const recentlyObserved=!!host.lastSeen && now-Date.parse(host.lastSeen)<=2*interval;
+    const recentlyObserved=recent(host.lastSeen);
     const record={mac,active,source:host.source,ip:host.IPAddress||null,hostname:host.HostName||host.Hostname||null,
       ipv6:host.IPv6Address || null, addressSource:host.AddressSource || (host.Chaddr?"DHCP":null),
       leaseRemaining:numeric(host.LeaseTimeRemaining ?? host.LeaseTime),
@@ -229,17 +246,31 @@ export function localDevices(entries,associated,now,interval) {
       leaseRemaining:main.leaseRemaining??extra?.leaseRemaining});
     if (active===true && wireless && (!ap || totals.get(ap)!==0)) {
       const signal=numeric(host.X_HW_RSSI);
-      wifi.set(key,{...record,rssi:(!host.rssiAt || now-Date.parse(host.rssiAt)<=2*interval) && signal>=-100 && signal<=-1?signal:null});
+      wifi.set(key,{...record,signalRecent:recent(host.rssiAt),rssi:signal>=-100 && signal<=-1?signal:null});
     }
   }
   for (const client of associated) {
     const key=macKey(client.mac);
-    if (!/^[a-f0-9]{12}$/.test(key) || /^(0{12}|f{12})$/.test(key) || client.active===false || totals.get(String(client.accessPoint))===0) continue;
+    if (!/^[a-f0-9]{12}$/.test(key) || /^(0{12}|f{12})$/.test(key)) continue;
     const host=byMac.get(key);
-    const lastSeen=seen.get(key)||host?.lastSeen||null;
-    if (host?.active===false && host.lastSeen && (!lastSeen || lastSeen<=host.lastSeen) && !totals.get(String(client.accessPoint))) continue;
-    wifi.set(key,{...client,lastSeen,ip:client.ip||host?.ip||null,rssi:client.rssi??wifi.get(key)?.rssi??null,
-      active:true,recentlyObserved:!!lastSeen && now-Date.parse(lastSeen)<=2*interval});
+    const {stationKey,...data}=client;
+    const info=stations.get(stationKey);
+    const lastSeen=info?.activeAt || info?.seen || host?.lastSeen || null;
+    if (client.active===false || totals.get(String(client.accessPoint))===0) {
+      if (!host) byMac.set(key,{mac:client.mac,ip:client.ip,source:"wifi",wireless:true,active:client.active===false?false:null,
+        interfaceType:"Wi-Fi",accessPoint:client.accessPoint,lastSeen,recentlyObserved:recent(lastSeen)});
+      if (client.active===false && host?.accessPoint===client.accessPoint && lastSeen && (!host.lastSeen || lastSeen>=host.lastSeen)) {
+        wifi.delete(key);
+        host.active=false;
+      }
+      continue;
+    }
+    if (host && !host.wireless && host.active && host.lastSeen && (!lastSeen || host.lastSeen>=lastSeen)) continue;
+    if (host?.active===false && (!lastSeen || (host.lastSeen && lastSeen<=host.lastSeen))) continue;
+    const fallback=wifi.get(key);
+    const signalRecent=client.rssi==null ? fallback?.signalRecent===true : recent(info && Object.hasOwn(info,"vendorAt") ? info.vendorAt : info?.standardAt);
+    wifi.set(key,{...data,lastSeen,ip:client.ip||host?.ip||null,rssi:client.rssi??fallback?.rssi??null,
+      signalRecent,active:true,recentlyObserved:recent(lastSeen)});
   }
   const wifiClients=[...wifi.values()];
   for (const [key,client] of wifi) {
@@ -250,8 +281,24 @@ export function localDevices(entries,associated,now,interval) {
   }
   const neighbors=[...byMac.values()];
   const reported=totals.size ? [...totals.values()].reduce((n,v)=>n+v,0) : null;
+  const observed=neighbors.filter(h=>h.recentlyObserved && h.active!=null);
+  const active=observed.filter(h=>h.active);
+  const recentWifi=wifiClients.filter(c=>c.recentlyObserved);
+  const count=counters.length ? counters.reduce((n,v)=>n+v,0) : null;
+  const empty=reportedHosts===0 && !neighbors.length;
   return {neighbors,wifiClients,neighborCount:neighbors.length || (Number.isInteger(reportedHosts) && reportedHosts>=0 ? reportedHosts : null),
-    wiredHosts:neighbors.some(h=>h.active!=null) ? neighbors.filter(h=>h.active===true && !h.wireless && /ethernet|cabo/i.test(h.interfaceType)).length : null,
-    activeHosts:neighbors.some(h=>h.active!=null)?neighbors.filter(h=>h.active).length:null,
-    wifiClientCount:wifiClients.length ? Math.max(wifiClients.length,reported??0) : reported,reportedAssociations:reported};
+    wiredHosts:observed.length || empty ? active.filter(h=>!h.wireless && /ethernet|cabo/i.test(h.interfaceType)).length : null,
+    activeHosts:observed.length || empty ? active.length : null,
+    wifiClientCount:recentWifi.length ? Math.max(recentWifi.length,count??0) : count,reportedAssociations:reported};
+}
+
+// Only the current observation of the weak client can support an N1 alert.
+export function wifiAlert({neighbors,wifiClients}) {
+  const weak=wifiClients.filter(c=>c.active && c.recentlyObserved && c.signalRecent && c.rssi>=-100 && c.rssi<=-71);
+  if (!weak.length) return null;
+  const repeater=weak.some(c=>{
+    const host=neighbors.find(h=>macKey(h.mac)===macKey(c.mac));
+    return /(?:^|[^a-z])(?:repeater|extender|repetidor)(?:[^a-z]|$)/i.test(host?.hostname || "");
+  });
+  return repeater ? "possible-repeater" : "weak-client";
 }

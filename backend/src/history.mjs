@@ -121,16 +121,22 @@ export function cpuSampleRetentionDays() { return Number.isFinite(RETENTION_DAYS
 export function cpeDiffRetentionDays() { return Number.isFinite(DIFF_RETENTION_DAYS) && DIFF_RETENTION_DAYS >= 1 ? Math.min(DIFF_RETENTION_DAYS, 90) : 7; }
 
 export async function recordCpuSample(deviceId, metric) {
-  if (!sql || !metric) return;
-  const cleanDeviceId = sanitizeMongoValue(deviceId);
-  const cleanMetric = sanitizeMongoValue(metric);
-  const inserted=await sql`
-    INSERT INTO cpe_cpu_samples (device_id,value,parameter_path,parameter_timestamp,collected_at)
-    SELECT ${cleanDeviceId},${cleanMetric.value},${cleanMetric.path},${cleanMetric.timestamp},NOW()
-    WHERE NOT EXISTS (SELECT 1 FROM cpe_cpu_samples WHERE device_id=${cleanDeviceId}
-      AND parameter_path=${cleanMetric.path} AND parameter_timestamp=${cleanMetric.timestamp}
-      AND collected_at>=NOW()-interval '1 day') RETURNING id`;
-  return inserted.length>0;
+  if (!sql || !deviceId || !metric?.timestamp) return false;
+  const sn = sanitizeMongoValue(deviceId);
+  const {value, path, timestamp} = sanitizeMongoValue(metric);
+  const source = new Date(timestamp);
+  if (!Number.isFinite(source.getTime())) return false;
+  // One device can expose the same reading through standard and vendor paths.
+  return sql.begin(async tx => {
+    await tx`SELECT pg_advisory_xact_lock(hashtext('cpe_cpu_samples'),hashtext(${sn}))`;
+    const inserted = await tx`
+      INSERT INTO cpe_cpu_samples (device_id,value,parameter_path,parameter_timestamp,collected_at)
+      SELECT ${sn},${value},${path},${source},NOW()
+      WHERE NOT EXISTS (SELECT 1 FROM cpe_cpu_samples
+        WHERE device_id=${sn} AND parameter_timestamp=${source})
+      RETURNING id`;
+    return inserted.length > 0;
+  });
 }
 
 export async function getCpuSamples(deviceId, hours = 720) {
@@ -138,10 +144,11 @@ export async function getCpuSamples(deviceId, hours = 720) {
   const safeHours = Math.min(24 * 365, Math.max(1, Number.parseInt(String(hours), 10) || 720));
   if (await hasSimulation(sql)) return simulationCpu(sql, deviceId, safeHours);
   return await sql`
-    SELECT value, parameter_path AS "parameterPath", parameter_timestamp AS "parameterTimestamp", collected_at AS "collectedAt"
+    SELECT DISTINCT ON (COALESCE(parameter_timestamp,collected_at))
+      value, parameter_path AS "parameterPath", parameter_timestamp AS "parameterTimestamp", collected_at AS "collectedAt"
     FROM cpe_cpu_samples
     WHERE device_id=${deviceId} AND collected_at >= NOW() - (${safeHours} * INTERVAL '1 hour')
-    ORDER BY collected_at ASC LIMIT 20000`;
+    ORDER BY COALESCE(parameter_timestamp,collected_at), collected_at DESC, id DESC LIMIT 20000`;
 }
 
 export async function saveCpeLocation(deviceId, fields, username) {

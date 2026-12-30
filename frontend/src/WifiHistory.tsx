@@ -8,7 +8,7 @@ export type Channel = {
 }
 export type Neighbor = {
   ssid?: string | null; bssid: string; rssi?: number | null; collectedAt: string
-  channel?: number; bandwidth?: number | null
+  channel?: number; centerChannel?:number; bandwidth?: number | null
 }
 export type ChannelRecommendation = {
   radioIndex: number; band: '2g' | '5g'; currentChannel: number; suggestedChannel: number | null

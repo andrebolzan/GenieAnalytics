@@ -60,7 +60,10 @@ export function registerClientsRoute(app, { current, requireUniqueSerial, getCpe
           if (!key) continue;
           const current=byMac.get(key);
           if (current) {
-            current.hostname ||= row.hostname;
+            if (!current.hostname && row.hostname) {
+              current.hostname=row.hostname;
+              current.historicalHostname=true;
+            }
             continue;
           }
           const wireless=!!row.accessPoint || /wi-?fi|wireless|802\.11/i.test(row.interfaceType || "");
@@ -69,6 +72,13 @@ export function registerClientsRoute(app, { current, requireUniqueSerial, getCpe
       }
       for (const item of byMac.values()) {
         item.vendor ||= lookupVendor(item.mac);
+        if (current && !live) {
+          item.historical=true;
+          item.active=null;
+          item.recentlyObserved=false;
+        }
+        if (item.historical || item.recentlyObserved===false || item.signalRecent===false || item.active===false)
+          item.rssi=null;
         if (live && item.wifi && !item.historical) {
           const radios=channelHistory.filter(r=>r.networks?.some(n=>n.accessPoint===String(item.accessPoint)));
           const radio=radios.length===1 ? radios[0] : null;

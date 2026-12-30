@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { scoreText, spectrum } from '../src/cpeDisplay.ts'
+import { frequency, scoreText, spectrum } from '../src/cpeDisplay.ts'
 
 test('ficha distingue ausência, fator isolado e zero medido', () => {
   assert.equal(scoreText(), 'Indisponível')
@@ -16,4 +16,12 @@ test('arcos centrados em MHz separam esquema de RSSI medido',()=>{
   assert.deepEqual(own[20],[5210,1])
   assert.deepEqual(own[40],[5250,0])
   assert.deepEqual(spectrum(5,20,-55)[20],[2432,-55])
+})
+
+test('canais especiais e frequências inválidas não deslocam os arcos',()=>{
+  assert.equal(frequency("14"),2484)
+  assert.equal(frequency(149),5745)
+  assert.equal(frequency(2412),null)
+  assert.deepEqual(spectrum(0,20,null),[])
+  assert.deepEqual(spectrum(149,20,-72)[20],[5745,-72])
 })

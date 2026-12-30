@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { calculateWifiScore, normalizeWifiClients, recommendWifiChannels } from "../src/wifi-score.mjs";
+import { centerChannel, channelFrequency, calculateWifiScore, normalizeWifiClients, recommendWifiChannels } from "../src/wifi-score.mjs";
 
 function score(signals, survey, channels = [1]) {
   return calculateWifiScore({
@@ -128,4 +128,12 @@ test("deduplica redes vizinhas pelo BSSID usando a leitura mais recente", () => 
   ], now);
   assert.equal(recommendations[0].neighborsConsidered, 1);
   assert.equal(recommendations[0].suggestedChannel, 1);
+});
+
+test("converte canais primários e blocos agregados para MHz sem trocar a banda",()=>{
+  assert.deepEqual([1,6,13,14,36,149,177,0,15,2412].map(channelFrequency),[2412,2437,2472,2484,5180,5745,5885,null,null,null]);
+  assert.equal(channelFrequency(centerChannel(36,80)),5210);
+  assert.equal(channelFrequency(centerChannel(48,80)),5210);
+  assert.equal(channelFrequency(centerChannel(149,80)),5775);
+  assert.equal(channelFrequency(centerChannel(11,40,[7,11])),2452);
 });

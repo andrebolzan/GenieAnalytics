@@ -20,9 +20,9 @@ Administradores e Redes podem pesquisar tarefas e falhas por equipamento, consul
 
 Rede Local distingue dispositivos conhecidos e ativos, endereços e concessões DHCP. O analisador diferencia os canais da CPE das redes vizinhas. Arcos sem RSSI são esquemáticos.
 
-A ficha e o diagnóstico rápido mostram hosts LAN, canais Wi-Fi e leituras de hardware com horário de origem. O sinal óptico RX vem desativado e pode ser habilitado nas configurações da Administração.
+Atendimento N1 resume contato, clientes Wi-Fi e hosts LAN. A ficha da CPE exibe canais, frequências, uptime, CPU, RAM e sensores individuais com horário de origem. O sinal óptico RX vem desativado e pode ser habilitado nas configurações da Administração.
 
-A candidata 0.21.0-rc.7 registra cada tentativa no PostgreSQL antes do envio pela NBI. A atualização usa as migrações aditivas `nbi-operations-v1` e `equipment-catalog-v1`. QA usa dados sintéticos e bloqueia comandos reais. Um resultado indeterminado exige conferência no GenieACS antes de repetir a operação.
+A candidata 0.21.0-rc.8 registra cada tentativa no PostgreSQL antes do envio pela NBI. A atualização usa as migrações aditivas `nbi-operations-v1` e `equipment-catalog-v1`. QA usa dados sintéticos e bloqueia comandos reais. Um resultado indeterminado exige conferência no GenieACS antes de repetir a operação.
 
 ## Execução local
 
@@ -45,4 +45,4 @@ Execute `sh test/qa.sh` para validar QA. A suíte utiliza containers temporário
 - [Pendências de homologação](docs/ROADMAP.md)
 - [Mudanças](CHANGELOG.md) e [regras do repositório](AGENTS.md)
 
-A única branch de trabalho é `main`. O instalador é exclusivo de PRD. A versão candidata é 0.21.0-rc.7. Use o hash Git para identificar o código exato.
+A única branch de trabalho é `main`. O instalador é exclusivo de PRD. A versão candidata é 0.21.0-rc.8. Use o hash Git para identificar o código exato.

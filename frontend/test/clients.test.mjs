@@ -120,3 +120,17 @@ test('Wi-Fi limita os intervalos ao período e mantém leituras antigas sem dura
   assert.match(neighbors,/1 BSSID.*2 leitura/)
   assert.match(neighbors,/-42 dBm.*-41 dBm/)
 })
+
+test('rede local exibe metadados, ícones por tipo e separa histórico de leitura atual',async()=>{
+  const { ClientsView }=await loadView()
+  const items=['iPhone','Smart-TV','Desktop','Notebook','Galaxy','Router','outro'].map((hostname,i)=>({
+    mac:'02:00:00:00:00:0'+i,hostname,active:i<3,historical:i===4,recentlyObserved:i<4,
+    interfaceType:i===0?'Ethernet':'Wi-Fi',wifi:i!==0,rssi:i>=3?-80:-55,vendor:'Exemplo',
+    ip:'192.0.2.1',ipv6:'2001:db8::1',addressSource:'DHCP',leaseRemaining:600,ssid:'Sala'
+  }))
+  const html=renderToStaticMarkup(createElement(ClientsView,{data:{items,lan:{dhcp:true,gateway:'192.0.2.254'}}}))
+  for (const text of ['iPhone','lucide-tv','lucide-monitor','lucide-laptop','lucide-smartphone','lucide-router','lucide-circle-help',
+    'lucide-cable','lucide-wifi','Ativo','Inativo','Somente histórico','Sem data de origem','SSID Sala','2001:db8::1',
+    '02:00:00:00:00:00','192.0.2.254','Servidor DHCP','Exemplo']) assert.ok(html.includes(text),text)
+  assert.doesNotMatch(html,/-80 dBm/)
+})

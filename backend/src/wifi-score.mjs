@@ -13,7 +13,7 @@ export function normalizeWifiClients(fields) {
     const clientMatch = fullPath.match(/AssociatedDevice\.(\d+)\./);
     if (!apMatch || !clientMatch) continue;
     const key = `${apMatch[1]}:${clientMatch[1]}`;
-    if (!clients.has(key)) clients.set(key, { accessPoint: apMatch[1], mac: "", ip: null, rssi: null, reportedSignal: null, xRssi: null, downlinkRate: null, uplinkRate: null });
+    if (!clients.has(key)) clients.set(key, { stationKey:key, accessPoint: apMatch[1], mac: "", ip: null, rssi: null, reportedSignal: null, xRssi: null, downlinkRate: null, uplinkRate: null });
     const client = clients.get(key);
     if (field === "Active") client.active = !/^(false|0|disabled)$/i.test(String(value).trim());
     if (field === "MACAddress") client.mac = typeof value === "string" ? value.trim() : "";
@@ -97,16 +97,34 @@ function channelWidth(value) {
   return [20, 40, 80, 160].includes(width) ? width : 20;
 }
 
-function channelFrequency(channel) {
+export function channelFrequency(channel) {
+  if (!band(channel)) return null;
   if (channel === 14) return 2484;
-  return channel <= 14 ? 2407 + channel * 5 : 5000 + channel * 5;
+  return channel <= 13 ? 2407 + channel * 5 : 5000 + channel * 5;
+}
+
+// In 5 GHz a bonded block has a fixed centre. In 2.4 GHz the secondary
+// channel can be above or below the primary, so only trust ChannelsInUse.
+export function centerChannel(channel, width, occupied = []) {
+  if (occupied.length>1 && occupied.length*20===width && occupied.includes(channel) &&
+      occupied.every((n,i)=>n===occupied[0]+4*i))
+    return (occupied[0]+occupied.at(-1))/2;
+  if (band(channel)!=="5g" || ![40,80,160].includes(width)) return channel;
+  const size = width/20;
+  for (const [start,end] of [[36,64],[100,144],[149,177]]) {
+    if (channel<start || channel>end || (channel-start)%4) continue;
+    const first = start + Math.floor((channel-start)/(4*size))*4*size;
+    const last = first+4*(size-1);
+    if (last<=end) return (first+last)/2;
+  }
+  return channel;
 }
 
 function interference(candidate, neighbors) {
   const candidateWidth = channelWidth(candidate.bandwidth);
   return neighbors.reduce((score, neighbor) => {
     const reach = (candidateWidth + channelWidth(neighbor.bandwidth)) / 2;
-    const distance = Math.abs(channelFrequency(candidate.channel) - channelFrequency(neighbor.channel));
+    const distance = Math.abs(channelFrequency(centerChannel(candidate.channel, candidateWidth)) - channelFrequency(centerChannel(neighbor.channel, neighbor.bandwidth)));
     const overlap = Math.max(0, 1 - distance / reach);
     const signalWeight = Math.max(0.05, (neighbor.rssi + 100) / 70);
     return score + overlap * signalWeight;

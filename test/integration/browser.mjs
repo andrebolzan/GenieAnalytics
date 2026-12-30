@@ -37,6 +37,75 @@ try {
     [...document.querySelectorAll('.side-nav button')].every(b=>b.scrollWidth<=b.clientWidth+1))
   await page.setViewportSize({width:1440,height:980})
   console.log('OK painel de CPEs com ordem anterior, padrão restaurado e navegação em 390 px')
+  // Regressões de Gerência, Analisador e Atendimento. Não executar ações NBI.
+  {
+    const openKpis = () => page.getByRole('button',{name:'Dashboard de KPIs',exact:true}).click()
+    await page.getByRole('button',{name:'Dashboard Geral',exact:true}).click()
+    await page.locator('.manufacturer-panel canvas').first().waitFor()
+    assert.equal(await titles.count(),0)
+    const fleet = await (await page.request.get(base+'api/dashboard')).json()
+    assert.equal(fleet.general.distribution.manufacturers.reduce((sum,m)=>sum+m.devices,0),fleet.inventory)
+    assert.equal(fleet.general.stabilitySummary.stabilityByManufacturer.reduce((sum,m)=>sum+m.tracked,0),fleet.stability.evaluated)
+    const filter=page.locator('.fleet-stability select')
+    await filter.selectOption({index:1})
+    assert.ok(await filter.inputValue())
+    await openKpis()
+    await titles.first().waitFor()
+    assert.equal(await page.locator('.manufacturer-panel').count(),0)
+    console.log('OK dashboards independentes, filtro e totais de inventário e amostras',fleet.inventory)
+
+    const url=base+'api/cpes/cpe-demo-001'
+    const n1=await (await page.request.get(url+'/diagnostic?view=n1')).json()
+    assert.equal(n1.opticalEnabled,false)
+    for (const key of ['cpu','ram','sensors','wifiChannels','uptime','opticalRxDbm']) assert.ok(!(key in n1))
+    const details=await (await page.request.get(url+'/diagnostic')).json()
+    assert.ok('cpu' in details && 'ram' in details && Array.isArray(details.sensors))
+    const search='**/atendimento/cpes?*'
+    await page.route(search,r=>r.fulfill({json:{items:[{id:'cpe-demo-001',serial:'cpe-demo-001',login:'simulado'}],total:1}}))
+    await page.goto(base+'#/atendimento')
+    for (const wifiAlert of [null,'weak-client','possible-repeater']) {
+      const endpoint=url+'/diagnostic?view=n1'
+      await page.route(endpoint,r=>r.fulfill({json:{...n1,status:'recent',wifiClientCount:1,wifiAlert}}))
+      await page.locator('.atendimento-search-bar input').fill('simulado')
+      const ready=page.waitForResponse(r=>r.url()===endpoint)
+      await page.locator('.atendimento-search-bar button[type=submit]').click()
+      await ready
+      await page.getByText('Contato recente com a CPE',{exact:true}).waitFor()
+      const text=await page.locator('.atendimento-home-results').innerText()
+      assert.doesNotMatch(text,/CPU|RAM|Uptime|°C|dBm|MHz|Fibra óptica/)
+      assert.equal(/repetidor/i.test(text),wifiAlert==='possible-repeater')
+      assert.equal(/Sinal fraco/.test(text),!!wifiAlert)
+      await page.unroute(endpoint)
+    }
+    await page.unroute(search)
+    await page.getByRole('button',{name:'Análise técnica da CPE'}).click()
+    await page.locator('.cpe-telemetry-view').waitFor()
+    assert.match(await page.locator('.cpe-telemetry-view').innerText(),/CPU/)
+    console.log('OK N1 sem telemetria, alertas condicionais e acesso à ficha técnica')
+
+    await page.route(url+'/wifi-analysis',r=>r.fulfill({json:{channels:[],survey:[],currentChannels:[
+      {radioIndex:101,channel:5,networks:[{ssid:'Teste 2G'}]},
+      {radioIndex:105,channel:36,networks:[{ssid:'Teste 5G'}],channelsInUse:[36,40,44,48],centerChannel:42,bandwidth:80}
+    ]}}))
+    await page.goto(base+'#/cpe/cpe-demo-001/wifi-analysis')
+    await page.locator('.wifi-analysis-panel canvas').first().waitFor()
+    const labels=page.locator('.wifi-own-labels')
+    assert.match(await labels.innerText(),/Teste 2G.*2432 MHz/)
+    await page.locator('.tab-toggle button').filter({hasText:'5 GHz'}).click()
+    assert.match(await labels.innerText(),/Teste 5G.*5180 MHz.*5210 MHz.*80 MHz/)
+    assert.doesNotMatch(await labels.innerText(),/dBm/)
+    await page.getByRole('button',{name:'Intervalo',exact:true}).click()
+    await page.locator('.wifi-date-range').waitFor()
+    await page.unroute(url+'/wifi-analysis')
+    await page.goto(base+'#/cpe/cpe-demo-001/local-network')
+    await page.locator('.local-device-grid').waitFor()
+    await page.getByLabel('Tipo de conexão').selectOption('history')
+    assert.ok((await page.locator('.local-device-card').allTextContents()).every(t=>t.includes('Somente histórico')))
+    await openKpis()
+    await titles.first().waitFor()
+    assert.deepEqual(errors,[])
+    console.log('OK arcos sem vizinhas, duas bandas, filtros de histórico e rede local')
+  }
   await page.getByRole('button',{name:'Usuários logados'}).click()
   await page.locator('.admin-table-wrap tr').filter({hasText:'admin'}).first().waitFor()
   await page.getByRole('button',{name:'Catálogo de equipamentos'}).click()

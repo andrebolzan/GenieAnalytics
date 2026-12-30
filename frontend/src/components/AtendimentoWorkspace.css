@@ -84,7 +84,7 @@
 .atendimento-device-meta .serial { color: #8e9890; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .atendimento-verdict-actions { display: flex; flex: none; flex-direction: column; align-items: stretch; gap: 9px; }
 .atendimento-verdict-actions .atendimento-detail-link { min-width: 168px; }
-.atendimento-steps-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 11px; }
+.atendimento-steps-grid { display: grid; grid-auto-columns: minmax(0, 1fr); grid-auto-flow: column; gap: 11px; }
 .atendimento-step-card { display: flex; min-width: 0; min-height: 164px; flex-direction: column; padding: 15px 16px; border: 1px solid var(--at-line); border-radius: 9px; background: var(--at-panel); }
 .atendimento-step-card header { display: flex; align-items: center; gap: 8px; color: var(--at-green); }
 .atendimento-step-card header h3 { min-width: 0; margin: 0; color: #e5eae5; font-size: 12px; font-weight: 670; }
@@ -132,7 +132,7 @@
 .atendimento-more-results { margin: 0; color: #dfbd75; font-size: 10px; }
 
 @media (max-width: 1050px) {
-  .atendimento-steps-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .atendimento-steps-grid { grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .atendimento-matches { align-items: flex-start; flex-direction: column; }
 }
 

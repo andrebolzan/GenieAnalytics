@@ -54,7 +54,7 @@ test("mantém DNS TR-181 no diff sem abrir exceção para senhas", () => {
   assert.deepEqual(sanitizeSnapshotFields({[key]:"192.0.2.1","DNS.Device.DNS.Client.Password":"x","CPE.Auth.Token":"x"}),{[key]:"192.0.2.1"});
 });
 
-import { lanSettings, localDevices, readHardware } from "../src/telemetry.mjs";
+import { wifiAlert, lanSettings, localDevices, readHardware } from "../src/telemetry.mjs";
 import { normalizeWifiClients } from "../src/wifi-score.mjs";
 
 test("TR-098 separa hosts inativos, associações zero e ausência de leitura", () => {
@@ -119,4 +119,38 @@ test("LAN e WLAN TR-098 preservam endereço, concessão, SSID e largura do bloco
   assert.equal(tr181.band,"2g");
   assert.equal(tr181.bandwidth,null);
   assert.equal(tr181.primary,null);
+});
+
+test("N1 exige sinal recente do próprio cliente e evidência de repetidor",()=>{
+  const now=Date.now(), prefix="Device.WiFi.AccessPoint.1.AssociatedDevice.1.";
+  function read(name, rssi, age=0, active=true) {
+    const mac="02:00:00:00:00:41";
+    const fields={[prefix+"MACAddress"]:mac,[prefix+"SignalStrength"]:rssi,[prefix+"Active"]:active,
+      "Device.Hosts.Host.1.PhysAddress":mac,"Device.Hosts.Host.1.HostName":name};
+    const rows=Object.entries(fields).map(([path,value])=>({path,value,timestamp:new Date(now-(path.endsWith("SignalStrength")?age:0))}));
+    const clients=normalizeWifiClients(Object.fromEntries(rows.map(x=>["WiFi."+x.path,x.value])));
+    return localDevices(rows,clients,now,60000);
+  }
+  assert.equal(wifiAlert(read("TV",-80)),"weak-client");
+  assert.equal(wifiAlert(read("WiFi-Repetidor-01",-80)),"possible-repeater");
+  for (const signal of [-60,0,undefined,null]) assert.equal(wifiAlert(read("extender",signal)),null);
+  assert.equal(wifiAlert(read("extender",-80,120001)),null);
+  assert.equal(wifiAlert(read("extender",-80,0,false)),null);
+});
+
+test("um cliente inativo sem host LAN permanece visível. Leitura antiga não conta como ativa",()=>{
+  const now=Date.now(),mac="02:00:00:00:00:87";
+  const prefix="Device.WiFi.AccessPoint.1.AssociatedDevice.1.";
+  const rows=[{path:prefix+"MACAddress",value:mac,timestamp:new Date(now)},
+    {path:prefix+"Active",value:false,timestamp:new Date(now)}];
+  const clients=normalizeWifiClients(Object.fromEntries(rows.map(x=>["WiFi."+x.path,x.value])));
+  const local=localDevices(rows,clients,now,60000);
+  assert.equal(local.neighbors[0].active,false);
+  assert.equal(local.activeHosts,0);
+  assert.equal(local.wifiClients.length,0);
+  const old=localDevices(rows,[{...clients[0],active:true}],now+120001,60000);
+  assert.equal(old.neighbors[0].recentlyObserved,false);
+  assert.equal(old.activeHosts,null);
+  assert.equal(old.wifiClientCount,null);
+  assert.equal(localDevices([],[],now,60000).neighborCount,null);
 });

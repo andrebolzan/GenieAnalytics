@@ -7,14 +7,14 @@ import { readPending, faultCode } from "./nbi-inventory.mjs";
 import {registerDeviceArchive,archiveSerials,withInventoryLock} from './device-archive.mjs'
 import { registerAddressImports } from './address-import.mjs'
 import { postgresClient } from './history.mjs'
-import { lanSettings, localDevices, readHardware, sampleTime, sensorNames, cpuPaths, memoryPaths, readCpu, reasonPaths, temperaturePaths, normalizeWifiChannels, normalizeSiteSurvey } from "./telemetry.mjs";
+import { wifiAlert, lanSettings, localDevices, readHardware, sampleTime, sensorNames, cpuPaths, memoryPaths, readCpu, reasonPaths, temperaturePaths, normalizeWifiChannels, normalizeSiteSurvey } from "./telemetry.mjs";
 import { registerClientsRoute } from "./clients-route.mjs";
 import { scanSerials, serialSummary } from "./serial-inventory.mjs";
 import { runInventoryCycle } from "./collector.mjs";
 import { eligibleSerial, readUptime, uptimePaths } from "./uptime.mjs";
 import { trafficProjection, trafficSamples } from "./traffic.mjs";
 import { devicePagePipeline, inventoryMetrics, opticalRx, radioProjection } from "./inventory-metrics.mjs";
-import { calculateWifiScore, normalizeWifiClients, recommendWifiChannels } from "./wifi-score.mjs";
+import { centerChannel, calculateWifiScore, normalizeWifiClients, recommendWifiChannels } from "./wifi-score.mjs";
 import Fastify from "fastify";
 import { readFileSync, statfsSync } from "node:fs";
 import os from "node:os";
@@ -286,7 +286,7 @@ app.get("/analytics/api/system-metrics", async () => {
 });
 
 app.get("/analytics/api/admin/about", { preHandler: adminOnly }, async () => ({
-  application: "GenieACS Analytics", version: "0.21.0-rc.7", startedAt: new Date(startedAt).toISOString(),
+  application: "GenieACS Analytics", version: "0.21.0-rc.8", startedAt: new Date(startedAt).toISOString(),
   nodeVersion: process.version, activeDatabase: database.databaseName, runtimeMode: APP_MODE,
   historyStore: "PostgreSQL",
   accessMode: "read-only queries"
@@ -953,7 +953,7 @@ const CPE_DETAIL_PROJECTION = { ...identityProjection, _id: 1, _lastInform: 1, _
 for (const path of CPE_SAFE_PARAMETER_PATHS) CPE_DETAIL_PROJECTION[`${path}._value`] = 1;
 for (const path of reasonPaths) CPE_DETAIL_PROJECTION[`${path}._value`] = 1;
 for (const path of CPE_SAFE_PARAMETER_PATHS)
-  if (/\.(?:MACAddress|AssociatedDeviceMACAddress|PhysAddress|Active|Chaddr|Channel|ChannelsInUse|X_HW_RSSI|vSinal_RX)$/.test(path)) CPE_DETAIL_PROJECTION[path+"._timestamp"]=1;
+  if (/\.(?:MACAddress|AssociatedDeviceMACAddress|PhysAddress|Active|Chaddr|Channel|ChannelsInUse|TotalAssociations|AssociatedDeviceNumberOfEntries|SignalStrength|X_RSSI|X_HW_RSSI|vSinal_RX)$/.test(path)) CPE_DETAIL_PROJECTION[path+"._timestamp"]=1;
 for (const path of [...uptimePaths,...cpuPaths, ...memoryPaths, ...temperaturePaths, ...reasonPaths]) CPE_DETAIL_PROJECTION[`${path}._timestamp`] = 1;
 
 function configureOptics(enabled) {
@@ -1073,7 +1073,7 @@ async function runCollector() {
         sn: serial, genieacsId: detail.genieacsId, manufacturer: detail.manufacturer, model: detail.model,
         firmware: detail.firmware, hardware: detail.hardware, mac: detail.mac, macPath: detail.macPath,
         login: detail.login, wanIp: detail.wanIp, lastInform: detail.lastInform, online, uptime: detail.uptimeMetric,
-        reasons: detail.reasons, fields: detail.fields, wifiClients: detail.wifiClients.filter(x=>x.recentlyObserved), neighbors: detail.neighbors.filter(x=>x.active!==false && x.recentlyObserved),
+        reasons: detail.reasons, fields: detail.fields, wifiClients: detail.wifiClients.filter(x=>x.recentlyObserved).map(x=>x.signalRecent ? x : {...x,rssi:null}), neighbors: detail.neighbors.filter(x=>x.recentlyObserved),
         wifiChannels: detail.wifiChannels.filter(x=>x.observedAt && Date.now()-Date.parse(x.observedAt)<=staleAfterMs), wifiSiteSurvey: detail.wifiSiteSurvey
       });
       snapshotCount++;
@@ -1135,7 +1135,7 @@ app.get("/analytics/api/cpes/:id", async (request, reply) => {
     }
     return {
       cpe: { ...stored, ...cpe, fields, commercial, genieacsId: undefined, wifiScore: calculateWifiScore(cpe), id: sn, serial: sn },
-      cpuHistory: [...new Map((samples || []).map(s=>[String(s.parameterTimestamp||s.collectedAt),s])).values()].map(sample => ({
+      cpuHistory: [...new Map((samples || []).map(s=>[new Date(s.parameterTimestamp||s.collectedAt).getTime(),s])).values()].map(sample => ({
         timestamp: new Date(sample.parameterTimestamp||sample.collectedAt).toISOString(), value: Number(sample.value), path: sample.parameterPath,
         ram: sample.ram, temperature: sample.temperature, rxDbm: opticalEnabled ? sample.rxDbm : null, rssi: sample.rssi,
         parameterTimestamp: sample.parameterTimestamp ? new Date(sample.parameterTimestamp).toISOString() : null
@@ -1199,8 +1199,18 @@ app.get("/analytics/api/cpes/:id/diagnostic", async (request, reply) => {
     const lastInformMs = cpe.lastInform ? new Date(cpe.lastInform).getTime() : NaN;
     const staleAfterMinutes = CPE_ONLINE_MINUTES;
     const ageMinutes = Number.isFinite(lastInformMs) ? Math.max(0, Math.floor((Date.now() - lastInformMs) / 60000)) : null;
+    const status = ageMinutes == null ? "unknown" : ageMinutes <= staleAfterMinutes ? "recent" : "stale";
+    if (request.query.view === "n1") {
+      const rx = cpe.opticalRxDbm;
+      return {
+        status, lastInform:cpe.lastInform, login:cpe.login?.value || null,
+        neighborCount:cpe.neighborCount, activeHosts:cpe.activeHosts, wiredHosts:cpe.wiredHosts,
+        wifiClientCount:cpe.wifiClientCount, wifiAlert:status==="recent" ? wifiAlert(cpe) : null,
+        opticalEnabled, opticalStatus:rx==null ? null : rx<=-27 ? "critical" : rx<=-25 ? "attention" : "normal"
+      };
+    }
     return {
-      sn, status: ageMinutes == null ? "unknown" : ageMinutes <= staleAfterMinutes ? "recent" : "stale",
+      sn, status,
       lastInform: cpe.lastInform, ageMinutes, staleAfterMinutes, cpu: cpe.cpu, cpuStatus:cpe.cpuStatus, opticalEnabled, opticalAt:cpe.opticalAt, opticalRxDbm: cpe.opticalRxDbm,
       ram:cpe.ram, sensors:cpe.sensors, ramUsedPercent:cpe.ramUsedPercent, temperatureC:cpe.temperatureC, uptimeAt:cpe.uptimeAt,
       wifiChannels:cpe.wifiChannels, activeHosts:cpe.activeHosts,wiredHosts:cpe.wiredHosts,
@@ -1311,7 +1321,7 @@ app.get("/analytics/api/cpes/:id/wifi-analysis", { preHandler: requireUniqueSeri
   try {
     const [channels, survey, device] = await Promise.all([getCpeWifiChannelHistory(sn), getCpeWifiSiteSurvey(sn),findUniqueCpeBySn(sn)]);
     const currentChannels=device.document ? safeCpeDetails(device.document).wifiChannels : [];
-    return { sn, channels, currentChannels, survey: survey.slice(0, 15000), surveyTruncated: survey.length > 15000,
+    return { sn, channels, currentChannels, survey: survey.slice(0, 15000).map(row=>({...row,centerChannel:centerChannel(row.channel,row.bandwidth)})), surveyTruncated: survey.length > 15000,
       recommendations: recommendWifiChannels(channels, survey),
       generatedAt: new Date().toISOString(), surveyDays: 7 };
   } catch (error) { request.log.error(error); return reply.code(503).send({ error: "Erro ao carregar análise de rádio." }); }
