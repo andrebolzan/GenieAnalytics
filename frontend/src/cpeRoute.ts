@@ -22,12 +22,12 @@ export function cpeHash(id: string, tab: string, manufacturer: string, model: st
 }
 
 export type InventoryKind = 'devices' | 'tasks' | 'faults' | 'virtualParameters'
-export type MainPage = 'catalog' | 'sessions' | 'dashboard' | 'cpes' | 'map' | 'inventory' | 'reports' | 'atendimento' | 'analista'
+export type MainPage = 'general' | 'catalog' | 'sessions' | 'dashboard' | 'cpes' | 'map' | 'inventory' | 'reports' | 'atendimento' | 'analista'
 const cpeTabs = new Set(['overview', 'telemetry', 'wifi-analysis', 'local-network', 'diagnostic', 'history', 'configuration', 'logins', 'neighbors', 'ids', 'operations'])
 
 export function parseAnalyticsHash(hash: string) {
   const parts = hash.split('?')[0].replace(/^#\/?/, '').split('/').filter(Boolean)
-  if (parts[0] === 'catalog' || parts[0] === 'sessions') return {page:parts[0] as MainPage,cpeId:'',cpeTab:'overview',inventoryKind:null}
+  if (parts[0] === 'general' || parts[0] === 'catalog' || parts[0] === 'sessions') return {page:parts[0] as MainPage,cpeId:'',cpeTab:'overview',inventoryKind:null}
   if (parts[0] === 'atendimento') return { page: 'atendimento' as MainPage, cpeId: '', cpeTab: 'overview', inventoryKind: null as InventoryKind | null }
   if (parts[0] === 'analista') return { page: 'analista' as MainPage, cpeId: '', cpeTab: 'overview', inventoryKind: null as InventoryKind | null }
   if (parts[0] === 'cpe' && parts[1]) {

@@ -44,3 +44,24 @@ test("une formatos duplicados sem perder fabricante e ignora ausência de MAC", 
   assert.equal(items[0].wifi, true);
   assert.equal(items[0].rssi, -55);
 });
+
+test("rede local separa histórico, preserva concessão e vincula SSID pelo AP", async t => {
+  const app=Fastify();
+  t.after(()=>app.close());
+  const mac="02:00:00:00:00:01";
+  registerClientsRoute(app,{
+    requireUniqueSerial:async()=>{},cpuSampleIntervalMs:()=>60000,
+    getCpeNeighbors:async()=>[{mac:"02:00:00:00:00:02",hostname:"antigo"}],
+    getCpeWifiClients:async()=>[{mac,rssi:-90}],
+    current:async()=>({lan:{dhcp:true},activeHosts:1,wifiClientCount:1,
+      neighbors:[{mac,hostname:"TV",leaseRemaining:400,wireless:true,active:true}],
+      wifiClients:[{mac,accessPoint:"5",rssi:-55,active:true}],
+      wifiChannels:[{radioIndex:105,channel:36,band:"5g",networks:[{accessPoint:"5",ssid:"Teste"}]}]})
+  });
+  const data=(await app.inject("/analytics/api/cpes/QA/clients")).json();
+  assert.equal(data.items.length,2);
+  const tv=data.items.find(x=>x.mac===mac);
+  assert.deepEqual([tv.wifiBand,tv.ssid,tv.rssi,tv.leaseRemaining],["5g","Teste",-55,400]);
+  assert.equal(data.items.find(x=>x.hostname==="antigo").historical,true);
+  assert.equal(data.lan.dhcp,true);
+});

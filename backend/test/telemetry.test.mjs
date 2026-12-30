@@ -54,7 +54,7 @@ test("mantém DNS TR-181 no diff sem abrir exceção para senhas", () => {
   assert.deepEqual(sanitizeSnapshotFields({[key]:"192.0.2.1","DNS.Device.DNS.Client.Password":"x","CPE.Auth.Token":"x"}),{[key]:"192.0.2.1"});
 });
 
-import { localDevices, readHardware } from "../src/telemetry.mjs";
+import { lanSettings, localDevices, readHardware } from "../src/telemetry.mjs";
 import { normalizeWifiClients } from "../src/wifi-score.mjs";
 
 test("TR-098 separa hosts inativos, associações zero e ausência de leitura", () => {
@@ -72,7 +72,7 @@ test("TR-098 separa hosts inativos, associações zero e ausência de leitura", 
   const client="WiFi."+wlan+"AssociatedDevice.1.";
   const clients=normalizeWifiClients({[client+"AssociatedDeviceMACAddress"]:rows[0].value,[client+"X_HW_RSSI"]:-61});
   assert.equal(clients[0].rssi,-61);
-  assert.equal(localDevices(rows,clients,now,60000).wifiClientCount,1);
+  assert.equal(localDevices([...rows,leaf(wlan+"TotalAssociations",1)],clients,now,60000).wifiClientCount,1);
   const fields = Object.fromEntries([1,4,5,8].map(i=>["CPE."+root+"WLANConfiguration."+i+".Channel",i<5?4:149]));
   assert.deepEqual([...new Set(normalizeWifiChannels(fields).map(c=>c.channel))],[4,149]);
 });
@@ -92,4 +92,31 @@ test("TR-098 prioriza CPU padrão e distingue sensores, RAM e amostras antigas",
   assert.equal(stale.temperatureC,null);
   assert.equal(stale.ramUsedPercent,null);
   assert.equal(stale.ram.value,63);
+});
+
+test("LAN e WLAN TR-098 preservam endereço, concessão, SSID e largura do bloco", () => {
+  const root="InternetGatewayDevice.LANDevice.1.", wlan=root+"WLANConfiguration.5.";
+  const rows=Object.entries({MACAddress:"02:00:00:00:00:11",InterfaceType:"802.11",Active:true,
+    IPv6Address:"2001:db8::1",Layer2Interface:wlan,LeaseTimeRemaining:700,AddressSource:"DHCP",X_HW_RSSI:-55})
+    .map(([key,value])=>({path:root+"Hosts.Host.1."+key,value,timestamp:new Date()}));
+  const result=localDevices(rows,[],Date.now(),60000);
+  assert.equal(result.neighbors[0].ipv6,"2001:db8::1");
+  assert.equal(result.neighbors[0].leaseRemaining,700);
+  assert.equal(result.wifiClients[0].rssi,-55);
+  assert.equal(result.activeHosts,1);
+  assert.equal(result.wiredHosts,0);
+  assert.equal(lanSettings([{path:root+"LANHostConfigManagement.DHCPServerEnable",value:false}]).dhcp,false);
+  const [radio]=normalizeWifiChannels(Object.fromEntries(Object.entries({Channel:36,ChannelsInUse:"48,36,40,44",SSID:"QA"})
+    .map(([k,v])=>["CPE."+wlan+k,v])));
+  assert.equal(radio.bandwidth,80);
+  assert.equal(radio.centerChannel,42);
+  assert.equal(radio.channel,36);
+  assert.equal(radio.networks[0].ssid,"QA");
+  assert.equal(radio.band,"5g");
+  const [tr181]=normalizeWifiChannels({"CPE.Device.WiFi.Radio.2.ChannelsInUse":"11","CPE.Device.WiFi.SSID.7.LowerLayers":"Device.WiFi.Radio.2",
+    "CPE.Device.WiFi.AccessPoint.4.SSIDReference":"Device.WiFi.SSID.7","CPE.Device.WiFi.SSID.7.SSID":"Teste"});
+  assert.equal(tr181.networks[0].ssid,"Teste");
+  assert.equal(tr181.band,"2g");
+  assert.equal(tr181.bandwidth,null);
+  assert.equal(tr181.primary,null);
 });

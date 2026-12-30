@@ -152,7 +152,7 @@ def package():
         require(read(source/directory/"package.json")["version"] == r["version"],"Versões divergentes")
     # Contrato revisado. Uma mudança de migração exige nova análise explícita.
     require(r["schema"] == 1 and
-        files["backend/src/server.mjs"] == "f79b388b295e28149e0c27f82532fc652ee76a0a0b84a524365551aba5def78c" and
+        files["backend/src/server.mjs"] == "db965c936b7fa18389fd70e26efa2c2d66772f0d499fea4b92e87913f7ed1888" and
         files["backend/src/equipment-catalog.mjs"] == "1c00dea6b1025a24c87114f0b47fda1392b0edef326d01bf1bac4cd438ee1a29" and
         files["backend/src/nbi-audit.mjs"] == "541974af1611e50855219f48706d1d7cdf5b917e4d69072d8a65cf0af47c0674" and
         files["backend/src/history.mjs"] == "28baee920e842d796ce7a52715dec71df033e5a369c2f5c20b3e59ad68dcf5e2" and

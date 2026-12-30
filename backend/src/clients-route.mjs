@@ -13,11 +13,13 @@ export function registerClientsRoute(app, { current, requireUniqueSerial, getCpe
     const sn = String(request.params.id || "").trim().slice(0, 160);
     try {
       const live = current ? await current(sn) : null;
-      const [hosts, wifi, channelHistory] = live ? [live.neighbors,live.wifiClients,live.wifiChannels] : await Promise.all([
+      const [known, previousWifi, channelHistory] = await Promise.all([
         getCpeNeighbors(sn),
         getCpeWifiClients(sn),
-        typeof getCpeWifiChannelHistory === "function" ? getCpeWifiChannelHistory(sn) : Promise.resolve([])
+        live ? live.wifiChannels : typeof getCpeWifiChannelHistory === "function" ? getCpeWifiChannelHistory(sn) : Promise.resolve([])
       ]);
+      const hosts=live?.neighbors ?? known;
+      const wifi=live?.wifiClients ?? previousWifi;
       const bandsByAccessPoint = new Map();
       const recentWindowMs = Math.max(1, Number(cpuSampleIntervalMs()) || 0) * 2;
       const now = Date.now();
@@ -51,8 +53,30 @@ export function registerClientsRoute(app, { current, requireUniqueSerial, getCpe
           vendor: vendorName(client.vendor) || byMac.get(key)?.vendor,
           connectionType: wifiBand === "2g" ? "Wi-Fi 2,4 GHz" : wifiBand === "5g" ? "Wi-Fi 5 GHz" : "Wi-Fi", wifi: true });
       }
-      for (const item of byMac.values()) item.vendor = item.vendor || lookupVendor(item.mac);
-      return { sn, observationWindowMinutes: Math.ceil((cpuSampleIntervalMs() * 2) / 60000), items: [...byMac.values()].sort((a, b) => String(a.hostname || a.mac).localeCompare(String(b.hostname || b.mac), "pt-BR")) };
+      if (live) {
+        // Previous observations are never evidence of a current association.
+        for (const row of [...known,...previousWifi]) {
+          const key=clientKey(row.mac);
+          if (!key) continue;
+          const current=byMac.get(key);
+          if (current) {
+            current.hostname ||= row.hostname;
+            continue;
+          }
+          const wireless=!!row.accessPoint || /wi-?fi|wireless|802\.11/i.test(row.interfaceType || "");
+          byMac.set(key,{...row,historical:true,active:null,wifi:wireless,recentlyObserved:false,rssi:null});
+        }
+      }
+      for (const item of byMac.values()) {
+        item.vendor ||= lookupVendor(item.mac);
+        if (live && item.wifi && !item.historical) {
+          const radios=channelHistory.filter(r=>r.networks?.some(n=>n.accessPoint===String(item.accessPoint)));
+          const radio=radios.length===1 ? radios[0] : null;
+          item.wifiBand=radio?.band ?? null;
+          item.ssid=radio?.networks.find(n=>n.accessPoint===String(item.accessPoint))?.ssid ?? null;
+        }
+      }
+      return { sn, lan:live?.lan, activeHosts:live?.activeHosts, wifiClientCount:live?.wifiClientCount, wiredHosts:live?.wiredHosts, observationWindowMinutes: Math.ceil((cpuSampleIntervalMs() * 2) / 60000), items: [...byMac.values()].sort((a, b) => String(a.hostname || a.mac).localeCompare(String(b.hostname || b.mac), "pt-BR")) };
     } catch (error) { request.log.error(error); return reply.code(503).send({ error: "Erro ao carregar clientes observados pela CPE." }); }
   });
 }

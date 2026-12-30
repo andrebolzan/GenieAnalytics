@@ -36,6 +36,7 @@ interface QuickDiagnostic extends ReportedTelemetry {
   wanIp?: string | null;
   dnsServers?: string[];
   wifiClientCount?: number;
+  wiredHosts?: number;
   neighborCount?: number;
   error?: string;
 }
@@ -48,6 +49,7 @@ interface InventoryResponse {
 }
 
 interface WifiSignalClient {
+  hostname?:string;
   recentlyObserved?: boolean;
   active?: boolean | null;
   wifi?: boolean;
@@ -287,9 +289,11 @@ export default function AtendimentoWorkspace({ onOpenCpe, username }: Atendiment
   const serial = selectedCpe?.serial || selectedCpe?.id || '';
   const observedWifiSignals = wifiClients.flatMap(client => {
     const isWifi = client.wifi === true || /wi-?fi|wireless/i.test(client.connectionType || '');
-    return isWifi && client.active !== false && client.recentlyObserved !== false && typeof client.rssi === 'number' && Number.isFinite(client.rssi) && client.rssi >= -100 && client.rssi < 0 ? [client.rssi] : [];
+    return isWifi && client.active === true && client.recentlyObserved === true && typeof client.rssi === 'number' && Number.isFinite(client.rssi) && client.rssi >= -100 && client.rssi < 0 ? [client.rssi] : [];
   });
-  const weakestWifiSignal = observedWifiSignals.length ? Math.min(...observedWifiSignals) : null;
+  const weakestWifiSignal = !wifiClientsLoading && !wifiClientsError && observedWifiSignals.length ? Math.min(...observedWifiSignals) : null;
+  const possibleRepeater = wifiClients.some(client => client.wifi && client.active === true && client.recentlyObserved &&
+    client.rssi === weakestWifiSignal && /repeater|extender|repetidor/i.test(client.hostname || ''));
 
   return (
     <div className="atendimento-workspace">
@@ -397,7 +401,7 @@ export default function AtendimentoWorkspace({ onOpenCpe, username }: Atendiment
             <article className="atendimento-step-card">
               <header><span className="step-number">{diagnostic?.opticalEnabled ? '04' : '03'}</span><MonitorSmartphone size={18} /><h3>Rede local</h3></header>
               <strong>{diagnostic?.neighborCount == null ? 'Sem leitura' : `${diagnostic.neighborCount} host(s)`}</strong>
-              <p>{diagnostic?.activeHosts == null ? 'Atividade não informada' : `${diagnostic.activeHosts} ativo(s) na última leitura`}</p>
+              <p>{diagnostic?.activeHosts == null ? 'Atividade não informada' : `${diagnostic.activeHosts} ativo(s), ${diagnostic.wiredHosts ?? "—"} por cabo`}</p>
               <button type="button" className="atendimento-step-link" onClick={() => onOpenCpe(serial, 'local-network')}>Ver rede local <ExternalLink size={13} /></button>
             </article>
           </div>
@@ -405,21 +409,13 @@ export default function AtendimentoWorkspace({ onOpenCpe, username }: Atendiment
           <footer className="atendimento-home-footer">
             <span><Clock3 size={15} /> Últimos valores recebidos pelo GenieACS. Cada parâmetro pode ter um horário diferente.</span>
           </footer>
-          <aside className={`atendimento-repeater-alert ${weakestWifiSignal != null && weakestWifiSignal <= -71 ? 'weak' : ''}`} role="status">
-            {weakestWifiSignal != null && weakestWifiSignal <= -71 ? <AlertTriangle size={17} aria-hidden="true" /> : <Wifi size={17} aria-hidden="true" />}
-            <div>
-              <strong>Alerta · repetidor e sinal via Wi-Fi</strong>
-              <p>{wifiClientsLoading
-                ? 'Consultando o sinal reportado pelos clientes Wi-Fi…'
-                : wifiClientsError
-                  ? 'Não foi possível consultar os clientes Wi-Fi desta CPE.'
-                  : weakestWifiSignal == null
-                    ? 'A CPE não reportou RSSI de cliente Wi-Fi nesta leitura. Não é possível confirmar o sinal de um repetidor; verifique o enlace no local.'
-                    : weakestWifiSignal <= -71
-                      ? `Foi observado sinal fraco em pelo menos um cliente Wi-Fi (mínimo ${weakestWifiSignal} dBm). Se houver repetidor, confira também o sinal entre ele e a CPE principal.`
-                      : `O menor RSSI observado entre clientes Wi-Fi foi ${weakestWifiSignal} dBm. Se houver repetidor, confirme a qualidade do enlace entre os equipamentos.`}</p>
+          {weakestWifiSignal != null && weakestWifiSignal <= -71 && <aside className="atendimento-repeater-alert weak" role="status">
+            <AlertTriangle size={17} aria-hidden="true" />
+            <div><strong>Sinal fraco em cliente Wi-Fi</strong>
+              <p>Menor sinal recente de um cliente ativo · {weakestWifiSignal} dBm.
+                {possibleRepeater && ' O nome do dispositivo sugere um repetidor. Confirme sua função e verifique o enlace.'}</p>
             </div>
-          </aside>
+          </aside>}
         </section>
       ) : !submittedSearch ? (
         <section className="atendimento-verdict-empty">

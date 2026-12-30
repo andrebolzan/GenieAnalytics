@@ -114,6 +114,48 @@ function indicators(rows) {
     compliance:measure(rows,"compliant",x=>x.compliant), recurring:measure(rows,"events",x=>x.events>=2),
     events:sum(rows,"events") || (rows.some(r=>r.uptime!=null) ? 0 : null) };
 }
+// Both views use the same unique, authorised inventory and sample window.
+function generalOverview(rows, interval, archived, now) {
+  const manufacturers = buckets(rows, "manufacturer");
+  const models = new Map();
+  for (const row of rows) {
+    const key = JSON.stringify([row.manufacturer,row.model]);
+    if (!models.has(key)) models.set(key, {manufacturer:row.manufacturer || "Sem identificação",
+      model:row.model || "Sem identificação", devices:0, rebootCount:0, affected:0});
+    const item = models.get(key);
+    item.devices++;
+    if (row.events>0) { item.rebootCount+=row.events; item.affected++; }
+  }
+  const ranked=[...models.values()];
+  const tracked=rows.filter(row=>row.uptime!=null);
+  const valid=sum(rows,"valid");
+  const quality={total:rows.length, manufacturerIdentified:count(rows,r=>r.manufacturer),
+    modelIdentified:count(rows,r=>r.model), firmwareIdentified:count(rows,r=>r.firmware),
+    lastInformPresent:count(rows,r=>r.inform)};
+  return {
+    quality:{quality},
+    distribution:{
+      manufacturers:manufacturers.map(([name,items])=>({_id:name,devices:items.length})),
+      models:ranked.sort((a,b)=>b.devices-a.devices).slice(0,10).map(({manufacturer,model,devices})=>({_id:{manufacturer,model},devices})),
+      firmware:buckets(rows.filter(r=>r.firmware),"firmware").slice(0,8).map(([name,items])=>({_id:name,devices:items.length}))
+    },
+    lifecycleSummary:{tracked:rows.length,online:measure(rows,"online",x=>x.online).result,
+      abandoned:count(rows,r=>r.inform && now-r.inform>7*86400000),archived,abandonmentDays:7,archiveDays:30},
+    stabilitySummary:{
+      stabilityByManufacturer:manufacturers.map(([manufacturer,items])=>({manufacturer,total:items.length,
+        tracked:count(items,x=>x.uptime!=null),stable:count(items,x=>x.uptime>86400)})),
+      uptimeTracked:tracked.length, averageUptimeSeconds:tracked.length ? sum(tracked,"uptime")/tracked.length : null,
+      rebootCount7d:indicators(rows).events, devicesRebooted7d:count(rows,r=>r.events>0),
+      modelsWithMostReboots:ranked.filter(x=>x.affected).sort((a,b)=>b.rebootCount-a.rebootCount).slice(0,10)
+        .map(item=>({...item,devices:item.affected})), sampleIntervalMinutes:interval/60000
+    },
+    wifiSummary:{clientsObserved:sum(rows,"clients"),clientsWithRssiDbm:valid,
+      averageRssiDbm:valid ? Math.round(sum(rows,"signal")/valid) : null,
+      cpesWithWifiClients:count(rows,r=>r.clients>0),weakSignalClients:valid ? sum(rows,"weak") : null,
+      observationWindowMinutes:2*interval/60000}
+  };
+}
+
 export const dimensions = ["manufacturer","model","brand","commercialModel","platform","groups","labels"];
 export function summarize(fleet, metrics, { dimension="manufacturer", selection="", geo=false, onlineMinutes, interval, now=Date.now() }) {
   const all = fleet.map(row=>{
@@ -132,7 +174,7 @@ export function summarize(fleet, metrics, { dimension="manufacturer", selection=
   const tracked = rows.filter(x=>x.uptime!=null);
   const valid = sum(rows,"valid");
   const quality = Object.fromEntries(["manufacturer","model","firmware","hardware","inform","brand","city"].map(key=>[key,count(rows,x=>x[key])]));
-  return { ...indicators(rows), inventory:all.length, dimension, selection, quality,
+  return { general:generalOverview(all,interval,metrics.archived,now), ...indicators(rows), inventory:all.length, dimension, selection, quality,
     options:groups.map(([key])=>key), overlap:all.some(x=>Array.isArray(x[dimension]) && x[dimension].length>1),
     distribution:groups.map(([name,items])=>({name,...indicators(items)})),
     online:measure(rows,"online",x=>x.online), abandoned:count(rows,x=>x.inform && now-x.inform>7*86400000),

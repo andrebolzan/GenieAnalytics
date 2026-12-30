@@ -21,6 +21,10 @@ test('unique population, partial uptime / RSSI, recurring reboots, disjoint revi
   assert.equal(d.recurring.evaluated,1);
   assert.equal(d.wifi.average,-74);
   assert.equal(d.wifi.cpes,1);
+  assert.deepEqual(d.general.stabilitySummary.stabilityByManufacturer,[{manufacturer:"M",total:3,tracked:2,stable:1}]);
+  assert.equal(d.general.distribution.models[0].devices,d.inventory);
+  assert.equal(d.general.stabilitySummary.modelsWithMostReboots[0].rebootCount,2);
+  assert.equal(d.general.wifiSummary.averageRssiDbm,d.wifi.average);
   assert.equal(d.geography,null);
   assert.equal(d.total,3);
   assert.equal(d.overlap,true);

@@ -17,12 +17,16 @@ export function validSignal(value: unknown): value is number {
   return typeof value === 'number' && value >= -100 && value <= -1
 }
 
-export function spectrum(channel: number, bandwidth: number, signal: number) {
-  const center = channel === 14 ? 2484 : (channel <= 13 ? 2407 : 5000) + channel * 5
+export function frequency(channel:number) {
+  return channel === 14 ? 2484 : (channel <= 13 ? 2407 : 5000) + channel * 5
+}
+
+export function spectrum(channel: number, bandwidth: number, signal: number | null) {
+  const center = frequency(channel)
   const width = [20, 40, 80, 160].includes(bandwidth) ? bandwidth : 20
   return Array.from({ length: 41 }, (_, i) => {
     const offset = (i - 20) / 20
-    return [center + offset * width / 2, signal - (100 + signal) * offset ** 2]
+    return [center + offset * width / 2, signal == null ? 1 - offset ** 2 : signal - (100 + signal) * offset ** 2]
   })
 }
 
@@ -34,7 +38,10 @@ export function scoreText(value?: number | null, status?: keyof typeof scoreLabe
 }
 
 type Reading = { value: number; path: string; timestamp?: string | null }
-export type ReportedChannel = { radioIndex: number; channel: number; observedAt: string | null; isAuto?: boolean | null }
+export type ReportedChannel = {
+  channelsInUse?:number[]; bandwidth?:number|null; inferredWidth?:boolean; primary?:number|null
+  centerChannel?:number; networks?:{ssid:string|null;accessPoint:string}[]
+  radioIndex: number; channel: number; observedAt: string | null; isAuto?: boolean | null }
 export type ReportedTelemetry = {
   opticalEnabled?: boolean
   uptimeAt?: string | null
@@ -57,7 +64,7 @@ export function reportedAt(timestamp?: string | null) {
 export function channelLabels(rows: ReportedChannel[] = []) {
   const labels = rows.map(row => {
     const mode = row.isAuto == null ? '' : row.isAuto ? ' automático' : ' manual'
-    return `Canal ${row.channel}${mode} · ${reportedAt(row.observedAt)}`
+    return `${row.primary===null ? "Em uso" : "Canal"} ${row.channel}${mode} · ${reportedAt(row.observedAt)}`
   })
   return [...new Set(labels)]
 }

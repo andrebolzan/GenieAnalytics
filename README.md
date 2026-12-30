@@ -4,9 +4,9 @@ Painel de inventário, diagnóstico e histórico de CPEs do GenieACS. A ficha po
 
 PRD é a referência funcional. QA usa apenas dados sintéticos. A correção de ações NBI aguarda validação em PRD nos equipamentos expressamente autorizados. Para atualizar o Analytics, prepare as imagens fora de PRD conforme o [procedimento de publicação](docs/DEPLOY.md).
 
-## Painel Executivo e catálogo
+## Dashboards de Gerência e catálogo
 
-O Painel Executivo apresenta o resultado, a população avaliada e a cobertura do inventário com serial único. Selecione fabricante ou modelo técnico, marca ou modelo comercial, plataforma, grupo ou tag. O ranking compara estabilidade, conformidade e reinicializações. Um traço indica resultado indisponível. O mapa depende da permissão de leitura.
+O **Dashboard Geral** reúne gráficos de fabricantes, modelos e versões de firmware, atalhos para o inventário e filtro de estabilidade por fabricante. O **Dashboard de KPIs** apresenta o resultado, a população avaliada e a cobertura do inventário com serial único. Selecione fabricante ou modelo técnico, marca ou modelo comercial, plataforma, grupo ou tag. O ranking compara estabilidade, conformidade e reinicializações. Um traço indica resultado indisponível. O mapa depende da permissão de leitura.
 
 Abra **Catálogo de equipamentos** para conferir identificações observadas. Redes e administradores podem cadastrar modelos, anexar regras com evidência de equivalência e simular o impacto antes de confirmar. Gerência tem acesso de consulta. Em **Por equipamento**, procure o serial para substituir explicitamente o modelo ou atributos herdados. Homologação e ciclo de vida são independentes. Os grupos e as tags locais podem se sobrepor. O total geral conta cada CPE uma vez.
 
@@ -18,9 +18,11 @@ Inventário, ficha e relatórios conservam os dados técnicos originais. O firmw
 
 Administradores e Redes podem pesquisar tarefas e falhas por equipamento, consultar parâmetros sanitizados e acompanhar a fila e o histórico na aba **Operações** da ficha. A confirmação abrange até cinco itens da mesma ação. Cancelar remove uma tarefa pendente. Reprocessar libera uma tarefa com falha para o próximo contato. Limpar uma falha também pode excluir a tarefa vinculada.
 
+Rede Local distingue dispositivos conhecidos e ativos, endereços e concessões DHCP. O analisador diferencia os canais da CPE das redes vizinhas. Arcos sem RSSI são esquemáticos.
+
 A ficha e o diagnóstico rápido mostram hosts LAN, canais Wi-Fi e leituras de hardware com horário de origem. O sinal óptico RX vem desativado e pode ser habilitado nas configurações da Administração.
 
-A candidata 0.21.0-rc.6 registra cada tentativa no PostgreSQL antes do envio pela NBI. A atualização usa as migrações aditivas `nbi-operations-v1` e `equipment-catalog-v1`. QA usa dados sintéticos e bloqueia comandos reais. Um resultado indeterminado exige conferência no GenieACS antes de repetir a operação.
+A candidata 0.21.0-rc.7 registra cada tentativa no PostgreSQL antes do envio pela NBI. A atualização usa as migrações aditivas `nbi-operations-v1` e `equipment-catalog-v1`. QA usa dados sintéticos e bloqueia comandos reais. Um resultado indeterminado exige conferência no GenieACS antes de repetir a operação.
 
 ## Execução local
 
@@ -43,4 +45,4 @@ Execute `sh test/qa.sh` para validar QA. A suíte utiliza containers temporário
 - [Pendências de homologação](docs/ROADMAP.md)
 - [Mudanças](CHANGELOG.md) e [regras do repositório](AGENTS.md)
 
-A única branch de trabalho é `main`. O instalador é exclusivo de PRD. A versão candidata é 0.21.0-rc.6. Use o hash Git para identificar o código exato.
+A única branch de trabalho é `main`. O instalador é exclusivo de PRD. A versão candidata é 0.21.0-rc.7. Use o hash Git para identificar o código exato.

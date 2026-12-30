@@ -114,7 +114,7 @@ export default function DashboardWidgets({data:d,overview,updated,onGroup,onOpen
     <div className="dashboard-widgets">
       <div className="dashboard-toolbar">
         <div className="toolbar-info">
-          <h2>Painel Executivo de Supervisão</h2>
+          <h2>Dashboard de KPIs</h2>
           <p>Atualizado às {updated} · {d.total} de {d.inventory} CPEs com serial único</p>
         </div>
         <div className="toolbar-actions">

@@ -72,3 +72,7 @@ O [catálogo de parâmetros](cpe-mappings.json) está vazio. Registre somente ca
 ## Origem da telemetria
 
 A projeção de leitura usa folhas TR-098 e TR-181. A rede local cruza Hosts e AssociatedDevice pelo MAC. A análise separa canais configurados de varreduras vizinhas. CPU, RAM e sensores usam o horário do parâmetro e uma janela de dois intervalos para leituras recentes. A coleta evita duplicar CPU pelo identificador, caminho e horário. Os snapshots preservam os horários de RAM e temperatura sem mudança de esquema. A leitura de `VirtualParameters.vSinal_RX` depende da opção administrativa.
+
+O Dashboard Geral e o Dashboard de KPIs compartilham a mesma leitura de inventário e amostras. O filtro de fabricante do índice de estabilidade usa apenas CPEs com uptime recente no denominador.
+
+Rede Local associa clientes e hosts por MAC e usa o histórico PostgreSQL para identificar dispositivos ausentes na leitura atual. Concessões e SSIDs vêm diretamente das folhas permitidas. A inicialização em PRD calcula o próximo horário de coleta a partir do último snapshot e do intervalo normal. `health.collection.nextScheduledAt` indica o próximo ciclo.

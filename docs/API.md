@@ -195,3 +195,7 @@ O serviço de CEP recebe somente o CEP no caminho. O retorno deve incluir o mesm
 `GET cpes/:id` e `GET cpes/:id/diagnostic` retornam `cpu`, `ram`, `sensors`, `uptime` em segundos, `uptimeAt` e `wifiChannels`. Cada leitura inclui o horário disponível no GenieACS. `neighborCount` conta hosts identificados, `activeHosts` indica os ativos e `wifiClientCount` usa clientes observados ou o contador de associações. `null` indica ausência de leitura. `GET cpes/:id/clients` informa `active`, `lastSeen` e `recentlyObserved`. `GET cpes/:id/wifi-analysis` separa `currentChannels`, `channels` históricos e `survey`.
 
 `PUT admin/settings` aceita `opticalEnabled` booleano, inicialmente falso. A omissão preserva a configuração.
+
+`GET dashboard` também retorna `general` para os gráficos e filtros do Dashboard Geral. Os totais gerais usam todos os seriais elegíveis, inclusive quando há um filtro de grupo no Dashboard de KPIs.
+
+`GET cpes/:id/clients` inclui `lan`, `activeHosts` e `wiredHosts`. Registros apenas históricos usam `historical` e não entram nas contagens atuais. As interfaces em `currentChannels` trazem `primary`, `channelsInUse`, `centerChannel`, `band`, `networks` e `inferredWidth`. A largura inferida requer um bloco contíguo de subcanais. O SSID é lido na consulta da CPE.

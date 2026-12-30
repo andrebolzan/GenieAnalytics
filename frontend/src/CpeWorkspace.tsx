@@ -5,10 +5,10 @@ import SerialWarning from './SerialWarning'
 import { useCpeData, type CpeListItem } from './hooks/useCpeData'
 import { cpeHash } from './cpeRoute'
 import './CpeWorkspace.css'
-import { channelLabels, reportedAt, reportedValue, type ReportedTelemetry, scoreText, compareFields, spectrum, validSignal } from './cpeDisplay'
+import { frequency, type ReportedChannel, channelLabels, reportedAt, reportedValue, type ReportedTelemetry, scoreText, compareFields, spectrum, validSignal } from './cpeDisplay'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import ReactECharts from 'echarts-for-react'
-import { ArrowDown, ArrowLeft, ArrowUp, Camera, ChevronDown, ChevronLeft, ChevronRight, Cpu, Gamepad2, Laptop, MapPinned, Monitor, Network, Power, Printer, Router, Search, Server, Settings2, RotateCcw, Speaker, Smartphone, Tablet, Thermometer, Tv, Wifi, Radio, type LucideIcon } from 'lucide-react'
+import { ArrowDown, ArrowLeft, ArrowUp, Camera, Cable, CircleHelp, ChevronDown, ChevronLeft, ChevronRight, Cpu, Gamepad2, Laptop, MapPinned, Monitor, Network, Power, Printer, Router, Search, Server, Settings2, RotateCcw, Speaker, Smartphone, Tablet, Thermometer, Tv, Wifi, Radio, type LucideIcon } from 'lucide-react'
 
 const DeviceActions=lazy(()=>import('@genieanalytics/cpe-map').then(m=>({default:m.DeviceActions})))
 const CpeMap = lazy(() => import('@genieanalytics/cpe-map'))
@@ -594,7 +594,7 @@ function WifiAnalysisView({ sn }: { sn: string }) {
     if (!latestRadios.has(row.radioIndex)) latestRadios.set(row.radioIndex, row)
   }
   const inBand = (channel: number) => band === '2g' ? channel >= 1 && channel <= 14 : channel >= 32 && channel <= 177
-  const ownChannels = (data?.currentChannels ?? [...latestRadios.values()].map(row => ({
+  const ownChannels: ReportedChannel[] = (data?.currentChannels ?? [...latestRadios.values()].map(row => ({
     ...row, observedAt: row.lastSeen || row.changedAt
   }))).filter(c => inBand(c.channel))
   const recommendations = (data?.recommendations ?? []).filter(item => item.band === band)
@@ -614,51 +614,58 @@ function WifiAnalysisView({ sn }: { sn: string }) {
     ? timelineSurvey
     : (data?.survey ?? []).filter(sample => Date.parse(sample.collectedAt) >= Date.now() - 24 * 60 * 60 * 1000)
 
-  const chartOption = useMemo(() => {
-    const latestByBssid = new Map<string, { ssid?: string | null; bssid: string; channel: number; bandwidth?: number | null; rssi: number }>()
-    for (const s of sortedNeighbors(chartSurvey, 'collectedAt', true)) {
-      if (validSignal(s.rssi) && s.channel && inBand(s.channel)) {
-        if (!latestByBssid.has(s.bssid)) latestByBssid.set(s.bssid, { ...s, channel:s.channel, rssi:s.rssi })
-      }
-    }
-    const series = [...latestByBssid.values()].map(s => {
-      return {
-        name: [s.ssid || s.bssid, 'canal ' + s.channel, s.rssi + ' dBm'].join(' · '),
-        type: s.bandwidth ? 'line' : 'scatter',
-        data: s.bandwidth ? spectrum(s.channel, s.bandwidth, s.rssi) : [[s.channel, s.rssi]],
-        triggerLineEvent: true,
-        lineStyle: { width: 2 },
-        areaStyle: { opacity: 0.1 },
-        showSymbol: false
-      }
-    })
-
+  const nearby = sortedNeighbors(chartSurvey, 'collectedAt', true).filter(s => s.channel && inBand(s.channel))
+  const own = mode === 'current' ? ownChannels : []
+  const hasSignal = nearby.some(row=>validSignal(row.rssi))
+  const channels = band === '2g' ? Array.from({length:14},(_,i)=>i+1) :
+    [36,40,44,48,52,56,60,64,100,104,108,112,116,120,124,128,132,136,140,144,149,153,157,161,165,169,173,177]
+  const series = [
+    ...own.map(row => {
+      const names = row.networks?.map(n=>n.ssid).filter(Boolean).join(' / ')
+      return {name:`CPE · ${names || 'Rádio '+row.radioIndex} · canal ${row.channel}`, channel:row.centerChannel ?? row.channel,
+        width:row.bandwidth, signal:null, own:true}
+    }),
+    ...nearby.map(row => ({name:`Vizinha · ${row.ssid || row.bssid} · canal ${row.channel}`,
+      channel:row.channel!, width:row.bandwidth, signal:validSignal(row.rssi) ? row.rssi : null, own:false}))
+  ].map(row => {
+    const label = row.width ? `${row.width} MHz` : 'largura não informada'
+    const color = row.own ? '#26d693' : '#69acff'
     return {
-      backgroundColor: 'transparent',
-      tooltip: { trigger: 'item', renderMode: 'richText', formatter: '{a}' },
-      legend: { type: 'scroll', textStyle: { color: '#a9b7c8' }, bottom: 0, data: series.map(s => s.name) },
-      grid: { left: 75, right: 28, top: 20, bottom: 82 },
-      xAxis: { type: 'value', name: 'MHz', nameLocation: 'middle', nameGap: 23,
-        min: band === '2g' ? 2390 : 5100, max: band === '2g' ? 2505 : 5950,
-        axisLabel: { formatter: '{value}', hideOverlap: true }, splitLine: { show: false } },
-      yAxis: { type: 'value', min: -100, max: 0, axisLabel: { formatter: '{value} dBm' } },
-      series
+      name:`${row.name} · ${label} · ${row.signal == null ? 'esquema' : row.signal+' dBm'}`,
+      type:'line', yAxisIndex:row.signal == null ? 1 : 0, z:row.own ? 4 : 2,
+      data:spectrum(row.channel,row.width ?? 20,row.signal),
+      triggerLineEvent:true, showSymbol:false, itemStyle:{color},
+      lineStyle:{color,width:row.own ? 3 : 2,type:row.width ? 'solid' : 'dashed'},
+      areaStyle:{opacity:row.own ? 0.14 : 0.07},
     }
-  }, [chartSurvey, band])
+  })
+  const chartOption = {
+    backgroundColor:'transparent', animation:false,
+    tooltip:{trigger:'item',renderMode:'richText',formatter:'{a}'},
+    legend:{type:'scroll',textStyle:{color:'#a9b7c8'},bottom:0},
+    grid:{left:hasSignal ? 75 : 26,right:28,top:24,bottom:84},
+    xAxis:{type:'value',name:'Canal',nameLocation:'middle',nameGap:27,
+      min:band==='2g'?2397:5140,max:band==='2g'?2497:5910,interval:band==='2g'?1:5,
+      axisLabel:{hideOverlap:true,formatter:(mhz:number)=>channels.find(c=>frequency(c)===mhz)?.toString() ?? ''},
+      axisTick:{show:false},splitLine:{show:false}},
+    yAxis:[{type:'value',show:hasSignal,min:-100,max:0,axisLabel:{formatter:'{value} dBm'}},
+      {type:'value',show:false,min:0,max:1.08}],
+    series
+  }
 
   if (failed) return <div className="error-banner">Falha ao consultar o espectro Wi-Fi.</div>
   if (loading) return <div className="cpe-empty">Carregando análise de espectro…</div>
   return <section className={`panel wifi-analysis-panel ${mode === 'timeline' ? 'wifi-timeline-panel' : ''}`}>
     <header className="cpe-panel-heading">
       <div><h2>{mode === 'current' ? 'Wi-Fi Analyzer · Atual' : 'Wi-Fi Analyzer · Intervalo de datas'}</h2><p>{mode === 'current'
-        ? 'Espectro Wi-Fi mais recente observado. As curvas representam redes vizinhas, não o sinal emitido pela CPE.'
+        ? 'Verde · redes da CPE. Azul · redes vizinhas. Altura esquemática sem RSSI. Tracejado indica largura desconhecida.'
         : 'O mesmo gráfico do Wi-Fi Analyzer, filtrado pelo intervalo selecionado. Dados disponíveis dos últimos 7 dias.'}</p>{mode === 'current' && ownChannels.length > 0 && <small>{channelLabels(ownChannels).join(' / ')}</small>}</div>
       <div className="wifi-analysis-controls">
         <div className="wifi-analysis-mode-toggle" role="group" aria-label="Período do analisador Wi-Fi">
           <button type="button" className={mode === 'current' ? 'selected' : ''} aria-pressed={mode === 'current'} onClick={() => setMode('current')}>Atual</button>
           <button type="button" className={mode === 'timeline' ? 'selected' : ''} aria-pressed={mode === 'timeline'} onClick={() => setMode('timeline')}>Intervalo</button>
         </div>
-        <div className="tab-toggle"><button type="button" className={band === '2g' ? 'selected' : ''} onClick={() => setBand('2g')}>2.4 GHz</button><button type="button" className={band === '5g' ? 'selected' : ''} onClick={() => setBand('5g')}>5 GHz</button></div>
+        <div className="tab-toggle"><button type="button" className={band === '2g' ? 'selected' : ''} onClick={() => setBand('2g')}>2,4 GHz</button><button type="button" className={band === '5g' ? 'selected' : ''} onClick={() => setBand('5g')}>5 GHz</button></div>
       </div>
     </header>
     {mode === 'timeline' && <div className="wifi-date-range">
@@ -666,7 +673,13 @@ function WifiAnalysisView({ sn }: { sn: string }) {
       <label>Até<input type="date" value={rangeEnd} min={minimumDate} max={maximumDate} onChange={event => setRangeEnd(event.target.value)} /></label>
       {!validRange && <span role="alert">A data inicial precisa ser anterior à data final.</span>}
     </div>}
-    {mode === 'current' && <div className="wifi-channel-guidance" aria-live="polite">
+    {own.length>0 && <div className="wifi-own-labels">{own.map(r=><span key={r.radioIndex}>
+      <b>{r.networks?.map(n=>n.ssid).filter(Boolean).join(' / ') || 'CPE'}</b> · {r.primary===null?'Canal em uso':'Primário'} {r.channel}
+      {r.channelsInUse?.length ? ` · Em uso ${r.channelsInUse.join(', ')}` : ''}
+      {r.bandwidth ? ` · ${r.bandwidth} MHz${r.inferredWidth?' inferidos':''}` : ' · Largura não informada'}
+    </span>)}</div>}
+    {mode==='current' && !nearby.length && own.length>0 && <p>Sem redes vizinhas reportadas nesta faixa. Não é possível avaliar interferência.</p>}
+    {mode === 'current' && nearby.length>0 && <div className="wifi-channel-guidance" aria-live="polite">
       <strong>Canal sugerido · somente leitura</strong>
       {recommendations.length ? recommendations.map(item => <article key={item.radioIndex}>
         <b>{item.radioIndex > 100 ? `WLAN ${item.radioIndex - 100}` : `Rádio ${item.radioIndex}`}</b>
@@ -747,14 +760,19 @@ function NeighborView({ data, loading }: { data: { survey?: Neighbor[]; generate
   </section>
 }
 
-type Client = { mac: string; vendor?: string; source?: string; ip?: string | null; hostname?: string | null;
+type Lan = { gateway?:string; mask?:string; dhcp?:boolean|null; min?:string; max?:string; lease?:number }
+type Client = {
+  historical?:boolean; ipv6?:string; addressSource?:string; leaseRemaining?:number|null; ssid?:string
+  downlinkUnit?:string|null; uplinkUnit?:string|null; downlinkRate?:number|null; uplinkRate?:number|null
+  mac: string; vendor?: string; source?: string; ip?: string | null; hostname?: string | null;
   interfaceType?: string | null; connectionType?: string; wifi?: boolean; wifiBand?: '2g' | '5g' | null;
   active?: boolean | null; rssi?: number | null; recentlyObserved?: boolean; lastSeen?: string }
 function clientDevicePresentation(item: Client): { label: string; Icon: LucideIcon } {
   const identity = [item.hostname, item.vendor].filter(Boolean).join(' ').toLocaleLowerCase()
   if (/router|gateway|modem|\bont\b|\bonu\b/.test(identity)) return { label: 'Roteador', Icon: Router }
   if (/tablet|ipad/.test(identity)) return { label: 'Tablet', Icon: Tablet }
-  if (/smartphone|iphone|android|galaxy|pixel|celular|phone/.test(identity)) return { label: 'Celular', Icon: Smartphone }
+  if (/iphone/.test(identity)) return { label: 'iPhone', Icon: Smartphone }
+  if (/smartphone|android|galaxy|pixel|celular|phone/.test(identity)) return { label: 'Celular', Icon: Smartphone }
   if (/laptop|notebook|macbook|chromebook/.test(identity)) return { label: 'Notebook', Icon: Laptop }
   if (/television|smart.?tv|fire.?tv|firestick|chromecast|roku|\btv\b/.test(identity)) return { label: 'TV', Icon: Tv }
   if (/printer|impressora/.test(identity)) return { label: 'Impressora', Icon: Printer }
@@ -763,26 +781,41 @@ function clientDevicePresentation(item: Client): { label: string; Icon: LucideIc
   if (/server|\bnas\b|storage/.test(identity)) return { label: 'Servidor / armazenamento', Icon: Server }
   if (/speaker|alto.?falante|caixa de som|sonos|echo/.test(identity)) return { label: 'Áudio', Icon: Speaker }
   if (/desktop|computer|computador|\bpc\b|windows/.test(identity)) return { label: 'Computador', Icon: Monitor }
-  if (item.wifi || /wi-?fi|wireless/i.test(item.connectionType || '')) return { label: 'Dispositivo Wi-Fi', Icon: Wifi }
-  return { label: 'Dispositivo de rede', Icon: Network }
+  return { label: 'Dispositivo desconhecido', Icon: CircleHelp }
+}
+function leaseLabel(seconds?: number | null) {
+  if (seconds == null || !Number.isFinite(Number(seconds))) return '—'
+  if (Number(seconds) < 0) return 'Sem prazo definido'
+  return seconds < 60 ? `${seconds} s` : uptimeLabel(seconds)
 }
 function ClientsView({ data, loading }: {
-  data: { items?: Client[]; error?: string } | null; loading: boolean
+  data: { lan?:Lan; activeHosts?:number|null; wiredHosts?:number; wifiClientCount?:number|null; items?: Client[]; error?: string } | null; loading: boolean
 }) {
   const [query, setQuery] = useState('')
+  const lan = data?.lan
   const [kind, setKind] = useState('all')
   const items = (data?.items || []).filter(item => {
-    const dhcp = /dhcp/i.test([item.connectionType, item.source].join(' '))
+    const dhcp = /dhcp/i.test([item.connectionType, item.source, item.addressSource].join(' '))
     const wifi = item.wifi || /wi-?fi|wireless/i.test(item.connectionType || '')
-    const matches = kind === 'all' || (kind === 'dhcp' ? dhcp : kind === 'wifi' ? wifi : !wifi)
-    return matches && [item.hostname, item.mac, item.ip, item.vendor].join(' ').toLowerCase().includes(query.trim().toLowerCase())
+    const matches = kind === 'all' || (kind === 'dhcp' ? dhcp : kind === 'wifi' ? wifi :
+      kind === 'active' ? item.active === true : kind === 'inactive' ? item.active === false :
+      !wifi && /ethernet|cabo/i.test(item.interfaceType || ''))
+    return matches && [item.hostname, item.mac, item.ip, item.ipv6, item.ssid, item.vendor].join(' ').toLowerCase().includes(query.trim().toLowerCase())
   })
   const title = 'Dispositivos na rede local'
   return <section className="panel cpe-compact">
+    {lan && <div className="cpe-detail-grid">
+      <DetailValue label="Gateway LAN" value={lan.gateway || null} />
+      <DetailValue label="Máscara" value={lan.mask || null} />
+      <DetailValue label="Servidor DHCP" value={lan.dhcp == null ? null : lan.dhcp ? 'Habilitado' : 'Desabilitado'} />
+      <DetailValue label="Faixa DHCP" value={[lan.min,lan.max].filter(Boolean).join(' – ') || null} />
+      <DetailValue label="Concessão DHCP" value={leaseLabel(lan.lease)} />
+    </div>}
+    {data?.items && <p>{data.items.length} conhecidos · {data.activeHosts ?? '—'} ativos · {data.wiredHosts ?? '—'} ativos por cabo · {data.wifiClientCount ?? '—'} no Wi-Fi</p>}
     <div className="cpe-controls"><h2>{title}</h2>
       <input type="search" aria-label="Buscar cliente" value={query} onChange={e => setQuery(e.target.value)} placeholder="Nome, fabricante, MAC ou IP" />
       <select aria-label="Tipo de conexão" value={kind} onChange={e => setKind(e.target.value)}>
-        <option value="all">Todos</option><option value="wifi">Wi-Fi</option><option value="lan">LAN</option><option value="dhcp">DHCP</option>
+        <option value="all">Todos</option><option value="wifi">Wi-Fi</option><option value="lan">Ethernet</option><option value="active">Ativos</option><option value="inactive">Inativos</option><option value="dhcp">DHCP</option>
       </select>
     </div>
     {loading || !data ? <div className="cpe-empty">Carregando clientes…</div> : data.error ? <div className="error-banner">{data.error}</div>
@@ -797,14 +830,22 @@ function ClientsView({ data, loading }: {
         return <article className="local-device-card" role="listitem" key={item.mac + index}>
           <div className="local-device-icon" aria-hidden="true"><Icon size={22} strokeWidth={1.8} /></div>
           <div className="local-device-content">
-            <header><div><h3 title={item.hostname?.trim() || undefined}>{item.hostname?.trim() || 'Hostname não reportado'}</h3><span>{label}</span></div><span className={`local-device-link ${wifi ? 'wifi' : 'wired'}`}>{wifi ? <Wifi size={13} /> : <Network size={13} />}{linkType}</span></header>
-            <div className={`local-device-wifi-state ${signalState}`} role="img" aria-label={`Sinal Wi-Fi: ${signalLabel}${signalDbm == null ? '' : `, ${signalDbm} dBm`}`} title={signalDbm == null ? (wifi ? 'Sem leitura recente de sinal Wi-Fi' : 'Conectado por cabo') : `${signalLabel}: ${signalDbm} dBm`}>
+            <header><div><h3 title={item.hostname?.trim() || undefined}>{item.hostname?.trim() || 'Hostname não reportado'}</h3><span title="Tipo estimado pelo nome e fabricante">{label} · {item.vendor || 'Fabricante desconhecido'}</span></div><span className={`local-device-link ${wifi ? 'wifi' : 'wired'}`}>{wifi ? <Wifi size={13} /> : linkType === 'Cabo' ? <Cable size={13} /> : <Network size={13} />}{linkType}</span></header>
+            <div className="local-addresses">
+              <div>MAC {item.mac}</div>
+              {item.ip && <div>IPv4 {item.ip}</div>}
+              {item.ipv6 && <div>IPv6 {item.ipv6}</div>}
+              {item.addressSource && <div>{item.addressSource}{/dhcp/i.test(item.addressSource) && item.leaseRemaining != null ? ` · concessão restante na leitura ${leaseLabel(item.leaseRemaining)}` : ''}</div>}
+              {wifi && item.ssid && <div>SSID {item.ssid}</div>}
+              {wifi && (item.downlinkRate != null || item.uplinkRate != null) && <div>Enlace ↓ {item.downlinkRate ?? '—'} {item.downlinkUnit} / ↑ {item.uplinkRate ?? '—'} {item.uplinkUnit}{!item.downlinkUnit && !item.uplinkUnit && ' · unidade não informada'}</div>}
+            </div>
+            {wifi && <div className={`local-device-wifi-state ${signalState}`} role="img" aria-label={`Sinal Wi-Fi: ${signalLabel}${signalDbm == null ? '' : `, ${signalDbm} dBm`}`} title={signalDbm == null ? (wifi ? 'Sem leitura recente de sinal Wi-Fi' : 'Conectado por cabo') : `${signalLabel}: ${signalDbm} dBm`}>
               <Thermometer size={16} aria-hidden="true" />
               <span className="local-device-wifi-track" aria-hidden="true"><i style={{ width: `${signalPercent}%` }} /></span>
               <strong>{signalLabel}</strong>
               <small>{signalDbm == null ? (wifi ? 'RSSI indisponível' : linkType) : `${signalDbm} dBm`}</small>
-            </div>
-            <time className="local-device-last-seen" dateTime={item.lastSeen || undefined} title={timeFormat(item.lastSeen || null)}>{item.active == null ? 'Estado desconhecido' : item.active ? 'Ativo' : 'Inativo'} · {item.lastSeen ? relativeTime(item.lastSeen) : 'Sem data'}</time>
+            </div>}
+            <time className="local-device-last-seen" dateTime={item.lastSeen || undefined} title={timeFormat(item.lastSeen || null)}>{item.historical ? 'Somente histórico' : item.active == null ? 'Estado desconhecido' : item.active ? 'Ativo' : 'Inativo'} · {item.lastSeen ? relativeTime(item.lastSeen) : 'Sem data'}</time>
           </div>
         </article>
       })}

@@ -65,17 +65,58 @@ function automatic(value) {
 export function normalizeWifiChannels(fields) {
   const radios = new Map();
   for (const [path, value] of Object.entries(fields)) {
-    const match = path.match(/^CPE\.(Device\.WiFi\.Radio|InternetGatewayDevice\.LANDevice\.1\.WLANConfiguration)\.(\d+)\.(Channel|CurrentOperatingChannelBandwidth|OperatingChannelBandwidth|AutoChannelEnable)$/);
+    const match = path.match(/^CPE\.(Device\.WiFi\.Radio|InternetGatewayDevice\.LANDevice\.1\.WLANConfiguration)\.(\d+)\.(Channel|ChannelsInUse|SSID|Enable|Status|OperatingFrequencyBand|CurrentOperatingChannelBandwidth|OperatingChannelBandwidth|AutoChannelEnable)$/);
     if (!match) continue;
     const index = Number(match[2]) + (match[1].startsWith("Device.") ? 0 : 100);
     if (!radios.has(index)) radios.set(index, {});
     radios.get(index)[match[3]] = value;
   }
-  return [...radios].map(([radioIndex, row]) => {
-    const channel = channelNumber(row.Channel);
-    return { radioIndex, channel, bandwidth: bandwidth(row.CurrentOperatingChannelBandwidth) ?? bandwidth(row.OperatingChannelBandwidth),
-      isAuto: automatic(row.AutoChannelEnable), isDfs: channel >= 52 && channel <= 144 };
-  }).filter(row => row.channel);
+  return [...radios].flatMap(([radioIndex, row]) => {
+    const primary = channelNumber(row.Channel);
+    const used = [...new Set(String(row.ChannelsInUse ?? "").split(/[,;\s]+/).map(channelNumber).filter(Boolean))].sort((a,b)=>a-b);
+    const channel = primary || used[0];
+    const explicit = String(row.OperatingFrequencyBand || "").replace(/\s/g,"");
+    if (!channel || /^6GHz/i.test(explicit)) return [];
+    const band = channel<=14 ? "2g" : channel>=32 && channel<=177 ? "5g" : null;
+    if (!band || (explicit && !explicit.startsWith(band==="2g"?"2.4":"5"))) return [];
+    const occupied = used.includes(channel) && used.every(n=>band==="2g" ? n<=14 : n>=32 && n<=177) ? used : [];
+    const contiguous = [2,4,8].includes(occupied.length) && occupied.every((n,i)=>n===occupied[0]+4*i);
+    const reported = bandwidth(row.CurrentOperatingChannelBandwidth) ?? bandwidth(row.OperatingChannelBandwidth);
+    const inferred = contiguous && (band==="5g" || occupied.length===2) ? occupied.length*20 : null;
+    const width = reported ?? inferred;
+    const centerChannel = contiguous && width===inferred ? (occupied[0]+occupied.at(-1))/2 : channel;
+    const networks = [];
+    if (radioIndex>100) {
+      networks.push({accessPoint:String(radioIndex-100),ssid:row.SSID || null});
+    } else {
+      for (let i=1;i<=8;i++) {
+        const ref = fields[`CPE.Device.WiFi.AccessPoint.${i}.SSIDReference`];
+        const ssidPath = String(ref || "").replace(/\.$/,"");
+        if (!/^Device\.WiFi\.SSID\.\d+$/.test(ssidPath)) continue;
+        const lower = fields[`CPE.${ssidPath}.LowerLayers`];
+        if (String(lower||"").replace(/\.$/,"")===`Device.WiFi.Radio.${radioIndex}` &&
+            automatic(fields[`CPE.Device.WiFi.AccessPoint.${i}.Enable`])!==false)
+          networks.push({accessPoint:String(i),ssid:fields[`CPE.${ssidPath}.SSID`] || null});
+      }
+    }
+    return [{radioIndex,channel,primary:primary || null,band,centerChannel,channelsInUse:occupied,
+      bandwidth:width,inferredWidth:!reported && !!inferred,networks,
+      enabled:automatic(row.Enable)!==false && !/^(down|disabled)$/i.test(row.Status),
+      isAuto:automatic(row.AutoChannelEnable),isDfs:channel>=52 && channel<=144}];
+  });
+}
+
+export function lanSettings(values) {
+  const fields = new Map(values.map(item=>[item.path,item.value]));
+  const igd = "InternetGatewayDevice.LANDevice.1.LANHostConfigManagement.";
+  const pool = "Device.DHCPv4.Server.Pool.1.";
+  const get = (key,alternate=key) => fields.get(igd+key) ?? fields.get(pool+alternate) ?? null;
+  const ref=String(fields.get(pool+"Interface") || "").replace(/\.$/,"");
+  const address=/^Device\.IP\.Interface\.\d+$/.test(ref) ? fields.get(ref+".IPv4Address.1.IPAddress") : null;
+  return {gateway:fields.get(igd+"IPInterface.1.IPInterfaceIPAddress") || address || null,
+    mask:get("SubnetMask") || fields.get(igd+"IPInterface.1.IPInterfaceSubnetMask") || null,
+    dhcp:automatic(get("DHCPServerEnable","Enable")),min:get("MinAddress"),max:get("MaxAddress"),
+    lease:get("DHCPLeaseTime","LeaseTime")};
 }
 
 export function normalizeSiteSurvey(fields) {
@@ -154,12 +195,16 @@ export function localDevices(entries,associated,now,interval) {
     if (path.endsWith(".Hosts.HostNumberOfEntries")) reportedHosts=numeric(value);
     const count=path.match(/\.(?:WLANConfiguration|AccessPoint)\.(\d+)\.(?:TotalAssociations|AssociatedDeviceNumberOfEntries)$/);
     if (count && Number.isInteger(numeric(value)) && numeric(value)>=0) totals.set(count[1],numeric(value));
-    const match=path.match(/^((?:InternetGatewayDevice\.LANDevice\.1|Device)\.Hosts\.Host|Device\.DHCPv4\.Server\.Pool\.\d+\.Client)\.(\d+)\.(\w+)$/);
+    const normalized=path.replace(/\.IPv6Address\.1\.IPAddress$/, ".IPv6Address")
+      .replace(/\.IPv4Address\.1\.IPAddress$/, ".IPAddress");
+    const match=normalized.match(/^((?:InternetGatewayDevice\.LANDevice\.1|Device)\.Hosts\.Host|Device\.DHCPv4\.Server\.Pool\.\d+\.Client)\.(\d+)\.(\w+)$/);
     if (!match) continue;
     const key=match[1]+"."+match[2], field=match[3];
     if (!hosts.has(key)) hosts.set(key,{source:path.includes(".DHCPv4.")?"dhcp_client":path.startsWith("Device.")?"tr181_hosts":"tr098_hosts"});
     const host=hosts.get(key);
     host[field]=value;
+    if (field==="Active") host.activeAt=sampleTime(timestamp,now);
+    if (field==="X_HW_RSSI") host.rssiAt=sampleTime(timestamp,now);
     if (["Active","PhysAddress","MACAddress","Chaddr"].includes(field)) {
       const time=sampleTime(timestamp,now);
       if (time && (!host.lastSeen || time>host.lastSeen)) host.lastSeen=time;
@@ -170,26 +215,43 @@ export function localDevices(entries,associated,now,interval) {
     if (!/^[0-9a-f]{12}$/.test(key) || /^(0{12}|f{12})$/.test(key)) continue;
     const active=bool(host.Active), ap=String(host.Layer2Interface||"").match(/(?:WLANConfiguration|AccessPoint)\.(\d+)/)?.[1];
     const wireless=!!ap || /wi-?fi|wireless|802\.11|wlan/i.test(host.InterfaceType||"");
+    host.lastSeen=host.activeAt || host.lastSeen;
     const recentlyObserved=!!host.lastSeen && now-Date.parse(host.lastSeen)<=2*interval;
     const record={mac,active,source:host.source,ip:host.IPAddress||null,hostname:host.HostName||host.Hostname||null,
+      ipv6:host.IPv6Address || null, addressSource:host.AddressSource || (host.Chaddr?"DHCP":null),
+      leaseRemaining:numeric(host.LeaseTimeRemaining ?? host.LeaseTime),
       interfaceType:host.InterfaceType || (wireless?"Wi-Fi":null),lastSeen:host.lastSeen||null,recentlyObserved,accessPoint:ap||null,wireless};
-    if (!byMac.has(key) || host.source!=="dhcp_client") byMac.set(key,record);
+    const existing=byMac.get(key);
+    const main=existing && host.source==="dhcp_client" ? existing : record;
+    const extra=main===record ? existing : record;
+    byMac.set(key,{...main,ip:main.ip||extra?.ip,hostname:main.hostname||extra?.hostname,
+      ipv6:main.ipv6||extra?.ipv6,addressSource:main.addressSource||extra?.addressSource,
+      leaseRemaining:main.leaseRemaining??extra?.leaseRemaining});
     if (active===true && wireless && (!ap || totals.get(ap)!==0)) {
       const signal=numeric(host.X_HW_RSSI);
-      wifi.set(key,{...record,rssi:signal>=-100 && signal<=-1?signal:null});
+      wifi.set(key,{...record,rssi:(!host.rssiAt || now-Date.parse(host.rssiAt)<=2*interval) && signal>=-100 && signal<=-1?signal:null});
     }
   }
   for (const client of associated) {
     const key=macKey(client.mac);
-    if (!key || client.active===false || totals.get(String(client.accessPoint))===0) continue;
+    if (!/^[a-f0-9]{12}$/.test(key) || /^(0{12}|f{12})$/.test(key) || client.active===false || totals.get(String(client.accessPoint))===0) continue;
     const host=byMac.get(key);
     const lastSeen=seen.get(key)||host?.lastSeen||null;
+    if (host?.active===false && host.lastSeen && (!lastSeen || lastSeen<=host.lastSeen) && !totals.get(String(client.accessPoint))) continue;
     wifi.set(key,{...client,lastSeen,ip:client.ip||host?.ip||null,rssi:client.rssi??wifi.get(key)?.rssi??null,
       active:true,recentlyObserved:!!lastSeen && now-Date.parse(lastSeen)<=2*interval});
   }
-  const neighbors=[...byMac.values()],wifiClients=[...wifi.values()];
+  const wifiClients=[...wifi.values()];
+  for (const [key,client] of wifi) {
+    const host=byMac.get(key);
+    byMac.set(key,{...host,mac:host?.mac||client.mac,ip:host?.ip||client.ip,source:host?.source||"wifi",
+      wireless:true,active:true,interfaceType:"Wi-Fi",accessPoint:client.accessPoint,
+      lastSeen:client.lastSeen,recentlyObserved:client.recentlyObserved});
+  }
+  const neighbors=[...byMac.values()];
   const reported=totals.size ? [...totals.values()].reduce((n,v)=>n+v,0) : null;
-  return {neighbors,wifiClients,neighborCount:neighbors.length || (reportedHosts===0?0:null),
+  return {neighbors,wifiClients,neighborCount:neighbors.length || (Number.isInteger(reportedHosts) && reportedHosts>=0 ? reportedHosts : null),
+    wiredHosts:neighbors.some(h=>h.active!=null) ? neighbors.filter(h=>h.active===true && !h.wireless && /ethernet|cabo/i.test(h.interfaceType)).length : null,
     activeHosts:neighbors.some(h=>h.active!=null)?neighbors.filter(h=>h.active).length:null,
-    wifiClientCount:wifiClients.length || reported,reportedAssociations:reported};
+    wifiClientCount:wifiClients.length ? Math.max(wifiClients.length,reported??0) : reported,reportedAssociations:reported};
 }

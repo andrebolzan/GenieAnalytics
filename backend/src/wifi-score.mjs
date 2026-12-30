@@ -3,7 +3,8 @@ export const validRssi = value => Number.isFinite(value) && value >= -100 && val
 export function normalizeWifiClients(fields) {
   const clients = new Map();
   for (const [path, value] of Object.entries(fields ?? {})) {
-    const canonical = path.replace(/\.AssociatedDeviceMACAddress$/, ".MACAddress")
+    const canonical = path.replace(/\.X_HW_TxRate$/, ".LastDataDownlinkRate")
+      .replace(/\.X_HW_RxRate$/, ".LastDataUplinkRate").replace(/\.AssociatedDeviceMACAddress$/, ".MACAddress")
       .replace(/\.AssociatedDeviceIPAddress$/, ".IPAddress").replace(/\.X_HW_RSSI$/, ".X_RSSI");
     const match = canonical.match(/^WiFi\.(.*AssociatedDevice\.(\d+)\.(Active|MACAddress|IPAddress|SignalStrength|X_RSSI|LastDataDownlinkRate|LastDataUplinkRate))$/);
     if (!match) continue;
@@ -19,8 +20,10 @@ export function normalizeWifiClients(fields) {
     if (field === "IPAddress") client.ip = String(value);
     if (field === "SignalStrength") { const parsed = Number(value); client.reportedSignal = validRssi(parsed) ? parsed : null; }
     if (field === "X_RSSI") { const parsed = Number(value); client.xRssi = validRssi(parsed) ? parsed : null; }
-    if (field === "LastDataDownlinkRate") { const parsed = Number(value); client.downlinkRate = Number.isFinite(parsed) ? parsed : null; }
-    if (field === "LastDataUplinkRate") { const parsed = Number(value); client.uplinkRate = Number.isFinite(parsed) ? parsed : null; }
+    if (field === "LastDataDownlinkRate" && (!path.endsWith("TxRate") || client.downlinkRate==null)) { const parsed = Number(value); client.downlinkRate = Number.isFinite(parsed) && parsed>0 ? parsed : null;
+      client.downlinkUnit = path.endsWith("TxRate") ? null : "kb/s"; }
+    if (field === "LastDataUplinkRate" && (!path.endsWith("RxRate") || client.uplinkRate==null)) { const parsed = Number(value); client.uplinkRate = Number.isFinite(parsed) && parsed>0 ? parsed : null;
+      client.uplinkUnit = path.endsWith("RxRate") ? null : "kb/s"; }
   }
   return [...clients.values()].filter(client => client.mac).map(({ reportedSignal, xRssi, ...client }) => ({ ...client, rssi: xRssi ?? reportedSignal ?? null }));
 }

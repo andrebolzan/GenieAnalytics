@@ -1,5 +1,12 @@
 # Alterações
 
+## 0.21.0-rc.7
+
+- Gerência volta a oferecer Dashboard Geral e Dashboard de KPIs com uma única consulta ao parque.
+- O Wi-Fi Analyzer apresenta arcos da CPE mesmo sem varredura. Canais em uso permitem estimar a largura de blocos contíguos.
+- Rede Local mostra ícones, identificação, IPv4, IPv6, DHCP, SSID e dados de enlace disponíveis. Atendimento alerta somente com sinal fraco recente de cliente ativo.
+- A atualização preserva a cadência da coleta sem varredura adicional na inicialização de PRD. Sem alteração do esquema.
+
 ## 0.21.0-rc.6
 
 - Rede local e diagnóstico distinguem atividade dos hosts, associações Wi-Fi, contagem zero e ausência de leitura em TR-098 e TR-181.
