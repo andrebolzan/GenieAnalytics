@@ -6,6 +6,7 @@ RUN npm ci --omit=dev --no-audit --no-fund
 
 FROM base AS runtime
 COPY backend/src ./src
+RUN chmod -R a+rX src vendor package.json
 ENV NODE_ENV=production PORT=3080 HOST=0.0.0.0
 USER node
 CMD ["node", "src/server.mjs"]
@@ -24,4 +25,4 @@ COPY test/integration/ ./
 USER node
 
 FROM runtime AS production
-COPY backend/scripts/migrate-login-lifecycle.mjs ./scripts/
+COPY --chmod=644 backend/scripts/migrate-login-lifecycle.mjs ./scripts/
