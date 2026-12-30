@@ -6,6 +6,7 @@
 - Catálogo comercial com submodelos, regras, evidências, prévia, homologação, ciclo de vida, grupos, tags e exceções individuais. Migração aditiva `equipment-catalog-v1` com histórico de alterações.
 - Agrupamentos no inventário e relatórios. Conformidade por revisão técnica de hardware e firmware observado.
 - Gerência e Redes consultam sessões. Administração reúne configurações e políticas de backup de PostgreSQL e MongoDB, sem execução automática.
+- Exportação de uma imagem por arquivo e verificação dos identificadores do Docker clássico e do containerd.
 - Instalador confere as duas extensões de esquema e mantém as auditorias no retorno de versão.
 
 ## 0.21.0-rc.4

@@ -36,22 +36,43 @@ ids = {}
 with tempfile.TemporaryDirectory() as tmp:
     for service, directory in (("analytics","backend"),("frontend","frontend")):
         iid = Path(tmp)/service
-        subprocess.run(["docker","buildx","build","--load","--platform",platform,"--iidfile",str(iid),
+        subprocess.run(["docker","buildx","build","--load","--provenance=false","--platform",platform,"--iidfile",str(iid),
             "--label","org.opencontainers.image.version="+version,
             "--label","org.opencontainers.image.revision="+commit,
             "-f",directory+"/Dockerfile","-"],input=archive,stdout=sys.stderr,check=True)
         ids[service] = iid.read_text().strip()
-# Exportar por ID evita substituir tags do servidor durante o load.
-images = tempfile.TemporaryFile()
-subprocess.run(["docker","image","save",*ids.values()],stdout=images,check=True)
-image_size = images.tell()
-images.seek(0)
-image_digest = hashlib.file_digest(images,"sha256").hexdigest()
-images.seek(0)
-release = dict(version=version, commit=commit, schema=1, ids=ids, platform=platform)
+# O Docker 26 pode omitir entradas do index.json ao exportar vários IDs sem tags.
+# Exporte um manifesto por serviço e valide a correspondência das duas identidades.
+images, oci_ids, config_ids = {}, {}, {}
+for service, image_id in ids.items():
+    stream = tempfile.TemporaryFile()
+    subprocess.run(["docker","image","save", image_id],stdout=stream,check=True)
+    stream.seek(0)
+    with tarfile.open(fileobj=stream,mode="r:") as image:
+        def blob(identifier):
+            if not re.fullmatch(r"sha256:[0-9a-f]{64}",identifier):
+                sys.exit("Digest de imagem inválido")
+            data = image.extractfile("blobs/sha256/"+identifier[7:]).read()
+            if hashlib.sha256(data).hexdigest()!=identifier[7:]:
+                sys.exit("Objeto OCI divergente")
+            return json.loads(data)
+        descriptor, = json.load(image.extractfile("index.json"))["manifests"]
+        oci = descriptor["digest"]
+        config = blob(oci)["config"]["digest"]
+        metadata = blob(config)
+        legacy, = json.load(image.extractfile("manifest.json"))
+        if (image_id not in (config,oci) or legacy.get("RepoTags")
+                or legacy["Config"]!="blobs/sha256/"+config[7:]
+                or metadata["config"]["Labels"]["org.opencontainers.image.revision"]!=commit):
+            sys.exit("Exportação de imagem divergente: "+service)
+        oci_ids[service], config_ids[service] = oci,config
+    stream.seek(0)
+    images[service+".tar"] = stream
+release = dict(version=version, commit=commit, schema=1, ids=config_ids, oci_ids=oci_ids, platform=platform)
 files['release.json'] = (json.dumps(release,sort_keys=True)+'\n').encode()
 digests = {k:hashlib.sha256(data).hexdigest() for k,data in files.items()}
-digests["images.tar"] = image_digest
+for name,stream in images.items():
+    digests[name] = hashlib.file_digest(stream,"sha256").hexdigest()
 files['SHA256SUMS'] = ''.join(f'{digests[k]}  {k}\n' for k in sorted(digests)).encode()
 prefix = f"GenieAnalytics-{version}-{commit[:12]}"
 print(prefix, file=sys.stderr)
@@ -62,7 +83,9 @@ with gzip.GzipFile(fileobj=sys.stdout.buffer,mode='wb',mtime=0,filename='') as g
         f.size, f.mtime = len(data), epoch
         f.mode = 0o755 if name.endswith('.sh') or name.startswith('deploy/certbot/') else 0o644
         tar.addfile(f,io.BytesIO(data))
-    f = tarfile.TarInfo(prefix+'/images.tar')
-    f.size, f.mtime = image_size, epoch
-    tar.addfile(f,images)
+    for name,stream in images.items():
+        f = tarfile.TarInfo(prefix+'/'+name)
+        f.size, f.mtime = stream.seek(0,2), epoch
+        stream.seek(0)
+        tar.addfile(f,stream)
 PY

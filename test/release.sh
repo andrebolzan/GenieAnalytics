@@ -39,7 +39,20 @@ else
     bash deploy/package.sh "$commit" | tar xzf - --strip-components=1 -C "$root/candidate"
 fi
 [[ $(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["commit"])' "$root/candidate/release.json") == "$commit" ]]
-[[ -s $root/candidate/images.tar ]]
+[[ -s $root/candidate/analytics.tar && -s $root/candidate/frontend.tar ]]
+python3 - "$root/candidate" <<'PY'
+import hashlib,json,sys,tarfile
+from pathlib import Path
+root=Path(sys.argv[1])
+r=json.loads((root/"release.json").read_text())
+for service in ("analytics","frontend"):
+    with tarfile.open(root/(service+".tar")) as image:
+        desc,=json.load(image.extractfile("index.json"))["manifests"]
+        raw=image.extractfile("blobs/sha256/"+desc["digest"][7:]).read()
+        assert "sha256:"+hashlib.sha256(raw).hexdigest()==desc["digest"]==r["oci_ids"][service]
+        assert json.loads(raw)["config"]["digest"]==r["ids"][service]
+print("OK manifestos OCI individuais e IDs clássicos")
+PY
 if grep -q '^[[:space:]]*build:' "$root/candidate/docker-compose.production.yml"; then echo "Build em PRD proibido" >&2; exit 1; fi
 cli=$root/candidate/install.sh
 port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
@@ -115,10 +128,10 @@ expect_failure "$cli" update
 echo extra > "$root/candidate/extra"
 expect_failure "$cli" check
 unlink "$root/candidate/extra"
-size=$(stat -c %s "$root/candidate/images.tar")
-printf x >> "$root/candidate/images.tar"
+size=$(stat -c %s "$root/candidate/frontend.tar")
+printf x >> "$root/candidate/frontend.tar"
 expect_failure "$cli" check
-truncate -s "$size" "$root/candidate/images.tar"
+truncate -s "$size" "$root/candidate/frontend.tar"
 echo 'OK imagem adulterada bloqueada'
 if [[ ${2:-all} != upgrade ]]; then
     "$cli" install

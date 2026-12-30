@@ -142,8 +142,9 @@ def package():
     r = read(source/"release.json")
     version_key(r["version"])
     require(re.fullmatch("[0-9a-f]{40}",r["commit"]), "Commit inválido")
-    require("images.tar" in files and set(r["ids"]) == set(services)
-        and all(re.fullmatch(r"sha256:[a-f0-9]{64}",v) for v in r["ids"].values()),
+    require(all(s+".tar" in files for s in services)
+        and all(set(r[k])==set(services) and len(set(r[k].values()))==len(services)
+            and all(re.fullmatch(r"sha256:[a-f0-9]{64}",v) for v in r[k].values()) for k in ("ids","oci_ids")),
         "Pacote sem imagens válidas")
     require(r["platform"] == docker("version","--format","{{.Server.Os}}/{{.Server.Arch}}"),
         "Plataforma Docker incompatível")
@@ -325,8 +326,13 @@ def inspect_live(r):
     print(f"Saúde OK: {url} MongoDB e PostgreSQL conectados",flush=True)
 
 def load_images(r):
-    docker("image","load","--input",str(source/"images.tar"),stream=True,timeout=600)
     for s in services:
+        docker("image","load","--input",str(source/(s+".tar")),stream=True,timeout=600)
+        # Docker clássico identifica a configuração. O containerd usa o manifesto OCI.
+        local=set(docker("image","ls","-a","-q","--no-trunc").split())
+        matches={r["ids"][s],r["oci_ids"][s]} & local
+        require(len(matches)==1,"ID da imagem ausente ou ambíguo: "+s)
+        r["ids"][s]=matches.pop()
         image=json.loads(docker("image","inspect",r["ids"][s]))[0]
         labels=image["Config"].get("Labels") or {}
         require(image["Id"]==r["ids"][s] and image["Os"]+"/"+image["Architecture"]==r["platform"]
