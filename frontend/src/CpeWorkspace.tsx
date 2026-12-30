@@ -4,7 +4,7 @@ import { useCpeData, type CpeListItem } from './hooks/useCpeData'
 import { cpeHash } from './cpeRoute'
 import './CpeWorkspace.css'
 import { scoreText, compareFields, spectrum, validSignal } from './cpeDisplay'
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import ReactECharts from 'echarts-for-react'
 import { ArrowDown, ArrowLeft, ArrowUp, Camera, ChevronDown, ChevronLeft, ChevronRight, Cpu, Gamepad2, Laptop, MapPinned, Monitor, Network, Power, Printer, Router, Search, Server, Settings2, RotateCcw, Speaker, Smartphone, Tablet, Thermometer, Tv, Wifi, Radio, type LucideIcon } from 'lucide-react'
 
@@ -128,6 +128,7 @@ export default function CpeWorkspace({ technical, view, role, selectedCpeId, sel
   const [sampleIntervalMinutes, setSampleIntervalMinutes] = useState<number | null>(null)
   const [detailLoading, setDetailLoading] = useState(false)
   const [detailError, setDetailError] = useState('')
+  const detailController = useRef<AbortController | null>(null)
   const [actionBusy, setActionBusy] = useState(false)
   const [actionFeedback, setActionFeedback] = useState<{ text: string; error: boolean } | null>(null)
   const [detailTab, setDetailTab] = useState<CpeTab>(() => normalizeCpeTab(selectedCpeTab))
@@ -169,6 +170,8 @@ export default function CpeWorkspace({ technical, view, role, selectedCpeId, sel
   useEffect(() => {
     if (view !== 'cpes' || !selectedCpeId || (detail?.id===selectedCpeId && detail.archivedAt)) return
     const controller = new AbortController()
+    detailController.current = controller
+    setActionFeedback(null)
     void loadDetail(selectedCpeId, controller.signal, true)
     const timer = window.setInterval(() => void loadDetail(selectedCpeId, controller.signal), 30000)
     return () => { controller.abort(); window.clearInterval(timer) }
@@ -266,29 +269,32 @@ export default function CpeWorkspace({ technical, view, role, selectedCpeId, sel
   }
 
   async function sendCpeAction(action: 'summon' | 'reboot') {
-    if (actionBusy || !selectedCpeId) return
-    if (action === 'reboot' && !window.confirm('Confirma reiniciar esta CPE?')) return
+    const signal = detailController.current?.signal
+    if (actionBusy || !selectedCpeId || !signal || signal.aborted) return
+    if (action === 'reboot' && !window.confirm(`Confirma reiniciar a CPE ${selectedCpeId}?`)) return
     setActionBusy(true)
     setActionFeedback(null)
+    const label = action === 'summon' ? 'Atualização' : 'Reinicialização'
+    const unknown = { text: `${label} com resultado indeterminado. Confira a tarefa no GenieACS antes de repetir a ação.`, error: true }
     try {
       const response = await fetch('/analytics/api/cpes/' + encodeURIComponent(selectedCpeId) + '/actions/' + action, {
-        method: 'POST',
-        credentials: 'same-origin'
+        method: 'POST', credentials: 'same-origin', redirect: 'error'
       })
       const data = await response.json()
-      if (!response.ok) throw new Error(data.error || 'Não foi possível enviar a ação.')
-      setActionFeedback({
-        text: action === 'summon'
-          ? data.status === 'completed' ? 'Atualização concluída pelo GenieACS.' : 'Atualização solicitada; aguardando o próximo contato da CPE.'
-          : data.status === 'completed' ? 'Reinicialização enviada à CPE.' : 'Reinicialização enfileirada para a CPE.',
-        error: false
-      })
-      if (action === 'summon' && data.status === 'completed') {
-        const controller = new AbortController()
-        await loadDetail(selectedCpeId, controller.signal)
+      if (signal.aborted) return
+      const reference = data.taskId ? ` Tarefa ${data.taskId}.` : ''
+      if (response.status === 200 && data.status === 'completed') {
+        setActionFeedback({ text: (action === 'summon' ? 'Atualização concluída pelo GenieACS.' : 'Comando de reinicialização concluído pelo GenieACS. Verifique o retorno da CPE.') + reference, error: false })
+        if (action === 'summon') await loadDetail(selectedCpeId, signal)
+      } else if (response.status === 202 && data.status === 'queued') {
+        setActionFeedback({ text: `${label} enfileirada. Aguarde o próximo contato da CPE.${reference}`, error: false })
+      } else if (data.status === 'failed' || [401, 403].includes(response.status)) {
+        setActionFeedback({ text: (data.error || 'Falha confirmada na solicitação.') + reference, error: true })
+      } else {
+        setActionFeedback({ text: unknown.text + reference, error: true })
       }
-    } catch (error) {
-      setActionFeedback({ text: error instanceof Error ? error.message : 'Falha ao enviar a ação.', error: true })
+    } catch {
+      if (!signal.aborted) setActionFeedback(unknown)
     } finally {
       setActionBusy(false)
     }

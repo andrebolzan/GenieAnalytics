@@ -1,10 +1,10 @@
 # Regras de manutenção
 
-- Trabalhe no único repositório GenieAnalytics, na branch principal `main`. Não crie branches sem autorização do proprietário. Reserve tags para releases homologadas.
-- Mantenha uma única API em `backend` e um único frontend em `frontend`. O pacote `map-ui` é um componente da interface. Não crie implementações paralelas sem autorização nem duplique arquivos, árvores de distribuição ou documentação.
-- Use QA local para desenvolver e homologar. PRD é remota. Não crie outros ambientes.
+- PRD remota é a referência funcional. Só declare uma funcionalidade operacional após validação efetiva em PRD. Informe evidências, falhas e limites. Compilação, simulações, testes em QA e saúde dos serviços não comprovam o resultado em uma CPE.
+- Trabalhe somente em `main` no repositório GenieAnalytics. Reserve tags para releases homologadas. Mantenha uma única API em `backend` e um único frontend em `frontend`. `map-ui` é um componente da interface. Não crie documentos, ambientes, branches, frontends ou estruturas paralelas.
+- Priorize correções pontuais, simplicidade e estabilidade. Corrija localmente, execute `sh test/qa.sh` e os testes específicos aplicáveis em QA, publique no GitHub com autorização e atualize PRD somente com autorização expressa. Valide em PRD e mantenha os documentos existentes e o CHANGELOG atualizados em cada etapa. Não faça force push nem deploy automático.
+- QA local é secundário, para validar código, compilar e executar testes unitários e simulados. Use dados sintéticos, bancos isolados e NBI desligada. Nunca conecte QA a PRD. Mantenha o MongoDB operacional somente para leitura. Não exponha segredos no histórico ou no diff.
+- Preserve a atualização de dados e a reinicialização de CPEs. Diferencie tarefa concluída, enfileirada, resultado indeterminado e falha confirmada. Nunca reenvie automaticamente um comando de resultado desconhecido. Valide operações reais apenas nas CPEs e para as ações expressamente autorizadas. A autorização de deploy não autoriza comandos em equipamentos.
 - Execute Node.js, npm, builds e testes somente em Docker. Instale dependências por lockfile durante o build. Não grave dependências, builds, caches, logs, dados, credenciais ou pacotes no Nextcloud.
-- Use dados sintéticos em QA, bancos isolados e NBI desligada. Nunca ligue QA a PRD. Mantenha o acesso operacional ao MongoDB somente para leitura. Não exponha segredos no histórico ou no diff.
+- Compile as imagens Docker fora de PRD e transfira as imagens prontas da versão aprovada, identificadas por versão e commit. Verifique integridade, recursos disponíveis e possibilidade de rollback antes da troca. Preserve a disponibilidade do GenieACS. Não reinicie seus serviços ao atualizar o Analytics.
 - Mantenha uma única instância da API por banco. Proteja volumes persistentes. Não descarte histórico para resolver divergências de esquema.
-- Atualize os documentos existentes junto com cada mudança e registre o que mudou no CHANGELOG. Execute `sh test/qa.sh` e as verificações específicas da alteração.
-- Não faça deploy automático, push sem autorização, force push ou alteração de PRD sem autorização expressa. Não declare conclusão sem evidências de testes e verificação do estado final. Informe falhas e limites.

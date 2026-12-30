@@ -8,8 +8,23 @@ A saúde, a tentativa de login, a consulta de sessão e o logout não exigem ses
 
 - Administração controla usuários, conexões, firmware, importação e serviços. `GET admin/services` mede PostgreSQL e MongoDB. Serviços sem sonda aparecem como não monitorados.
 - Atendimento usa a pesquisa restrita. Redes e Gerência podem consultar IDs e arquivar. O mapa exige ACL de leitura ou escrita. Administradores têm acesso completo ao mapa e ao arquivo.
-- `POST cpes/:id/actions/:action` aceita `summon` e `reboot`. Exige PRD, NBI configurada, administrador ou perfil Redes e CPE ativa com SN único. Gerência sem administração e Atendimento ficam bloqueados. 202 indica tarefa enfileirada.
+- `POST cpes/:id/actions/:action` aceita `summon` e `reboot`. Exige PRD, NBI configurada, administrador ou perfil Redes e CPE ativa com SN único. Gerência sem administração e Atendimento ficam bloqueados.
 - `:id` na ficha é o SN codificado na URL. `history` reúne trocas de login, `timeline` agrega eventos e `traffic` retorna amostras e deltas por interface usados também no arquivo.
+
+## Ações NBI
+
+`summon` envia `refreshObject` na raiz e `reboot` solicita reinicialização. Cada ação faz um único POST com `connection_request`. A resposta do Analytics inclui `action`, `status`, `accepted` e `taskId` quando disponível.
+
+| HTTP do Analytics | `status` | Interpretação |
+|---|---|---|
+| 200 | `completed` | NBI respondeu 200 com ID. A ficha relê os dados após atualização. Verifique separadamente o retorno da CPE após reboot. |
+| 202 | `queued` | NBI respondeu 202 com ID sem indicar falha. Aguardar o contato da CPE. |
+| 504 | `unknown` | Tempo esgotado, conexão interrompida ou resposta inconclusiva. `accepted` é nulo. Conferir no GenieACS antes de qualquer nova ação. |
+| 4xx ou 503 local, 502 para falha NBI | `failed` | Validação local impediu o envio ou a NBI recusou a tarefa (`accepted=false`). Em `202 Task faulted`, a NBI aceitou a tarefa e reportou falha de execução (`accepted=true`). |
+
+A [API do GenieACS](https://docs.genieacs.com/en/latest/api-reference.html#post-devices-device-id-tasks-connection-request) retorna a tarefa com `_id`. Na [implementação 1.2.13](https://github.com/genieacs/genieacs/blob/v1.2.13/lib/nbi.ts#L294-L391), o parâmetro `timeout` limita a espera pelo início da sessão. O Analytics usa 10 s para essa etapa, 180 s para a resposta completa (incluindo espera pelo bloqueio e até 120 s pelo fim da sessão) e 210 s no proxy das ações. Outros endpoints mantêm 60 s no proxy.
+
+Se a resposta do Analytics se perder, trate o resultado como indeterminado. Não repita automaticamente o POST. Confira tarefas, falhas e último contato pelo ID da tarefa ou pelo equipamento e horário. A leitura periódica da ficha não dispara comandos.
 
 ## Rotas
 

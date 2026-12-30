@@ -42,6 +42,52 @@ try {
   await page.getByRole('tab', { name: 'Diagnóstico' }).click()
   await page.goto(base + '#/map')
   await page.locator('.leaflet-container').first().waitFor()
+  // Só o navegador recebe respostas simuladas. A API de QA continua bloqueada.
+  const detailUrl = base + 'api/cpes/cpe-demo-001'
+  const blocked = await page.request.post(detailUrl + '/actions/summon')
+  assert.equal(blocked.status(), 403)
+  assert.equal((await blocked.json()).status, 'failed')
+  let reads = 0
+  await page.route(detailUrl, async route => {
+    const response = await route.fetch()
+    reads++
+    await route.fulfill({ response, json: { ...await response.json(), actionsAvailable: true } })
+  })
+  const posts = []
+  const results = [
+    { status: 200, json: { status: 'completed', taskId: 'task-1' } },
+    { status: 202, json: { status: 'queued', taskId: 'task-2' } },
+    { status: 502, json: { status: 'failed', error: 'Falha confirmada.' } },
+    { status: 504, json: { status: 'unknown' } }
+  ]
+  await page.route(detailUrl + '/actions/*', route => {
+    posts.push(route.request().url().split('/').pop())
+    return results.length ? route.fulfill(results.shift()) : route.abort()
+  })
+  await page.goto(base + '#/cpe/cpe-demo-001/overview')
+  const refresh = page.getByRole('button', { name: 'Atualizar dados', exact: true })
+  const reboot = page.getByRole('button', { name: 'Reiniciar CPE' })
+  const feedback = page.locator('.cpe-action-feedback')
+  await refresh.waitFor()
+  const initialReads = reads
+  await refresh.click()
+  await feedback.filter({ hasText: 'concluída pelo GenieACS. Tarefa task-1' }).waitFor()
+  await refresh.click()
+  assert.equal(reads, initialReads + 1)
+  await feedback.filter({ hasText: 'enfileirada' }).waitFor()
+  await refresh.click()
+  await feedback.filter({ hasText: 'Falha confirmada' }).waitFor()
+  page.once('dialog', dialog => dialog.dismiss())
+  await reboot.click()
+  assert.equal(posts.length, 3)
+  page.on('dialog', dialog => dialog.accept())
+  for (let i = 0; i < 2; i++) {
+    await reboot.click()
+    await feedback.filter({ hasText: 'resultado indeterminado' }).waitFor()
+  }
+  assert.deepEqual(posts, ['summon', 'summon', 'summon', 'reboot', 'reboot'])
+  assert.equal(reads, initialReads + 1)
+  console.log('OK ficha com ações simuladas, confirmação, quatro resultados e perda de conexão')
   assert.deepEqual(errors, [])
   console.log('OK Chromium, sessão, serviços, ficha, diagnóstico e mapa')
 } finally {

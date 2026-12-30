@@ -33,7 +33,14 @@ cleanup() {
 }
 trap cleanup EXIT
 mkdir -p "$root"/{candidate,certs,etc/genieanalytics,opt/genieanalytics}
-bash deploy/package.sh "$commit" | tar xzf - --strip-components=1 -C "$root/candidate"
+if [[ -n ${3:-} ]]; then
+    tar xzf "$3" --strip-components=1 -C "$root/candidate"
+else
+    bash deploy/package.sh "$commit" | tar xzf - --strip-components=1 -C "$root/candidate"
+fi
+[[ $(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["commit"])' "$root/candidate/release.json") == "$commit" ]]
+[[ -s $root/candidate/images.tar ]]
+if grep -q '^[[:space:]]*build:' "$root/candidate/docker-compose.production.yml"; then echo "Build em PRD proibido" >&2; exit 1; fi
 cli=$root/candidate/install.sh
 port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=ga.test -addext subjectAltName=DNS:ga.test \
@@ -108,6 +115,11 @@ expect_failure "$cli" update
 echo extra > "$root/candidate/extra"
 expect_failure "$cli" check
 unlink "$root/candidate/extra"
+size=$(stat -c %s "$root/candidate/images.tar")
+printf x >> "$root/candidate/images.tar"
+expect_failure "$cli" check
+truncate -s "$size" "$root/candidate/images.tar"
+echo 'OK imagem adulterada bloqueada'
 if [[ ${2:-all} != upgrade ]]; then
     "$cli" install
     "$app/install.sh" status
@@ -119,7 +131,7 @@ if [[ ${2:-all} != upgrade ]]; then
     if [[ ${2:-all} == all ]]; then
         cleanup
         trap - EXIT
-        bash "$0" "$commit" upgrade
+        bash "$0" "$commit" upgrade "${3:-}"
     fi
     exit
 fi

@@ -81,7 +81,12 @@ export async function verify(port, password) {
   assert.equal(history.sn, serials[0]);
   assert.deepEqual(history.events, []); // No login change in the synthetic inventory.
   assert.equal(detail.actionsAvailable, false);
-  for (const action of ["summon","reboot"]) await request("cpes/cpe-demo-001/actions/" + action, 403, {});
+  for (const action of ["summon", "reboot"]) {
+    const blocked = await request("cpes/cpe-demo-001/actions/" + action, 403, {});
+    assert.equal(blocked.status, "failed");
+    assert.equal(blocked.accepted, false);
+    assert.equal(blocked.taskId, null);
+  }
   const report = await request("admin/services");
   assert.equal(report.services.filter(s => s.status === "up").length, 2);
   await request("admin/connections/test", 403, { uri: "mongodb://blocked.invalid/other" });

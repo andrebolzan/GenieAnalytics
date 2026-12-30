@@ -1,4 +1,4 @@
-import { canSendTask } from "./action-policy.mjs";
+import { canSendTask, submitTask, taskFor } from "./action-policy.mjs";
 import {registerDeviceArchive,archiveSerials,withInventoryLock} from './device-archive.mjs'
 import { registerAddressImports } from './address-import.mjs'
 import { postgresClient } from './history.mjs'
@@ -279,7 +279,7 @@ app.get("/analytics/api/system-metrics", async () => {
 });
 
 app.get("/analytics/api/admin/about", { preHandler: adminOnly }, async () => ({
-  application: "GenieACS Analytics", version: "0.21.0-rc.2", startedAt: new Date(startedAt).toISOString(),
+  application: "GenieACS Analytics", version: "0.21.0-rc.3", startedAt: new Date(startedAt).toISOString(),
   nodeVersion: process.version, activeDatabase: database.databaseName, runtimeMode: APP_MODE,
   historyStore: "PostgreSQL",
   accessMode: "read-only queries"
@@ -1053,60 +1053,40 @@ app.get("/analytics/api/cpes/:id", async (request, reply) => {
 });
 
 app.post("/analytics/api/cpes/:id/actions/:action", async (request, reply) => {
-  const sn = String(request.params.id || "").trim().slice(0, 160);
+  const sn = String(request.params.id || "").trim();
   const action = String(request.params.action || "");
-  const task = action === "summon" ? { name: "refreshObject", objectName: "" }
-    : action === "reboot" ? { name: "reboot" } : null;
-  if (!sn) return reply.code(400).send({ error: "SN obrigatório." });
-  if (!task) return reply.code(404).send({ error: "Ação indisponível." });
-  if (!await allowRemoteActions(request)) {
-    return reply.code(403).send({ error: "Ação remota bloqueada pelo ambiente ou perfil." });
-  }
+  const task = taskFor(action);
+  const reject = (code, error) => reply.code(code).send({ action, status: "failed", accepted: false, taskId: null, error });
+  if (!sn || sn.length > 160) return reject(400, "SN inválido.");
+  if (!task) return reject(404, "Ação indisponível.");
 
+  let deviceId, base;
   try {
+    if (!await allowRemoteActions(request)) {
+      return reject(403, "Ação remota bloqueada pelo ambiente ou perfil.");
+    }
     if (historyAvailable()) {
       const archived = await postgresClient()`SELECT 1 FROM cpe_archives WHERE sn=${sn}`;
-      if (archived.length) return reply.code(409).send({ error: "CPE arquivada; ações remotas estão bloqueadas." });
+      if (archived.length) return reject(409, "CPE arquivada. Ações remotas estão bloqueadas.");
     }
 
     const result = await findUniqueCpeBySn(sn);
-    if (result.duplicate) return reply.code(409).send({ error: "SN duplicado no GenieACS." });
-    if (!result.document) return reply.code(404).send({ error: "CPE não encontrada por SN." });
-
-    const base = new URL(process.env.GENIEACS_NBI_URL);
+    if (result.duplicate) return reject(409, "SN duplicado no GenieACS.");
+    if (!result.document) return reject(404, "CPE não encontrada por SN.");
+    deviceId = String(result.document._id);
+    base = new URL(process.env.GENIEACS_NBI_URL);
     if (!["http:", "https:"].includes(base.protocol) || base.username || base.password) {
-      return reply.code(503).send({ error: "Configuração do NBI inválida." });
+      return reject(503, "Configuração da NBI inválida.");
     }
-    const deviceId = String(result.document._id);
-    const endpoint = new URL("/devices/" + encodeURIComponent(deviceId) + "/tasks", base);
-    endpoint.search = "timeout=3000&connection_request";
-
-    const nbiResponse = await fetch(endpoint, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(task),
-      signal: AbortSignal.timeout(8000),
-      redirect: "error"
-    });
-    let taskResult = null;
-    try { taskResult = await nbiResponse.json(); } catch {}
-    if (!nbiResponse.ok) {
-      request.log.warn({ action, status: nbiResponse.status }, "NBI recusou ação de CPE");
-      return reply.code(502).send({ error: "O GenieACS não aceitou a ação para esta CPE." });
-    }
-
-    const status = nbiResponse.status === 202 ? "queued" : "completed";
-    request.log.info({ action, status, taskId: typeof taskResult?._id === "string" ? taskResult._id : null }, "Ação de CPE enviada ao GenieACS");
-    return reply.code(nbiResponse.status === 202 ? 202 : 200).send({
-      accepted: true,
-      action,
-      status,
-      taskId: typeof taskResult?._id === "string" ? taskResult._id : null
-    });
-  } catch (error) {
-    request.log.warn({ action, err: error }, "Falha ao enviar ação ao GenieACS");
-    return reply.code(502).send({ error: "Não foi possível comunicar com o NBI do GenieACS." });
+  } catch {
+    return reject(503, "Não foi possível validar a solicitação. Comando não enviado.");
   }
+
+  const outcome = await submitTask(base, deviceId, task);
+  const codes = { completed: 200, queued: 202, unknown: 504, failed: 502 };
+  const level = outcome.accepted && outcome.status !== "failed" ? "info" : "warn";
+  request.log[level]({ action, status: outcome.status, taskId: outcome.taskId }, "Resultado da solicitação NBI");
+  return reply.code(codes[outcome.status]).send({ action, ...outcome });
 });
 
 app.get("/analytics/api/cpes/:id/diff", async (request, reply) => {

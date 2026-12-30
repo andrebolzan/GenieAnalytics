@@ -1,6 +1,6 @@
 # QA local
 
-QA reúne desenvolvimento e homologação em [127.0.0.1:3082](http://127.0.0.1:3082/analytics/). Use o Compose a partir da raiz. Após alterações, repita o build.
+QA é secundário e serve para compilar e validar o código com testes unitários e simulações em [127.0.0.1:3082](http://127.0.0.1:3082/analytics/). Use o Compose a partir da raiz. Após alterações, repita o build.
 
 ```sh
 docker compose -f docker-compose.qa.yml up -d --build --wait
@@ -26,6 +26,8 @@ Só o Nginx publica uma porta, em loopback. A API e os bancos usam a rede intern
 ## Validação
 
 O script de testes compila e inicia QA, executa testes unitários, valida HTTP e sessões, renderiza componentes e verifica migração, retenção, importação e arquivamento em PostgreSQL em memória. Por fim, Chromium acessa o Nginx de QA. Somente as imagens de teste incluem os instrumentos de validação. As dependências de build exigem acesso aos registros Docker, npm e Alpine.
+
+A API de QA recusa as duas ações NBI. Os testes do backend simulam as respostas da NBI e contam os envios. No Chromium, apenas a página de teste recebe respostas simuladas para verificar os quatro estados e a perda de conexão. Esses testes não comprovam operação em PRD.
 
 A carga inicial tem 100 seriais, 80 online, 20 offline e um sem Inform há mais de sete dias. As datas são sintéticas. Consulte `collection` no health para verificar a última coleta. Testes que dependem do inventário original exigem que seus seriais estejam ativos no inventário.
 

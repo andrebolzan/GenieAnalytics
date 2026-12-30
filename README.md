@@ -2,6 +2,8 @@
 
 Painel de inventário, diagnóstico e histórico de CPEs do GenieACS. A ficha por número de série reúne telemetria, clientes, canais Wi-Fi, alterações e logins. O mapa integra endereços por CSV ou IXC.
 
+PRD é a referência funcional. QA usa apenas dados sintéticos. A correção de ações NBI aguarda validação em PRD nos equipamentos expressamente autorizados. Para atualizar o Analytics, prepare as imagens fora de PRD conforme o [procedimento de publicação](docs/DEPLOY.md).
+
 ## Execução local
 
 Use Git e Docker com Compose v2 e BuildKit. No diretório do repositório, execute
@@ -23,4 +25,4 @@ Execute `sh test/qa.sh` para validar QA. A suíte utiliza containers temporário
 - [Pendências de homologação](docs/ROADMAP.md)
 - [Mudanças](CHANGELOG.md) e [regras do repositório](AGENTS.md)
 
-A única branch de trabalho é `main`. O instalador é exclusivo de PRD. A versão candidata é 0.21.0-rc.2. Use o hash Git para identificar o código exato.
+A única branch de trabalho é `main`. O instalador é exclusivo de PRD. A versão candidata é 0.21.0-rc.3. Use o hash Git para identificar o código exato.

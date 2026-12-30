@@ -4,7 +4,7 @@ usage() {
   cat <<'HELP'
 GenieAnalytics | Debian 13
   ./install.sh install    Instalar o pacote em servidor novo ou verificar a mesma versão
-  ./install.sh update     Validar, construir e trocar apenas API e frontend
+  ./install.sh update     Validar, importar e trocar apenas API e frontend
   ./install.sh rollback   Retornar à versão anterior preservada
   ./install.sh status     Consultar versões, imagens, volume e saúde
   ./install.sh check      Conferir pacote, ambiente e compatibilidade sem implantar
@@ -116,7 +116,8 @@ def read(path):
     return json.loads(path.read_text())
 
 def digest(path):
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream,"sha256").hexdigest()
 
 def version_key(v):
     match = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)(?:-(preview|rc)(?:\.(\d+))?)?",v)
@@ -141,11 +142,16 @@ def package():
     r = read(source/"release.json")
     version_key(r["version"])
     require(re.fullmatch("[0-9a-f]{40}",r["commit"]), "Commit inválido")
+    require("images.tar" in files and set(r["ids"]) == set(services)
+        and all(re.fullmatch(r"sha256:[a-f0-9]{64}",v) for v in r["ids"].values()),
+        "Pacote sem imagens válidas")
+    require(r["platform"] == docker("version","--format","{{.Server.Os}}/{{.Server.Arch}}"),
+        "Plataforma Docker incompatível")
     for directory in ("frontend","backend","map-ui"):
         require(read(source/directory/"package.json")["version"] == r["version"],"Versões divergentes")
     # Contrato revisado. Uma mudança de migração exige nova análise explícita.
     require(r["schema"] == 1 and
-        files["backend/src/server.mjs"] == "500249465183fdad507271a0fb174a40ba312b91f3d0de2f712908bfaed7c529" and
+        files["backend/src/server.mjs"] == "0bd7bc0df6d8de4ed794a31f50fe3a621a33274eb683b55d81d7bb8c8f5a6c53" and
         files["backend/src/history.mjs"] == "c2ff443fdbd54b61f91c8492ea2dc21f181fe6bade649231f33e15da04188218" and
         files["backend/src/control.mjs"] == "606b4f883594b7a440af908aa1e1c983af8f5f25b4cf9fbfef4f1c43f984527f",
         "Migração não homologada. Pare e solicite autorização específica.")
@@ -196,7 +202,7 @@ def check_schema():
     return cid,volume
 
 def image_tags(r):
-    return {s:f"{project}-{s}:{r['commit']}" for s in services}
+    return {s:f"{project}-{s}:{r['version']}-{r['commit']}" for s in services}
 
 def compose(r,*args,**kw):
     images=r["images"]
@@ -304,13 +310,17 @@ def inspect_live(r):
             "Falha na saúde da API, do MongoDB ou do PostgreSQL")
     print(f"Saúde OK: {url} MongoDB e PostgreSQL conectados",flush=True)
 
-def build(r):
-    for s,directory in zip(services,("backend","frontend")):
-        tag=r["images"][s]
-        docker("build","--label","org.opencontainers.image.revision="+r["commit"],
-               "--label","org.opencontainers.image.version="+r["version"],
-               "-t",tag,"-f",str(source/directory/"Dockerfile"),str(source),stream=True,timeout=1800)
-    r["ids"]={s:docker("image","inspect",r["images"][s],"--format","{{.Id}}") for s in services}
+def load_images(r):
+    docker("image","load","--input",str(source/"images.tar"),stream=True,timeout=600)
+    for s in services:
+        image=json.loads(docker("image","inspect",r["ids"][s]))[0]
+        labels=image["Config"].get("Labels") or {}
+        require(image["Id"]==r["ids"][s] and image["Os"]+"/"+image["Architecture"]==r["platform"]
+            and labels.get("org.opencontainers.image.version")==r["version"]
+            and labels.get("org.opencontainers.image.revision")==r["commit"],
+            "Imagem incompatível: "+s)
+    require(package()["manifest"]==r["manifest"],"Pacote alterado durante a importação")
+    preserve(r)
 
 def preserve(r):
     for s in services:
@@ -452,8 +462,7 @@ def main():
             print("Primeira instalação. Nenhuma alteração realizada.")
             return
         r["images"]=image_tags(r)
-        build(r)
-        require(package()["manifest"]==r["manifest"],"Pacote alterado durante o build")
+        load_images(r)
         write(new_install,dict(commit=r["commit"],volume=volume))
         if not conf.exists(): fresh_env()
         r.update(settings=settings(),volume=volume,env_hash=digest(conf))
@@ -488,9 +497,8 @@ def main():
         if action=="check":
             print("Atualização compatível. Nenhuma alteração realizada.")
             return
-        build(r)
-        require(package()["manifest"]==r["manifest"],"Pacote alterado durante o build")
-        require(check_schema()==(db,volume) and digest(conf)==current["env_hash"],"Instalação alterada durante o build")
+        load_images(r)
+        require(check_schema()==(db,volume) and digest(conf)==current["env_hash"],"Instalação alterada durante a importação")
         inspect_live(current)
         preserve(current)
         write(pending,old)

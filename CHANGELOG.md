@@ -1,5 +1,11 @@
 # Alterações
 
+## 0.21.0-rc.3
+
+- A API e a ficha distinguem conclusão, fila, resultado indeterminado e falha confirmada nas ações de atualização e reinicialização. Prazos alinhados com a sessão CWMP e sem reenvio automático.
+- O pacote inclui imagens de API e frontend compiladas fora de PRD. O instalador confere plataforma, integridade, identificadores, versão e commit antes da troca, sem build no servidor.
+- PRD é a referência funcional. A validação real desta candidata permanece pendente de autorização.
+
 ## 0.21.0-rc.2
 
 - O painel exibe estabilidade, presença, modelos, qualidade dos dados e firmware das CPEs. A remoção do bloco de tráfego agregado preserva a ordem dos demais blocos salva no navegador.

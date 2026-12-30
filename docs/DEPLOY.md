@@ -4,28 +4,29 @@ O único instalador é `install.sh`. Use a distribuição extraída fora de `/op
 
 ## Distribuição
 
-Use SemVer e um hash Git completo. A versão do backend, frontend, pacote de mapas e lockfiles precisa coincidir. Aumente a versão a cada publicação. A atualização de `0.21.0-rc.1` para `0.21.0-rc.2` mantém o esquema 1 e permite retornar à versão anterior. Reexecutar a mesma versão exige o mesmo commit e manifesto.
+Use SemVer e um hash Git completo. A versão do backend, frontend, pacote de mapas e lockfiles precisa coincidir. Aumente a versão a cada publicação. A atualização para `0.21.0-rc.3` mantém o esquema 1 e permite retornar à versão anterior. Reexecutar a mesma versão exige o mesmo commit e manifesto.
 
-Na raiz do repositório, confirme o commit a homologar e use Docker local com BuildKit, Git, Bash, Python 3 e OpenSSL. O teste do instalador exige Debian 13 e usuário não root com acesso ao Docker local.
+Fora de PRD, na raiz do repositório, confira a árvore limpa de `main` e use Docker local com BuildKit e Buildx, Git, Bash, Python 3.11 ou superior e OpenSSL. A plataforma do Docker local deve coincidir com a de PRD. O teste do instalador exige Debian 13 e usuário não root com acesso ao Docker local.
 
 ```bash
 set -euo pipefail
 commit=$(git rev-parse HEAD)
 sh test/qa.sh
-bash test/release.sh "$commit"
-bash deploy/package.sh "$commit" > "/tmp/GenieAnalytics-$commit.tar.gz"
-sha256sum "/tmp/GenieAnalytics-$commit.tar.gz"
+pacote="/tmp/GenieAnalytics-$commit.tar.gz"
+bash deploy/package.sh "$commit" > "$pacote"
+bash test/release.sh "$commit" all "$pacote"
+sha256sum "$pacote"
 ```
 
-O pacote contém `release.json`, `SHA256SUMS`, instalador, Compose, fontes e dependências locais declaradas, configurações Nginx e hook do Certbot. O manifesto cobre todos os arquivos exceto ele próprio. Compare o hash externo recebido por canal confiável antes de extrair e executar o instalador. O manifesto interno detecta corrupção e arquivos extras, mas não autentica o remetente.
+Publique o commit testado no GitHub com autorização. Guarde o mesmo pacote testado e seu hash fora do repositório. Não o reconstrua para a transferência. O empacotador compila sequencialmente as imagens do commit e exporta ambas por ID em `images.tar`. O pacote contém `release.json`, `SHA256SUMS`, instalador, Compose, fontes e dependências locais declaradas, configurações Nginx e hook do Certbot. O arquivo `release.json` identifica plataforma, commit, versão e IDs das imagens. O manifesto cobre todos os arquivos exceto ele próprio. Compare o hash externo recebido por canal confiável antes de extrair e executar o instalador. O manifesto interno detecta corrupção e arquivos extras, mas não autentica o remetente.
 
 ## Atualizar
 
-Apenas após autorização, transfira o pacote para o servidor. Substitua os valores de `pacote` e `sha` pelos dados da distribuição aprovada. Execute como root.
+Apenas após autorização, transfira o pacote para o servidor em armazenamento em disco. Evite tmpfs para o pacote e a extração. Verifique com `free -h`, `swapon --show`, `df -h` e `docker system df` a margem para extração, importação e manutenção das imagens de rollback. Confira a disponibilidade do GenieACS antes, durante e depois da troca. Se houver pressão de memória, uso crescente de swap ou degradação do GenieACS, suspenda o procedimento antes da troca. Não reinicie o GenieACS nem remova volumes ou imagens anteriores. Substitua os valores de `pacote` e `sha` pelos dados da distribuição aprovada. Execute como root.
 
 ```bash
 set -euo pipefail
-pacote=/tmp/GenieAnalytics-COMMIT.tar.gz
+pacote=/var/tmp/GenieAnalytics-COMMIT.tar.gz
 sha=SHA256_HOMOLOGADO
 printf '%s  %s\n' "$sha" "$pacote" | sha256sum -c -
 dir=$(mktemp -d /var/tmp/genieanalytics.XXXXXXXX)
@@ -44,7 +45,11 @@ O projeto Compose é `genieanalytics-production`. A instalação legada usa um v
 
 O contrato de esquema 1 verifica PostgreSQL 16, colunas e marcadores em `app_migrations` em sessão somente leitura. O pacote limita a atualização ao código de inicialização e migrações revisado. O backend inicializa seu esquema de forma idempotente. Nesta transição não há migração nova nem execução do script manual de conversão do ciclo de vida. Divergência de esquema, migrações desconhecidas ou alteração dos arquivos protegidos exigem revisão e autorização específica antes de qualquer migração incompatível.
 
-As imagens são compiladas e identificadas pelo commit antes da troca. O instalador preserva as imagens atuais por ID, registra a configuração de execução e troca somente `analytics` e `frontend`. O estado em `/var/lib/genieanalytics` inclui Compose, identificadores, opções de conexão sem senhas e hash do ambiente. O arquivo protegido original continua necessário. Não remova imagens de retorno nem volumes. Use o instalador para trocar versões. Os fontes antigos eventualmente presentes em `/opt/genieanalytics` não determinam a versão ativa.
+O instalador verifica SHA-256 em fluxo, exige plataforma compatível e importa as imagens com `docker image load`. Confere IDs e rótulos de versão e commit antes de atribuir as tags locais. Instalação e atualização não compilam no servidor. Falha na importação interrompe o processo antes da troca. O instalador preserva as imagens atuais por ID, registra a configuração de execução e troca somente `analytics` e `frontend`. O estado em `/var/lib/genieanalytics` inclui Compose, identificadores, opções de conexão sem senhas e hash do ambiente. O arquivo protegido original continua necessário. Não remova imagens de retorno nem volumes. Use o instalador para trocar versões. Os fontes antigos eventualmente presentes em `/opt/genieanalytics` não determinam a versão ativa.
+
+## Validação funcional em PRD
+
+Saúde e login não comprovam as ações NBI. Obtenha autorização específica para cada ação e equipamento. Confira o serial, o ID no GenieACS e a ausência de comandos pendentes. Para atualização, confirme o novo contato e os parâmetros na ficha. Para reinicialização, confirme o retorno do equipamento e a alteração de uptime. Em caso de fila ou dúvida, consulte a tarefa e as falhas no GenieACS sem repetir o comando automaticamente. Registre as evidências sanitizadas no histórico existente. Só declare operacional o que foi efetivamente verificado em PRD.
 
 ## Rollback
 
@@ -59,10 +64,10 @@ Se a primeira atualização for interrompida antes de publicar o instalador, exe
 
 ## Primeira instalação
 
-Em um novo servidor, use `./install.sh install` no pacote verificado. O comando pode instalar Docker e utilitários se ausentes. Requer acesso aos registros Docker e npm. Sem configuração prévia, lê `/opt/genieacs/genieacs.env`, o par TLS e a conexão MongoDB. Aceita `ANALYTICS_MONGODB_URI` de leitura já provisionada. Se ausente, a primeira instalação tenta criar `analytics_ro` com papel de leitura na base indicada por `GENIEACS_MONGODB_CONNECTION_URL`. Isso exige permissão administrativa de criação de usuário. Nunca execute esse provisionamento em uma atualização.
+Em um novo servidor, use `./install.sh install` no pacote verificado. O comando pode instalar Docker e utilitários se ausentes. Pode exigir acesso aos repositórios do sistema e ao registro Docker para imagens auxiliares. Sem configuração prévia, lê `/opt/genieacs/genieacs.env`, o par TLS e a conexão MongoDB. Aceita `ANALYTICS_MONGODB_URI` de leitura já provisionada. Se ausente, a primeira instalação tenta criar `analytics_ro` com papel de leitura na base indicada por `GENIEACS_MONGODB_CONNECTION_URL`. Isso exige permissão administrativa de criação de usuário. Nunca execute esse provisionamento em uma atualização.
 
 Também é possível pré-configurar `/etc/genieanalytics/production.env` com modo 0600 seguindo `deploy/env.production.example`. Use senhas fortes e a mesma credencial na URL e nas variáveis do PostgreSQL. Verifique as portas e o firewall antes da instalação. O instalador não altera o firewall. Valide o certificado, o nome DNS e o acesso da bridge Docker à porta 3085. O hook do Certbot em instalações Let's Encrypt recarrega somente o Nginx do Analytics. Troque a senha inicial no primeiro acesso.
 
-## Homologação isolada
+## Teste simulado do instalador em QA
 
 `test/release.sh` cria recursos temporários com nomes próprios, bancos sintéticos em memória, rede interna sem NBI e entrada HTTPS em loopback. Testa instalação com ambiente pré-provisionado, versão anterior do Git, rejeição de pacote inválido e esquema desconhecido, falha de saúde, retorno automático e manual, identidade do PostgreSQL, dados, usuários e ACL. Não altera a instalação de QA. A instalação de Docker em um servidor vazio e o provisionamento administrativo de um MongoDB real ficam fora desse ensaio.
