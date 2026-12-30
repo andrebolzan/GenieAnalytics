@@ -1,32 +1,68 @@
-# Distribuição Debian 13
+# Operação em Debian 13
 
-O único instalador é `install.sh`. Execute-o exclusivamente em PRD, em janela autorizada. O instalador altera serviços e configuração do servidor. A validação local usa somente Docker e o Compose de QA.
+O único instalador é `install.sh`. Use a distribuição extraída fora de `/opt/genieanalytics`. Execute comandos de alteração apenas em janela autorizada. O Compose de QA permanece independente.
 
-## Empacotamento
+## Distribuição
 
-Escolha um commit homologado da main. O script envia um tar gzip à saída padrão e escreve o hash no terminal. Mantenha o pacote fora do Nextcloud.
+Use SemVer e um hash Git completo. A versão do backend, frontend, pacote de mapas e lockfiles precisa coincidir. Aumente a versão a cada publicação. O instalador aceita a transição de `0.21.0-preview` para `0.21.0-rc.1`. Reexecutar a mesma versão exige o mesmo commit e manifesto.
 
-```sh
+Na raiz do repositório, confirme o commit a homologar e use Docker local com BuildKit, Git, Bash, Python 3 e OpenSSL. O teste do instalador exige Debian 13 e usuário não root com acesso ao Docker local.
+
+```bash
+set -euo pipefail
 commit=$(git rev-parse HEAD)
+sh test/qa.sh
+bash test/release.sh "$commit"
 bash deploy/package.sh "$commit" > "/tmp/GenieAnalytics-$commit.tar.gz"
 sha256sum "/tmp/GenieAnalytics-$commit.tar.gz"
 ```
 
-O pacote usa arquivos versionados e o horário do commit. Não contém `.git`, testes de QA, dependências instaladas, credenciais ou diretório de build. Em produção, confira o checksum e extraia somente a versão selecionada em diretório temporário fora de `/opt/genieanalytics`. Na raiz extraída use `sudo bash install.sh`.
+O pacote contém `release.json`, `SHA256SUMS`, instalador, Compose, fontes e dependências locais declaradas, configurações Nginx e hook do Certbot. O manifesto cobre todos os arquivos exceto ele próprio. Compare o hash externo recebido por canal confiável antes de extrair e executar o instalador. O manifesto interno detecta corrupção e arquivos extras, mas não autentica o remetente.
 
-## Instalação e atualização
+## Atualizar
 
-1. Confirme Debian 13, acesso aos registros das imagens, Compose com BuildKit e GenieACS disponível. O instalador pode instalar Docker e utilitários ausentes. Lê `/opt/genieacs/genieacs.env` e detecta o gateway da bridge e os certificados do GenieACS.
-2. Na primeira instalação, a conta de provisionamento do MongoDB deve poder criar `analytics_ro` no banco admin, com papel de leitura na base operacional. O instalador gera `/etc/genieanalytics/production.env` com modo 0600. Troque a senha inicial do administrador no primeiro acesso. Use `deploy/env.production.example` apenas como referência.
-3. Antes de atualizar, registre o hash anterior e confira o volume do PostgreSQL, a integridade da configuração protegida e a compatibilidade do esquema com a versão anterior. A instalação ativa usa `genieanalytics-production_history_data`. O instalador confere o mount existente e interrompe a atualização se o volume estiver ausente ou ambíguo. Preserve a chave `ANALYTICS_CONFIG_KEY`. Não remova volumes.
-4. Execute o mesmo instalador do pacote selecionado. Ele atualiza `/opt/genieanalytics` e aplica `docker-compose.production.yml` com o projeto `genieanalytics-production`. O serviço analytics acessa o MongoDB nativo, o PostgreSQL em loopback e a NBI local. O Nginx recebe o diretório de certificados somente para leitura. Com Let's Encrypt, um hook recarrega o Nginx após renovação. Confirme HTTPS antes da execução. Sem o par de certificados o instalador admite HTTP.
-5. Confira os três serviços saudáveis, certificado, login, inventário e última coleta. A porta pública 8030 encaminha para 443. O proxy usa o IP da bridge e a porta 3085, ou a alternativa selecionada pelo instalador. A porta 3080 do serviço legado não participa desse fluxo. Com UFW ativo, confira a regra para as bridges Docker.
+Apenas após autorização, transfira o pacote para o servidor. Substitua os valores de `pacote` e `sha` pelos dados da distribuição aprovada. Execute como root.
 
-```sh
-sudo docker compose --env-file /etc/genieanalytics/production.env -f /opt/genieanalytics/docker-compose.production.yml ps
+```bash
+set -euo pipefail
+pacote=/tmp/GenieAnalytics-COMMIT.tar.gz
+sha=SHA256_HOMOLOGADO
+printf '%s  %s\n' "$sha" "$pacote" | sha256sum -c -
+dir=$(mktemp -d /var/tmp/genieanalytics.XXXXXXXX)
+tar -xzf "$pacote" -C "$dir" --strip-components=1 --no-same-owner
+cd "$dir"
+./install.sh status
+./install.sh check
+./install.sh update
+/opt/genieanalytics/install.sh status
 curl -fsS https://acs.fixfibra.net.br:8030/analytics/api/health
 ```
 
+Conserve o diretório temporário até validar o acesso e a coleta. `check` na raiz do pacote examina integridade e compatibilidade. A partir do instalador já adotado em `/opt/genieanalytics`, verifica a instalação ativa. O comando `status` mostra a versão, imagens, volume e saúde. Confira o primeiro ciclo da coleta e faça login novamente após a troca, pois as sessões ficam em memória.
+
+O projeto Compose é `genieanalytics-production`. A instalação legada usa um volume chamado `genieanalytics-production_history_data`. O instalador detecta o mount em uso e exige o mesmo ID de container do PostgreSQL durante a troca. Preserva `/etc/genieanalytics/production.env` sem reescrita. A porta pública é a efetivamente vinculada pelo Nginx. O parâmetro antigo `ANALYTICS_HTTP_BIND_PORT` não decide a porta HTTPS.
+
+O contrato de esquema 1 verifica PostgreSQL 16, colunas e marcadores em `app_migrations` em sessão somente leitura. O pacote limita a atualização ao código de inicialização e migrações revisado. O backend inicializa seu esquema de forma idempotente. Nesta transição não há migração nova nem execução do script manual de conversão do ciclo de vida. Divergência de esquema, migrações desconhecidas ou alteração dos arquivos protegidos exigem revisão e autorização específica antes de qualquer migração incompatível.
+
+As imagens são compiladas e identificadas pelo commit antes da troca. O instalador preserva as imagens atuais por ID, registra a configuração de execução e troca somente `analytics` e `frontend`. O estado em `/var/lib/genieanalytics` inclui Compose, identificadores, opções de conexão sem senhas e hash do ambiente. O arquivo protegido original continua necessário. Não remova imagens de retorno nem volumes. Use o instalador para trocar versões. Os fontes antigos eventualmente presentes em `/opt/genieanalytics` não determinam a versão ativa.
+
 ## Rollback
 
-Interrompa a atualização se a verificação falhar. Com esquema compatível, selecione o pacote homologado anterior pelo hash registrado e repita a instalação manual, mantendo o mesmo arquivo de ambiente e volume. Repita as verificações de saúde e leitura. Para versões anteriores a este procedimento, valide primeiro a compatibilidade do instalador. Se o esquema for incompatível, suspenda a operação e encaminhe a recuperação ao responsável pelo banco. O rollback do código não reverte migrações.
+Se a troca falhar, o instalador tenta restaurar o par anterior e retorna erro mesmo quando a restauração funciona. Confira `status` antes de qualquer intervenção. Para retorno manual após atualização bem-sucedida, execute
+
+```bash
+/opt/genieanalytics/install.sh rollback
+/opt/genieanalytics/install.sh status
+```
+
+Se a primeira atualização for interrompida antes de publicar o instalador, execute `./install.sh rollback` no diretório extraído. O registro de transição pendente permite retomar a restauração. O retorno usa as imagens preservadas e o mesmo banco. Não há restauração de dados, conversão inversa de esquema ou download de imagens. O retorno manual é de uma versão. Se o ambiente foi editado ou as imagens não estão disponíveis, investigue a divergência antes de prosseguir.
+
+## Primeira instalação
+
+Em um novo servidor, use `./install.sh install` no pacote verificado. O comando pode instalar Docker e utilitários se ausentes. Requer acesso aos registros Docker e npm. Sem configuração prévia, lê `/opt/genieacs/genieacs.env`, o par TLS e a conexão MongoDB. Aceita `ANALYTICS_MONGODB_URI` de leitura já provisionada. Se ausente, a primeira instalação tenta criar `analytics_ro` com papel de leitura na base indicada por `GENIEACS_MONGODB_CONNECTION_URL`. Isso exige permissão administrativa de criação de usuário. Nunca execute esse provisionamento em uma atualização.
+
+Também é possível pré-configurar `/etc/genieanalytics/production.env` com modo 0600 seguindo `deploy/env.production.example`. Use senhas fortes e a mesma credencial na URL e nas variáveis do PostgreSQL. Verifique as portas e o firewall antes da instalação. O instalador não altera o firewall. Valide o certificado, o nome DNS e o acesso da bridge Docker à porta 3085. O hook do Certbot em instalações Let's Encrypt recarrega somente o Nginx do Analytics. Troque a senha inicial no primeiro acesso.
+
+## Homologação isolada
+
+`test/release.sh` cria recursos temporários com nomes próprios, bancos sintéticos em memória, rede interna sem NBI e entrada HTTPS em loopback. Testa instalação com ambiente pré-provisionado, versão anterior do Git, rejeição de pacote inválido e esquema desconhecido, falha de saúde, retorno automático e manual, identidade do PostgreSQL, dados, usuários e ACL. Não altera a instalação de QA. A instalação de Docker em um servidor vazio e o provisionamento administrativo de um MongoDB real ficam fora desse ensaio.

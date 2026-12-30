@@ -1,6 +1,9 @@
 # Alterações
 
-## Em homologação
+## 0.21.0-rc.1
+
+- Instalador único com instalação, atualização, verificação, status e rollback. A troca preserva o PostgreSQL e mantém as imagens anteriores.
+- Distribuição identificada pelo commit com manifesto SHA-256. Homologação isolada com HTTPS e falha de saúde simulada.
 
 - Consolidação da API e da interface de produção com o painel de serviços e o catálogo de parâmetros.
 - Autenticação Analytics e GenieACS. Autorização de ações remotas na API, com bloqueio em QA.

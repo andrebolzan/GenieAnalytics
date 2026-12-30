@@ -23,4 +23,4 @@ Execute `sh test/qa.sh` para validar QA. A suíte utiliza containers temporário
 - [Pendências de homologação](docs/ROADMAP.md)
 - [Mudanças](CHANGELOG.md) e [regras do repositório](AGENTS.md)
 
-A única branch de trabalho é `main`. O instalador é exclusivo de PRD. A versão de base é 0.21.0-preview. Use o hash Git para identificar o código exato.
+A única branch de trabalho é `main`. O instalador é exclusivo de PRD. A versão candidata é 0.21.0-rc.1. Use o hash Git para identificar o código exato.

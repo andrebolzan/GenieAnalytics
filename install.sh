@@ -73,7 +73,7 @@ script, action = Path(sys.argv[1]), sys.argv[2]
 source = script.parent
 os.umask(0o077)
 root = Path(os.environ.get("GA_TEST_ROOT") or "/").resolve()
-lab = root != Path("/")
+lab = "GA_TEST_ROOT" in os.environ
 project = "genieanalytics-production"
 if lab:
     if os.geteuid() == 0 or not re.fullmatch(r"/tmp/ga-test-[a-z0-9]+",str(root)) or root.stat().st_uid != os.getuid():
@@ -145,11 +145,15 @@ def package():
         require(read(source/directory/"package.json")["version"] == r["version"],"Versões divergentes")
     # Contrato revisado. Uma mudança de migração exige nova análise explícita.
     require(r["schema"] == 1 and
+        files["backend/src/server.mjs"] == "1b213f759710ac2ef406a6cc75d2b01bd909a51f802dd40686017607a279da15" and
         files["backend/src/history.mjs"] == "c2ff443fdbd54b61f91c8492ea2dc21f181fe6bade649231f33e15da04188218" and
         files["backend/src/control.mjs"] == "606b4f883594b7a440af908aa1e1c983af8f5f25b4cf9fbfef4f1c43f984527f",
         "Migração não homologada. Pare e solicite autorização específica.")
     print("Pacote íntegro",r["version"],r["commit"],flush=True)
-    r.update(compose=(source/compose_name).read_text(),manifest=digest(manifest))
+    text=(source/compose_name).read_text()
+    for service, variable in (("analytics","GA_BACKEND_IMAGE"),("frontend","GA_FRONTEND_IMAGE")):
+        text=text.replace("${"+variable+":?Use install.sh}",image_tags(r)[service])
+    r.update(compose=text,manifest=digest(manifest))
     return r
 
 def envfile(path):
@@ -201,9 +205,12 @@ def compose(r,*args,**kw):
     # Compose antigo de PRD usa :latest. A sobreposição fixa as imagens preservadas.
     overrides = {"services":{s:{"image":images[s]} for s in services},
                  "volumes":{"history_data":{"external":True,"name":r["volume"]}}}
-    base = source/compose_name if r["compose"] == (source/compose_name).read_text() else app/compose_name
-    flags=["-f",str(base)]
-    if base.read_text()!=r["compose"]:
+    base = source/compose_name
+    if source!=app and (source/"release.json").is_file() and read(source/"release.json")["commit"]==r["commit"]:
+        flags=["-f",str(base)]
+    elif (app/compose_name).is_file() and (app/compose_name).read_text()==r["compose"]:
+        flags=["-f",str(app/compose_name)]
+    else:
         base=state/"switch.yml"
         write(base,r["compose"])
         flags=["-f",str(base)]
@@ -330,6 +337,7 @@ def publish(r,previous):
     if not lab and hook.is_file() and r["settings"]["ANALYTICS_SSL_HOST_ROOT"]=="/etc/letsencrypt":
         write(root/"etc/letsencrypt/renewal-hooks/deploy"/hook.name,hook.read_text(),0o755)
     write(active,dict(current=r,previous=previous))
+    (state/"switch.yml").unlink(missing_ok=True)
     pending.unlink(missing_ok=True)
 
 def restore(old):
@@ -389,15 +397,20 @@ def main():
     # Bloqueio por diretório, inclusive na primeira adoção da instalação legada.
     lock=os.open(root if lab else Path("/run"),os.O_RDONLY)
     fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-    if action=="status" and not active.exists() and not (app/compose_name).exists():
+    if action=="status" and not active.exists() and not (app/compose_name).exists() and not pending.exists() and not (state/"installing.json").exists():
         print("GenieAnalytics não instalado")
         return
-    if action=="status":
-        if pending.exists(): print("Transição interrompida. Use rollback.")
+    if action=="status" or (action=="check" and source==app):
+        require(not pending.exists(),"Transição interrompida. Use rollback.")
+        require(not (state/"installing.json").exists(),"Instalação interrompida. Retome o pacote original.")
         r=read(active)["current"] if active.exists() else legacy()
         describe(r)
         if active.exists() and read(active)["previous"]: print("Anterior",read(active)["previous"]["version"])
         inspect_live(r)
+        if action=="check":
+            require((app/compose_name).read_text()==r["compose"],"Compose local divergente")
+            validate_config(r)
+            check_schema()
         return
     if action=="rollback":
         if pending.exists():
@@ -411,6 +424,11 @@ def main():
             print("Nenhum rollback pendente")
             return
         require(old["schema"]==state_now["current"]["schema"],"Rollback de esquema não autorizado")
+        require(digest(conf)==old["env_hash"] and history()[1]==old["volume"],"Configuração ou volume divergentes")
+        check_schema()
+        for svc in services:
+            require(docker("image","inspect",old["images"][svc],"--format","{{.Id}}")==old["ids"][svc],
+                    "Imagem anterior ausente ou divergente: "+svc)
         write(pending,dict(current=old,previous=None))
         restore(read(pending))
         return
@@ -419,6 +437,7 @@ def main():
     new_install=state/"installing.json"
     fresh=not active.exists() and (new_install.exists() or not any(container(s,False) for s in (*services,"history-db")))
     if fresh:
+        require(not lab or conf.is_file(),"O teste exige configuração sintética")
         require(action!="update","Instalação não encontrada. Update não cria banco.")
         require(not (app/compose_name).exists() or new_install.exists(),"Instalação parcial encontrada. Confira a implantação.")
         volume=envfile(conf).get("HISTORY_VOLUME_NAME",default_volume) if conf.exists() else default_volume
@@ -434,6 +453,7 @@ def main():
             return
         r["images"]=image_tags(r)
         build(r)
+        require(package()["manifest"]==r["manifest"],"Pacote alterado durante o build")
         write(new_install,dict(commit=r["commit"],volume=volume))
         if not conf.exists(): fresh_env()
         r.update(settings=settings(),volume=volume,env_hash=digest(conf))
@@ -449,6 +469,7 @@ def main():
         old=read(active) if active.exists() else dict(current=legacy(),previous=None)
         current=old["current"]
         describe(current)
+        require((app/compose_name).read_text()==current["compose"],"Compose instalado divergente")
         require(current["schema"]==r["schema"],"Mudança de esquema exige autorização específica")
         inspect_live(current)
         db,volume=check_schema()
@@ -468,6 +489,7 @@ def main():
             print("Atualização compatível. Nenhuma alteração realizada.")
             return
         build(r)
+        require(package()["manifest"]==r["manifest"],"Pacote alterado durante o build")
         require(check_schema()==(db,volume) and digest(conf)==current["env_hash"],"Instalação alterada durante o build")
         inspect_live(current)
         preserve(current)
