@@ -124,6 +124,11 @@ if [[ ${2:-all} != upgrade ]]; then
     "$cli" install
     "$app/install.sh" status
     "$app/install.sh" check
+    # A rota HTTPS deve alcançar a autenticação da API mesmo com a NBI desligada.
+    [[ $(curl -sS --max-time 8 --noproxy '*' --cacert "$root/certs/fullchain.pem" \
+        --resolve "ga.test:$port:127.0.0.1" -o /dev/null -w '%{http_code}' -X POST \
+        "https://ga.test:$port/analytics/api/cpes/fixture/actions/reboot") == 401 ]]
+    echo 'OK proxy HTTPS das ações'
     before=$(docker inspect "$project-analytics-1" --format '{{.Id}}')
     "$cli" install
     [[ $before == $(docker inspect "$project-analytics-1" --format '{{.Id}}') ]]
