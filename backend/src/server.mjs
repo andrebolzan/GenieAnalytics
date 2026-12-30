@@ -279,7 +279,7 @@ app.get("/analytics/api/system-metrics", async () => {
 });
 
 app.get("/analytics/api/admin/about", { preHandler: adminOnly }, async () => ({
-  application: "GenieACS Analytics", version: "0.21.0-preview", startedAt: new Date(startedAt).toISOString(),
+  application: "GenieACS Analytics", version: "0.21.0-rc.1", startedAt: new Date(startedAt).toISOString(),
   nodeVersion: process.version, activeDatabase: database.databaseName, runtimeMode: APP_MODE,
   historyStore: "PostgreSQL",
   accessMode: "read-only queries"

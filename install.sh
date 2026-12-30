@@ -1,99 +1,30 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
-
-SCRIPT_PATH="$(readlink -f "$0")"
-SOURCE_DIR="$(cd "$(dirname "$SCRIPT_PATH")" && pwd -P)"
-APP_DIR="/opt/genieanalytics"
-GENIEACS_ENV="/opt/genieacs/genieacs.env"
-ENV_DIR="/etc/genieanalytics"
-ENV_FILE="$ENV_DIR/production.env"
-TEMP_ENV=""
-
+usage() {
+  cat <<'HELP'
+GenieAnalytics | Debian 13
+  ./install.sh install    Instalar o pacote em servidor novo ou verificar a mesma versão
+  ./install.sh update     Validar, construir e trocar apenas API e frontend
+  ./install.sh rollback   Retornar à versão anterior preservada
+  ./install.sh status     Consultar versões, imagens, volume e saúde
+  ./install.sh check      Conferir pacote, ambiente e compatibilidade sem implantar
+  ./install.sh --help     Mostrar esta ajuda
+HELP
+}
+case "${1:-}" in
+  --help|-h) usage; exit 0 ;;
+  install|update|rollback|status|check) [[ $# == 1 ]] || exit 2 ;;
+  *) usage >&2; exit 2 ;;
+esac
 log() { printf '[genieanalytics] %s\n' "$*"; }
-fail() { printf '[genieanalytics] ERRO: %s\n' "$*" >&2; exit 1; }
-
-if [ "$EUID" -ne 0 ]; then
-  command -v sudo >/dev/null 2>&1 || fail "Execute como root ou instale sudo."
-  exec sudo -- "$SCRIPT_PATH" "$@"
-fi
-
-[ -r /etc/os-release ] || fail "Não foi possível identificar o sistema operacional."
+fail() { log "$*" >&2; exit 1; }
 . /etc/os-release
-[ "$ID" = "debian" ] && [ "$VERSION_ID" = "13" ] || fail "Este instalador exige Debian 13 (Trixie)."
-if ! command -v python3 >/dev/null 2>&1 || ! command -v tar >/dev/null 2>&1; then
-  apt-get update
-  DEBIAN_FRONTEND=noninteractive apt-get install -y python3 tar
+[[ "$ID" == debian && "$VERSION_ID" == 13 ]] || fail "Requer Debian 13."
+if (( EUID != 0 )) && [[ -z "${GA_TEST_ROOT:-}" ]]; then
+  exec sudo -- "$(readlink -f "$0")" "$@"
 fi
-[ -r "$GENIEACS_ENV" ] || fail "Não encontrei $GENIEACS_ENV. O GenieACS precisa estar instalado nesse caminho."
-
-read_genieacs_env() {
-  python3 - "$GENIEACS_ENV" "$1" <<'PYENV'
-from pathlib import Path
-import sys
-file_name, wanted = sys.argv[1], sys.argv[2]
-for raw in Path(file_name).read_text(encoding="utf-8").splitlines():
-    line = raw.strip()
-    if not line or line.startswith("#"):
-        continue
-    if line.startswith("export "):
-        line = line[7:].lstrip()
-    key, sep, value = line.partition("=")
-    if sep and key.strip() == wanted:
-        value = value.strip()
-        if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
-            value = value[1:-1]
-        print(value, end="")
-        raise SystemExit(0)
-raise SystemExit(1)
-PYENV
-}
-
-read_app_env() {
-  python3 - "$ENV_FILE" "$1" <<'PYENV'
-from pathlib import Path
-import sys
-try:
-    lines = Path(sys.argv[1]).read_text(encoding="utf-8").splitlines()
-except FileNotFoundError:
-    raise SystemExit(1)
-for line in lines:
-    key, sep, value = line.partition("=")
-    if sep and key.strip() == sys.argv[2]:
-        print(value.strip().strip("\"'"), end="")
-        raise SystemExit(0)
-raise SystemExit(1)
-PYENV
-}
-
-set_app_env() {
-  APP_ENV_KEY="$1" APP_ENV_VALUE="$2" python3 - "$ENV_FILE" <<'PYENV'
-from pathlib import Path
-import os, sys
-path = Path(sys.argv[1])
-lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
-mode = path.stat().st_mode & 0o777 if path.exists() else 0o600
-key, value = os.environ["APP_ENV_KEY"], os.environ["APP_ENV_VALUE"]
-replacement = f"{key}={value}"
-for index, line in enumerate(lines):
-    current, sep, _ = line.partition("=")
-    if sep and current.strip() == key:
-        lines[index] = replacement
-        break
-else:
-    lines.append(replacement)
-temporary = path.with_name(path.name + ".tmp")
-temporary.write_text("\n".join(lines) + "\n", encoding="utf-8")
-temporary.chmod(mode)
-temporary.replace(path)
-PYENV
-}
-
-GENIEACS_MONGODB_CONNECTION_URL="$(read_genieacs_env GENIEACS_MONGODB_CONNECTION_URL)" || fail "GENIEACS_MONGODB_CONNECTION_URL ausente em $GENIEACS_ENV."
-[ -n "$GENIEACS_MONGODB_CONNECTION_URL" ] || fail "GENIEACS_MONGODB_CONNECTION_URL está vazio."
-
 install_docker() {
   if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; then
-    systemctl enable --now docker
     return
   fi
 
@@ -125,311 +56,434 @@ install_docker() {
   docker info >/dev/null
 }
 
-install_docker
-command -v curl >/dev/null 2>&1 || DEBIAN_FRONTEND=noninteractive apt-get install -y curl
-command -v openssl >/dev/null 2>&1 || DEBIAN_FRONTEND=noninteractive apt-get install -y openssl
-command -v ss >/dev/null 2>&1 || DEBIAN_FRONTEND=noninteractive apt-get install -y iproute2
-[ -f "$SOURCE_DIR/docker-compose.production.yml" ] || fail "docker-compose.production.yml não existe na origem do clone."
-[ -f "$SOURCE_DIR/deploy/nginx/production.conf" ] || fail "deploy/nginx/production.conf não existe no pacote."
-[ -f "$SOURCE_DIR/deploy/nginx/production-http.conf" ] || fail "deploy/nginx/production-http.conf não existe no pacote."
-[ -f "$SOURCE_DIR/deploy/nginx/render-config.sh" ] || fail "deploy/nginx/render-config.sh não existe no pacote."
-[ -f "$SOURCE_DIR/deploy/certbot/50-genieanalytics-reload" ] || fail "Hook de renovação TLS ausente no pacote."
-
-# If the stack exists, its database mount takes precedence over defaults.
-HISTORY_VOLUME_NAME="$(read_app_env HISTORY_VOLUME_NAME 2>/dev/null || true)"
-db_container="$(docker ps -aq --filter label=com.docker.compose.project=genieanalytics-production --filter label=com.docker.compose.service=history-db)"
-if [ -n "$db_container" ]; then
-  current_volume="$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/var/lib/postgresql/data"}}{{.Name}}{{end}}{{end}}' "$db_container")"
-  [ -n "$current_volume" ] || fail "Mount PostgreSQL sem volume nomeado. Verifique a implantação."
-  [ -z "$HISTORY_VOLUME_NAME" ] || [ "$HISTORY_VOLUME_NAME" = "$current_volume" ] || fail "Volume configurado diverge do PostgreSQL existente."
-  HISTORY_VOLUME_NAME="$current_volume"
-fi
-if [ -f "$ENV_FILE" ]; then
-  if [ -z "$HISTORY_VOLUME_NAME" ]; then
-    for candidate in genieanalytics-production_history_data genieanalytics-production-history; do
-      if docker volume inspect "$candidate" >/dev/null 2>&1; then
-        [ -z "$HISTORY_VOLUME_NAME" ] || fail "Dois volumes existentes. Identifique HISTORY_VOLUME_NAME em $ENV_FILE."
-        HISTORY_VOLUME_NAME="$candidate"
-      fi
-    done
+if [[ "$1" == install && -z "${GA_TEST_ROOT:-}" && ! -f /etc/genieanalytics/production.env ]]; then
+  (cd "$(dirname "$0")" && sha256sum --check --strict --quiet SHA256SUMS)
+  if ! command -v python3 >/dev/null || ! command -v curl >/dev/null || ! command -v openssl >/dev/null; then
+    apt-get update
+    DEBIAN_FRONTEND=noninteractive apt-get install -y python3 curl openssl
   fi
-  [ -n "$HISTORY_VOLUME_NAME" ] && docker volume inspect "$HISTORY_VOLUME_NAME" >/dev/null 2>&1 ||
-    fail "Volume de histórico ausente. Atualização interrompida antes de criar um banco vazio."
-else
-  [ -z "$db_container" ] || fail "PostgreSQL existente sem $ENV_FILE. Recupere a configuração original."
-  HISTORY_VOLUME_NAME=genieanalytics-production_history_data
-  for candidate in "$HISTORY_VOLUME_NAME" genieanalytics-production-history; do
-    if docker volume inspect "$candidate" >/dev/null 2>&1; then
-      fail "Histórico existente sem $ENV_FILE. Recupere a configuração original."
-    fi
-  done
+  install_docker
 fi
-export HISTORY_VOLUME_NAME
+exec python3 -I - "$(readlink -f "$0")" "$1" <<'PY'
+import fcntl, hashlib, json, os, re, secrets, subprocess, sys, tempfile, time
+from pathlib import Path
+from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode, unquote
 
-if [ "$SOURCE_DIR" != "$APP_DIR" ]; then
-  log "Copiando apenas os arquivos do projeto para $APP_DIR; os dados do GenieACS ficam no lugar."
-  install -d -o root -g root -m 0755 "$APP_DIR"
-  tar --no-same-owner -C "$SOURCE_DIR" --exclude=.git --exclude=.env --exclude=node_modules --exclude=dist -cf - . |
-    tar --no-same-owner -C "$APP_DIR" -xf -
-fi
+script, action = Path(sys.argv[1]), sys.argv[2]
+source = script.parent
+os.umask(0o077)
+root = Path(os.environ.get("GA_TEST_ROOT") or "/").resolve()
+lab = root != Path("/")
+project = "genieanalytics-production"
+if lab:
+    if os.geteuid() == 0 or not re.fullmatch(r"/tmp/ga-test-[a-z0-9]+",str(root)) or root.stat().st_uid != os.getuid():
+        sys.exit("Raiz de teste inválida")
+    project = root.name
+app = root/"opt/genieanalytics"
+conf = root/"etc/genieanalytics/production.env"
+state = root/"var/lib/genieanalytics"
+active, pending = state/"active.json", state/"pending.json"
+compose_name = "docker-compose.production.yml"
+services = ("analytics", "frontend")
+default_volume = project + "_history_data"
+environment = {k:os.environ[k] for k in ("HOME","PATH","LANG") if k in os.environ}
+environment["COMPOSE_DISABLE_ENV_FILE"] = "1"
+environment["DOCKER_HOST"] = "unix:///var/run/docker.sock"
 
-DOCKER_GATEWAY="$(docker network inspect bridge --format '{{(index .IPAM.Config 0).Gateway}}' 2>/dev/null || true)"
-[ -n "$DOCKER_GATEWAY" ] || fail "Não foi possível detectar o gateway da rede bridge do Docker."
-case "$DOCKER_GATEWAY" in *[!0-9.]*|'') fail "Gateway Docker inválido: $DOCKER_GATEWAY" ;; esac
+def require(ok, reason):
+    if not ok: raise RuntimeError(reason)
 
-GENIEACS_SSL_CERT="$(read_genieacs_env GENIEACS_UI_SSL_CERT 2>/dev/null || true)"
-GENIEACS_SSL_KEY="$(read_genieacs_env GENIEACS_UI_SSL_KEY 2>/dev/null || true)"
-ANALYTICS_TLS_ENABLED="false"
-ANALYTICS_SSL_DIR="/etc/letsencrypt/live/acs.fixfibra.net.br"
-ANALYTICS_SSL_HOST_ROOT="/etc/letsencrypt"
-ANALYTICS_SSL_CERT_FILE="fullchain.pem"
-ANALYTICS_SSL_KEY_FILE="privkey.pem"
-ANALYTICS_SERVER_NAME="_"
-ANALYTICS_FRONTEND_CONTAINER_PORT="80"
-if [ -n "$GENIEACS_SSL_CERT" ] || [ -n "$GENIEACS_SSL_KEY" ]; then
-  [ -n "$GENIEACS_SSL_CERT" ] && [ -n "$GENIEACS_SSL_KEY" ] || fail "GENIEACS_UI_SSL_CERT e GENIEACS_UI_SSL_KEY precisam estar definidos juntos."
-  [ -r "$GENIEACS_SSL_CERT" ] && [ -r "$GENIEACS_SSL_KEY" ] || fail "Os certificados configurados no GenieACS não estão acessíveis: $GENIEACS_SSL_CERT / $GENIEACS_SSL_KEY."
-  [ "$(dirname "$GENIEACS_SSL_CERT")" = "$(dirname "$GENIEACS_SSL_KEY")" ] || fail "Certificado e chave do GenieACS precisam estar no mesmo diretório para montagem do frontend."
-  ANALYTICS_TLS_ENABLED="true"
-  ANALYTICS_SSL_DIR="$(dirname "$GENIEACS_SSL_CERT")"
-  ANALYTICS_SSL_CERT_FILE="$(basename "$GENIEACS_SSL_CERT")"
-  ANALYTICS_SSL_KEY_FILE="$(basename "$GENIEACS_SSL_KEY")"
-  ANALYTICS_FRONTEND_CONTAINER_PORT="443"
-  case "$GENIEACS_SSL_CERT" in
-    /etc/letsencrypt/*) ANALYTICS_SSL_HOST_ROOT="/etc/letsencrypt" ;;
-    *) ANALYTICS_SSL_HOST_ROOT="$(dirname "$GENIEACS_SSL_CERT")" ;;
-  esac
-  case "$ANALYTICS_SSL_DIR" in
-    */live/*) ANALYTICS_SERVER_NAME="$(basename "$ANALYTICS_SSL_DIR")" ;;
-  esac
-fi
+def run(*args, data=None, env=None, stream=False, timeout=90):
+    result = subprocess.run(args,input=data,text=True,env=environment | (env or {}),
+        stdout=None if stream else subprocess.PIPE,timeout=timeout)
+    require(result.returncode == 0, f"Falha em {args[0]} {args[1]} (código {result.returncode})")
+    return (result.stdout or "").strip()
 
-ANALYTICS_API_PORT="$(read_app_env ANALYTICS_API_PORT 2>/dev/null || true)"
-[ -n "$ANALYTICS_API_PORT" ] || ANALYTICS_API_PORT="3085"
-case "$ANALYTICS_API_PORT" in *[!0-9]*|'') fail "ANALYTICS_API_PORT inválida em $ENV_FILE." ;; esac
-analytics_container_owns_port() {
-  local container
-  for container in $(docker ps -q --filter label=com.docker.compose.project=genieanalytics-production --filter label=com.docker.compose.service=analytics); do
-    if docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$container" 2>/dev/null | grep -Fxq "PORT=$ANALYTICS_API_PORT"; then
-      return 0
-    fi
-  done
-  return 1
-}
-while ss -H -ltn "sport = :$ANALYTICS_API_PORT" 2>/dev/null | grep -q . && ! analytics_container_owns_port; do
-  log "Porta API $ANALYTICS_API_PORT ocupada por outro processo; escolhendo uma porta livre sem interrompê-lo."
-  ANALYTICS_API_PORT=$((ANALYTICS_API_PORT + 1))
-  [ "$ANALYTICS_API_PORT" -le 3199 ] || fail "Não encontrei porta livre para a API entre 3085 e 3199."
-done
+def docker(*args, **kw):
+    return run("docker",*args,**kw)
 
-if [ ! -f "$ENV_FILE" ]; then
-  ANALYTICS_RO_PASSWORD="$(openssl rand -hex 32)"
+def write(path, content, mode=0o600):
+    path.parent.mkdir(parents=True,exist_ok=True)
+    if isinstance(content,dict): content = json.dumps(content,sort_keys=True)+"\n"
+    with tempfile.NamedTemporaryFile(dir=path.parent,delete=False,mode="w") as tmp:
+        tmp.write(content)
+        os.fchmod(tmp.fileno(),mode)
+        tmp.flush()
+        os.fsync(tmp.fileno())
+    os.replace(tmp.name,path)
 
-  MONGO_CONFIG="$(GENIEACS_MONGO_URI="$GENIEACS_MONGODB_CONNECTION_URL" ANALYTICS_RO_PASSWORD="$ANALYTICS_RO_PASSWORD" python3 - <<'PYMONGO'
-import os
-from urllib.parse import parse_qsl, quote, unquote, urlencode, urlsplit, urlunsplit
+def read(path):
+    return json.loads(path.read_text())
 
-uri = os.environ["GENIEACS_MONGO_URI"]
-password = os.environ["ANALYTICS_RO_PASSWORD"]
-parts = urlsplit(uri)
-if parts.scheme not in ("mongodb", "mongodb+srv") or not parts.hostname:
-    raise SystemExit("URI MongoDB do GenieACS inválida.")
-database = unquote(parts.path.lstrip("/").split("/", 1)[0])
-if not database:
-    raise SystemExit("A URI MongoDB não informa o nome do banco.")
+def digest(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+def version_key(v):
+    match = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)(?:-(preview|rc)(?:\.(\d+))?)?",v)
+    require(match, "Versão inválida: "+v)
+    return (*map(int,match.groups()[:3]),{"preview":0,"rc":1,None:2}[match[4]],int(match[5] or 0))
+
+def package():
+    manifest = source/"SHA256SUMS"
+    require(manifest.is_file() and not manifest.is_symlink(), "Use um pacote extraído e verificado.")
+    entries = {}
+    for line in manifest.read_text().splitlines():
+        match = re.fullmatch(r"([a-f0-9]{64})  ([\w./@-]+)",line)
+        require(match and match[2] not in entries,"Manifesto inválido")
+        entries[match[2]] = match[1]
+    files = {}
+    for path in source.rglob("*"):
+        require(not path.is_symlink(),"Link não permitido no pacote")
+        if path.is_dir() or path == manifest: continue
+        require(path.is_file(),"Tipo de arquivo proibido")
+        files[str(path.relative_to(source))] = digest(path)
+    require(files == entries,"Integridade SHA-256 inválida ou arquivos extras")
+    r = read(source/"release.json")
+    version_key(r["version"])
+    require(re.fullmatch("[0-9a-f]{40}",r["commit"]), "Commit inválido")
+    for directory in ("frontend","backend","map-ui"):
+        require(read(source/directory/"package.json")["version"] == r["version"],"Versões divergentes")
+    # Contrato revisado. Uma mudança de migração exige nova análise explícita.
+    require(r["schema"] == 1 and
+        files["backend/src/history.mjs"] == "c2ff443fdbd54b61f91c8492ea2dc21f181fe6bade649231f33e15da04188218" and
+        files["backend/src/control.mjs"] == "606b4f883594b7a440af908aa1e1c983af8f5f25b4cf9fbfef4f1c43f984527f",
+        "Migração não homologada. Pare e solicite autorização específica.")
+    print("Pacote íntegro",r["version"],r["commit"],flush=True)
+    r.update(compose=(source/compose_name).read_text(),manifest=digest(manifest))
+    return r
+
+def envfile(path):
+    pairs = {}
+    for line in path.read_text().splitlines():
+        key, _, value = line.strip().removeprefix("export ").partition("=")
+        if re.fullmatch("[A-Z0-9_]+",key): pairs[key] = value.strip().strip("\"'")
+    return pairs
+
+def container(service, required=True):
+    ids = docker("ps","-aq","--filter","label=com.docker.compose.project="+project,
+                 "--filter","label=com.docker.compose.service="+service).split()
+    if not ids and not required: return None
+    require(len(ids)==1,"Esperado exatamente um container de "+service)
+    return json.loads(docker("inspect",ids[0]))[0]
+
+def history():
+    db = container("history-db")
+    mounts = [m for m in db["Mounts"] if m["Destination"]=="/var/lib/postgresql/data" and m["Type"]=="volume"]
+    require(len(mounts)==1 and db["State"].get("Health",{}).get("Status")=="healthy","PostgreSQL ou volume indisponível")
+    return db["Id"],mounts[0]["Name"]
+
+def check_schema():
+    cid,volume = history()
+    sql = r"""
+    SET statement_timeout='10s';
+    SHOW server_version_num;
+    SELECT md5(string_agg(concat_ws(':',table_name,column_name,udt_name,is_nullable),',' ORDER BY table_name COLLATE "C",column_name COLLATE "C"))
+      FROM information_schema.columns WHERE table_schema='public'
+      AND (table_name LIKE 'cpe\_%' OR table_name LIKE 'app\_%' OR table_name IN ('mongo_connections','saved_reports'));
+    SELECT migration_key FROM app_migrations ORDER BY migration_key;
+    """
+    rows = docker("exec","-i","-e","PGOPTIONS=-c default_transaction_read_only=on",cid,"sh","-c",
+        'exec psql -qXAt -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"', data=sql).splitlines()
+    keys={"cpe-history-device-id-to-sn-v1","cpe-snapshot-safe-fields-v1","mongo-control-to-postgresql-v1"}
+    require(len(rows)>=2 and rows[0].startswith("16") and rows[1]=="436d66157411658bc047d1a47ee83338"
+        and keys <= set(rows[2:]) <= keys | {"login-only-lifecycle-v1"},
+        "Esquema ou migrações incompatíveis. Interrompido. Solicite autorização específica antes de migrar.")
+    print("PostgreSQL",rows[0],"volume",volume,"esquema 1 compatível")
+    return cid,volume
+
+def image_tags(r):
+    return {s:f"{project}-{s}:{r['commit']}" for s in services}
+
+def compose(r,*args,**kw):
+    images=r["images"]
+    env = r["settings"] | {"GA_BACKEND_IMAGE":images["analytics"],"GA_FRONTEND_IMAGE":images["frontend"],
+                          "HISTORY_VOLUME_NAME":r["volume"]}
+    # Compose antigo de PRD usa :latest. A sobreposição fixa as imagens preservadas.
+    overrides = {"services":{s:{"image":images[s]} for s in services},
+                 "volumes":{"history_data":{"external":True,"name":r["volume"]}}}
+    base = source/compose_name if r["compose"] == (source/compose_name).read_text() else app/compose_name
+    flags=["-f",str(base)]
+    if base.read_text()!=r["compose"]:
+        base=state/"switch.yml"
+        write(base,r["compose"])
+        flags=["-f",str(base)]
+    flags.extend(["-f","-"])
+    if lab: flags.extend(["-f",str(root/"isolation.yml")])
+    return docker("compose","-p",project,"--env-file",str(conf),*flags,*args,
+                  env=env,data=json.dumps(overrides),**kw)
+
+def validate_config(r):
+    require(conf.is_file() and not conf.is_symlink() and not (conf.stat().st_mode & 0o077),
+            "production.env ausente ou sem proteção 0600")
+    require(digest(conf)==r["env_hash"],"production.env mudou. Confira a configuração antes de continuar.")
+    cfg=json.loads(compose(r,"config","--format","json"))
+    svc=cfg["services"]
+    require(cfg["volumes"]["history_data"]["name"]==r["volume"],"Volume do Compose divergente")
+    api=svc["analytics"]["environment"]
+    require(api["APP_MODE"]=="production" and all(api.get(k) for k in
+        ("MONGODB_URI","MONGODB_DATABASE","ANALYTICS_HISTORY_URL","ANALYTICS_CONFIG_KEY")),"Configuração da API incompleta")
+    pg=urlsplit(api["ANALYTICS_HISTORY_URL"])
+    pg_env=svc["history-db"]["environment"]
+    require(pg.hostname==("history-db" if lab else "127.0.0.1") and pg.port==(5432 if lab else 5434)
+        and unquote(pg.path[1:])==pg_env["POSTGRES_DB"] and unquote(pg.username or "")==pg_env["POSTGRES_USER"]
+        and unquote(pg.password or "")==pg_env["POSTGRES_PASSWORD"],"Destino PostgreSQL divergente")
+    if r["settings"]["ANALYTICS_TLS_ENABLED"]=="true":
+        tls=r["settings"]
+        cert=Path(tls["ANALYTICS_SSL_DIR"])/tls["ANALYTICS_SSL_CERT_FILE"]
+        key=Path(tls["ANALYTICS_SSL_DIR"])/tls["ANALYTICS_SSL_KEY_FILE"]
+        require(cert.is_file() and key.is_file(),"Certificado ou chave ausente")
+        run("openssl","x509","-in",str(cert),"-noout","-checkend","0")
+        require(run("openssl","x509","-in",str(cert),"-pubkey","-noout") ==
+                run("openssl","pkey","-in",str(key),"-pubout","-passin","pass:"),"Par TLS divergente")
+    return api
+
+def settings():
+    e=envfile(conf)
+    tls=e.get("ANALYTICS_TLS_ENABLED","true")
+    host=e.get("ANALYTICS_API_BIND_HOST","172.17.0.1")
+    return dict(ANALYTICS_API_BIND_HOST=host, ANALYTICS_API_PORT=e.get("ANALYTICS_API_PORT","3085"),
+        ANALYTICS_UPSTREAM_HOST=e.get("ANALYTICS_UPSTREAM_HOST",host),
+        ANALYTICS_HTTPS_PORT=e.get("ANALYTICS_HTTPS_PORT","8030"),
+        ANALYTICS_FRONTEND_CONTAINER_PORT=e.get("ANALYTICS_FRONTEND_CONTAINER_PORT","443" if tls=="true" else "80"),
+        ANALYTICS_TLS_ENABLED=tls, ANALYTICS_SSL_HOST_ROOT=e.get("ANALYTICS_SSL_HOST_ROOT","/etc/letsencrypt"),
+        ANALYTICS_SSL_DIR=e.get("ANALYTICS_SSL_DIR","/etc/letsencrypt/live/acs.fixfibra.net.br"),
+        ANALYTICS_SERVER_NAME=e.get("ANALYTICS_SERVER_NAME","acs.fixfibra.net.br"),
+        ANALYTICS_SSL_CERT_FILE=e.get("ANALYTICS_SSL_CERT_FILE","fullchain.pem"),
+        ANALYTICS_SSL_KEY_FILE=e.get("ANALYTICS_SSL_KEY_FILE","privkey.pem"))
+
+def legacy():
+    api,web=map(container,services)
+    v=json.loads(docker("exec",api["Id"],"cat","package.json"))["version"]
+    hashes=docker("exec",api["Id"],"sha256sum","src/history.mjs","src/control.mjs","src/server.mjs")
+    known=[line.split()[0] for line in hashes.splitlines()]
+    require(v=="0.21.0-preview" and known in [
+        ["167d51656abc0168e60e2d21da1ba1bbac2543d308dea2c47c4f46378bfadad0",
+         "5c3146c152a0d39c8ff72fb93125bd7a34d9baacabb3685700de32e99c50e836",
+         "dc64f2a8b51eb5ea4a974e5f87c4537b733c2259ad7341d70bf02de3796a8831"],
+        ["c2ff443fdbd54b61f91c8492ea2dc21f181fe6bade649231f33e15da04188218",
+         "606b4f883594b7a440af908aa1e1c983af8f5f25b4cf9fbfef4f1c43f984527f",
+         "397649fd451ce7a606c9af6244e835ead537bbaef3c8badb9236f342f37bbe96"]],
+        "Origem não homologada. Verifique versão e migrações antes de autorizar.")
+    opts=settings()
+    ports=web["NetworkSettings"]["Ports"]
+    bindings=[(p.split("/")[0],item["HostPort"]) for p,list_ in ports.items() for item in list_ or []]
+    require(len(set(bindings))==1,"Mapeamento da porta web ambíguo")
+    internal,external=bindings[0]
+    opts.update(ANALYTICS_HTTPS_PORT=external,ANALYTICS_FRONTEND_CONTAINER_PORT=internal,
+                ANALYTICS_TLS_ENABLED="true" if internal=="443" else "false")
+    ids={s:c["Image"] for s,c in zip(services,(api,web))}
+    return dict(version=v,commit="legacy-"+ids["analytics"][7:19],schema=1,ids=ids,
+        env_hash=digest(conf),volume=history()[1],compose=(app/compose_name).read_text(),
+        images={s:project+"-"+s+":previous-"+ids[s][7:] for s in services},settings=opts)
+
+def inspect_live(r):
+    require(digest(conf)==r["env_hash"],"production.env foi alterado. Reconcilie as configurações.")
+    require(history()[1]==r["volume"],"Volume montado diverge da versão instalada")
+    for s in services:
+        c=container(s)
+        require(c["Image"]==r["ids"][s] and c["State"].get("Health",{}).get("Status")=="healthy",
+                f"{s} divergente ou não saudável")
+    web=r["settings"]
+    tls=web["ANALYTICS_TLS_ENABLED"]=="true"
+    port=web["ANALYTICS_HTTPS_PORT"]
+    host=web["ANALYTICS_SERVER_NAME"] if tls else "127.0.0.1"
+    scheme="https" if tls else "http"
+    opts=["-fsS","--max-time","8","--noproxy","*","--resolve",f"{host}:{port}:127.0.0.1"]
+    if lab and tls: opts.extend(["--cacert",str(root/"certs/fullchain.pem")])
+    url=f"{scheme}://{host}:{port}/analytics/"
+    require('id="root"' in run("curl",*opts,url),"SPA indisponível")
+    h=json.loads(run("curl",*opts,url+"api/health"))
+    require(h.get("status")=="ok" and h.get("database")=="connected" and h.get("history")=="postgresql-connected",
+            "Falha na saúde da API, do MongoDB ou do PostgreSQL")
+    print(f"Saúde OK: {url} MongoDB e PostgreSQL conectados",flush=True)
+
+def build(r):
+    for s,directory in zip(services,("backend","frontend")):
+        tag=r["images"][s]
+        docker("build","--label","org.opencontainers.image.revision="+r["commit"],
+               "--label","org.opencontainers.image.version="+r["version"],
+               "-t",tag,"-f",str(source/directory/"Dockerfile"),str(source),stream=True,timeout=1800)
+    r["ids"]={s:docker("image","inspect",r["images"][s],"--format","{{.Id}}") for s in services}
+
+def preserve(r):
+    for s in services:
+        docker("image","tag",r["ids"][s],r["images"][s])
+
+def activate(r):
+    for s in services:
+        require(docker("image","inspect",r["images"][s],"--format","{{.Id}}")==r["ids"][s],
+                "Imagem ausente ou divergente: "+s)
+    validate_config(r)
+    before=history()
+    start=time.monotonic()
+    compose(r,"up","-d","--no-build","--pull","never","--no-deps","--wait","--wait-timeout","90",
+            *services,stream=True,timeout=150)
+    require(history()==before,"Container PostgreSQL alterado")
+    inspect_live(r)
+    check_schema()
+    print(f"Troca e verificação em {time.monotonic()-start:.1f}s",flush=True)
+
+def publish(r,previous):
+    write(app/compose_name,r["compose"],0o644)
+    if script != app/"install.sh": write(app/"install.sh",script.read_text(),0o755)
+    hook=source/"deploy/certbot/50-genieanalytics-reload"
+    if not lab and hook.is_file() and r["settings"]["ANALYTICS_SSL_HOST_ROOT"]=="/etc/letsencrypt":
+        write(root/"etc/letsencrypt/renewal-hooks/deploy"/hook.name,hook.read_text(),0o755)
+    write(active,dict(current=r,previous=previous))
+    pending.unlink(missing_ok=True)
+
+def restore(old):
+    r=old["current"]
+    require(r["schema"]==1 and history()[1]==r["volume"],"Rollback incompatível")
+    check_schema()
+    activate(r)
+    publish(r,old.get("previous"))
+    print("Restaurada",r["version"])
+
+def describe(r):
+    print("Versão",r["version"],r["commit"],"volume",r["volume"])
+    for s in services: print(s,r["images"][s],r["ids"][s][:19])
+
+def fresh_env():
+    # Usado somente na primeira instalação. Uma URI de leitura já provisionada tem prioridade.
+    acs=envfile(root/"opt/genieacs/genieacs.env")
+    gateway=docker("network","inspect","bridge","--format","{{(index .IPAM.Config 0).Gateway}}")
+    cert=Path(acs.get("GENIEACS_UI_SSL_CERT",""))
+    key=Path(acs.get("GENIEACS_UI_SSL_KEY",""))
+    require(cert.is_file() and key.is_file() and cert.parent==key.parent,"Configure o par TLS do GenieACS")
+    dbpass=secrets.token_hex(24)
+    mongo=acs.get("ANALYTICS_MONGODB_URI")
+    uri=urlsplit(mongo or acs.get("GENIEACS_MONGODB_CONNECTION_URL",""))
+    database=unquote(uri.path.strip("/"))
+    require(uri.scheme in ("mongodb","mongodb+srv") and uri.hostname and re.fullmatch(r"[\w-]+",database),
+            "Conexão MongoDB do GenieACS inválida")
+    if not mongo:
+        password=secrets.token_hex(32)
+        host=uri.netloc.rsplit("@",1)[-1]
+        query=[(k,v) for k,v in parse_qsl(uri.query) if k.lower()!="authsource"]+[("authSource","admin")]
+        mongo=urlunsplit((uri.scheme,"analytics_ro:"+password+"@"+host,uri.path,urlencode(query),""))
+        # A URI administrativa não é passada na linha de comando nem gravada em disco.
+        docker("run","--rm","--network","host","-e","GENIEACS_MONGO_URI","-e","RO_PASSWORD","-e","DB",
+            "mongo:7@sha256:3210401160ca092340cc794e2c26a428032b9b7b17cefc96a7e347d894bb1e02",
+            "mongosh","--quiet","--nodb","--eval",
+            """const a=new Mongo(process.env.GENIEACS_MONGO_URI).getDB("admin");
+               const res=a.runCommand({createUser:"analytics_ro",pwd:process.env.RO_PASSWORD,
+                   roles:[{role:"read",db:process.env.DB}]}); if (res.ok!==1) quit(1);""",
+            env=dict(GENIEACS_MONGO_URI=acs["GENIEACS_MONGODB_CONNECTION_URL"],RO_PASSWORD=password,DB=database))
+    values=dict(POSTGRES_DB="genieanalytics_history",POSTGRES_USER="analytics_history",POSTGRES_PASSWORD=dbpass,
+        ANALYTICS_HISTORY_URL=f"postgres://analytics_history:{dbpass}@127.0.0.1:5434/genieanalytics_history",
+        MONGODB_URI=mongo,MONGODB_DATABASE=database,ANALYTICS_CONFIG_KEY=secrets.token_hex(32),
+        ANALYTICS_INITIAL_ADMIN_PASSWORD=secrets.token_hex(24),ANALYTICS_HTTPS_PORT="8030",
+        GENIEACS_NBI_URL="http://127.0.0.1:"+acs.get("GENIEACS_NBI_PORT",acs.get("NBI_PORT","7557")),
+        ANALYTICS_SSL_DIR=str(cert.parent),ANALYTICS_SERVER_NAME=cert.parent.name,
+        ANALYTICS_SSL_HOST_ROOT="/etc/letsencrypt" if cert.is_relative_to("/etc/letsencrypt") else str(cert.parent),
+        ANALYTICS_SSL_CERT_FILE=cert.name,ANALYTICS_SSL_KEY_FILE=key.name,ANALYTICS_TLS_ENABLED="true",
+        ANALYTICS_API_PORT="3085",ANALYTICS_API_BIND_HOST=gateway,ANALYTICS_UPSTREAM_HOST=gateway,
+        HISTORY_VOLUME_NAME=default_volume)
+    require(all(not re.search(r"[\r\n']",v) for v in values.values()),"Valor de ambiente inválido")
+    write(conf,"".join(f"{k}='{v}'\n" for k,v in values.items()))
+    print("Credenciais iniciais disponíveis somente em",conf)
+
+def main():
+    run("docker","compose","version")
+    # Bloqueio por diretório, inclusive na primeira adoção da instalação legada.
+    lock=os.open(root if lab else Path("/run"),os.O_RDONLY)
+    fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+    if action=="status" and not active.exists() and not (app/compose_name).exists():
+        print("GenieAnalytics não instalado")
+        return
+    if action=="status":
+        if pending.exists(): print("Transição interrompida. Use rollback.")
+        r=read(active)["current"] if active.exists() else legacy()
+        describe(r)
+        if active.exists() and read(active)["previous"]: print("Anterior",read(active)["previous"]["version"])
+        inspect_live(r)
+        return
+    if action=="rollback":
+        if pending.exists():
+            restore(read(pending))
+            return
+        require(active.exists(),"Sem versão anterior registrada")
+        state_now=read(active)
+        old=state_now["previous"]
+        if not old:
+            inspect_live(state_now["current"])
+            print("Nenhum rollback pendente")
+            return
+        require(old["schema"]==state_now["current"]["schema"],"Rollback de esquema não autorizado")
+        write(pending,dict(current=old,previous=None))
+        restore(read(pending))
+        return
+    require(not pending.exists(),"Transição pendente. Execute rollback antes de prosseguir.")
+    r=package()
+    new_install=state/"installing.json"
+    fresh=not active.exists() and (new_install.exists() or not any(container(s,False) for s in (*services,"history-db")))
+    if fresh:
+        require(action!="update","Instalação não encontrada. Update não cria banco.")
+        require(not (app/compose_name).exists() or new_install.exists(),"Instalação parcial encontrada. Confira a implantação.")
+        volume=envfile(conf).get("HISTORY_VOLUME_NAME",default_volume) if conf.exists() else default_volume
+        volumes=docker("volume","ls","-q").split()
+        if new_install.exists():
+            require(read(new_install)==dict(commit=r["commit"],volume=volume),"Retome com o mesmo pacote e volume")
+        else:
+            require(not {volume,default_volume,project+"-history"}.intersection(volumes),
+                    "Volume preexistente sem instalação reconhecida. Operação bloqueada.")
+        if action=="check":
+            require(conf.is_file() or (root/"opt/genieacs/genieacs.env").is_file(),"Configuração de origem ausente")
+            print("Primeira instalação. Nenhuma alteração realizada.")
+            return
+        r["images"]=image_tags(r)
+        build(r)
+        write(new_install,dict(commit=r["commit"],volume=volume))
+        if not conf.exists(): fresh_env()
+        r.update(settings=settings(),volume=volume,env_hash=digest(conf))
+        validate_config(r)
+        if volume not in volumes:
+            options=["--opt","type=tmpfs","--opt","device=tmpfs","--opt","o=size=512m"] if lab else []
+            docker("volume","create",*options,volume)
+        compose(r,"up","-d","--no-build","--wait","--wait-timeout","90","history-db",stream=True,timeout=300)
+        activate(r)
+        publish(r,None)
+        new_install.unlink()
+    else:
+        old=read(active) if active.exists() else dict(current=legacy(),previous=None)
+        current=old["current"]
+        describe(current)
+        require(current["schema"]==r["schema"],"Mudança de esquema exige autorização específica")
+        inspect_live(current)
+        db,volume=check_schema()
+        if r["commit"]==current["commit"]:
+            require(r["manifest"]==current["manifest"],"Mesmo commit com conteúdo divergente")
+            print("Versão já instalada")
+            return
+        require(action!="install","Instalação encontrada. Use update para trocar a versão.")
+        require(version_key(r["version"])>version_key(current["version"]),"Versão candidata deve ser superior")
+        r.update(settings=current["settings"],volume=volume,env_hash=current["env_hash"],images=image_tags(r))
+        candidate=validate_config(r)
+        running=dict(pair.split("=",1) for pair in container("analytics")["Config"]["Env"])
+        for key in ("MONGODB_URI","MONGODB_DATABASE","MONGODB_URI_2","MONGODB_DATABASE_2","ANALYTICS_HISTORY_URL",
+                    "ANALYTICS_CONFIG_KEY","GENIEACS_NBI_URL","HOST","PORT"):
+            require(candidate.get(key,"")==running.get(key,""),"Configuração divergente: "+key)
+        if action=="check":
+            print("Atualização compatível. Nenhuma alteração realizada.")
+            return
+        build(r)
+        require(check_schema()==(db,volume) and digest(conf)==current["env_hash"],"Instalação alterada durante o build")
+        inspect_live(current)
+        preserve(current)
+        write(pending,old)
+        try:
+            activate(r)
+            publish(r,current)
+        except (Exception,KeyboardInterrupt):
+            print("Falha na troca. Restaurando imagens e configuração anteriores.",file=sys.stderr)
+            restore(old)
+            raise
+    print("Ativa",r["version"],r["commit"])
+
 try:
-    port = parts.port
-except ValueError:
-    raise SystemExit("Porta inválida na URI MongoDB.")
-host = parts.hostname
-host_text = f"[{host}]" if ":" in host else host
-if port is not None:
-    host_text += f":{port}"
-netloc = "analytics_ro:" + quote(password, safe="") + "@" + host_text
-query = [(key, value) for key, value in parse_qsl(parts.query, keep_blank_values=True) if key.lower() != "authsource"]
-query.append(("authSource", "admin"))
-analytics_uri = urlunsplit((parts.scheme, netloc, parts.path, urlencode(query), parts.fragment))
-print(analytics_uri)
-print(database)
-PYMONGO
-  )"
-  MONGODB_URI="$(printf '%s\n' "$MONGO_CONFIG" | sed -n '1p')"
-  MONGODB_DATABASE="$(printf '%s\n' "$MONGO_CONFIG" | sed -n '2p')"
-  [ -n "$MONGODB_URI" ] && [ -n "$MONGODB_DATABASE" ] || fail "Não foi possível derivar a conexão MongoDB de leitura."
-  unset MONGO_CONFIG
-
-  NBI_PORT="$(read_genieacs_env NBI_PORT 2>/dev/null || true)"
-  if [ -z "$NBI_PORT" ]; then NBI_PORT="7557"; fi
-  case "$NBI_PORT" in *[!0-9]*|'') fail "NBI_PORT inválida em $GENIEACS_ENV." ;; esac
-
-  API_BIND_HOST="$DOCKER_GATEWAY"
-
-  POSTGRES_PASSWORD="$(openssl rand -hex 24)"
-  ANALYTICS_CONFIG_KEY="$(openssl rand -hex 32)"
-  ANALYTICS_INITIAL_ADMIN_PASSWORD="$(openssl rand -hex 24)"
-  ANALYTICS_HISTORY_URL="postgres://analytics_history:$POSTGRES_PASSWORD@127.0.0.1:5434/genieanalytics_history"
-  GENIEACS_NBI_URL="http://127.0.0.1:$NBI_PORT"
-
-  install -d -o root -g root -m 0750 "$ENV_DIR"
-  MONGO_BOOTSTRAP_ENV="$(mktemp "$ENV_DIR/.mongo-bootstrap.XXXXXX")"
-  chmod 0600 "$MONGO_BOOTSTRAP_ENV"
-  trap 'if [ -n "$MONGO_BOOTSTRAP_ENV" ]; then rm -f "$MONGO_BOOTSTRAP_ENV"; fi' EXIT
-  {
-    printf 'GENIEACS_MONGO_URI=%s\n' "$GENIEACS_MONGODB_CONNECTION_URL"
-    printf 'ANALYTICS_RO_PASSWORD=%s\n' "$ANALYTICS_RO_PASSWORD"
-    printf 'MONGODB_DATABASE=%s\n' "$MONGODB_DATABASE"
-  } > "$MONGO_BOOTSTRAP_ENV"
-
-  log "Criando analytics_ro com role read no banco $MONGODB_DATABASE."
-  if MONGO_BOOTSTRAP_RESULT="$(docker run --rm --network host --env-file "$MONGO_BOOTSTRAP_ENV" mongo:7@sha256:3210401160ca092340cc794e2c26a428032b9b7b17cefc96a7e347d894bb1e02 mongosh --nodb --quiet --eval "$(cat <<'MONGOJS'
-const source = new Mongo(process.env.GENIEACS_MONGO_URI);
-const admin = source.getDB("admin");
-const created = admin.runCommand({
-  createUser: "analytics_ro",
-  pwd: process.env.ANALYTICS_RO_PASSWORD,
-  roles: [{ role: "read", db: process.env.MONGODB_DATABASE }]
-});
-if (created.ok !== 1) {
-  if (created.codeName === "UserAlreadyExists" || created.code === 51003) {
-    print("ACCOUNT_EXISTS");
-  } else {
-    print("CREATE_FAILED:" + (created.codeName || created.code || "unknown"));
-  }
-  quit(1);
-}
-print("ACCOUNT_CREATED");
-MONGOJS
-)")"; then
-    case "$MONGO_BOOTSTRAP_RESULT" in
-      *ACCOUNT_CREATED*) ;;
-      *) fail "A resposta do bootstrap MongoDB não confirmou a criação da conta analytics_ro." ;;
-    esac
-  else
-    case "$MONGO_BOOTSTRAP_RESULT" in
-      *ACCOUNT_EXISTS*) fail "A conta analytics_ro já existe. Ela foi preservada; configure a conexão Analytics com a senha existente ou trate a conta antes de instalar." ;;
-      *CREATE_FAILED:Unauthorized*|*CREATE_FAILED:13*) fail "A credencial GENIEACS_MONGODB_CONNECTION_URL não pode criar usuários. É necessário conceder temporariamente createUser/userAdmin no banco admin ou criar analytics_ro por uma conta administrativa." ;;
-      *) fail "Não foi possível criar analytics_ro. Verifique os logs do MongoDB, a conectividade e os privilégios da credencial GenieACS; nenhum usuário existente foi alterado." ;;
-    esac
-  fi
-
-  unset ANALYTICS_RO_PASSWORD
-  TEMP_ENV="$(mktemp "$ENV_DIR/production.env.XXXXXX")"
-  trap 'if [ -n "$TEMP_ENV" ]; then rm -f "$TEMP_ENV"; fi; if [ -n "$MONGO_BOOTSTRAP_ENV" ]; then rm -f "$MONGO_BOOTSTRAP_ENV"; fi' EXIT
-  {
-    printf 'ANALYTICS_HTTPS_PORT=8030\n'
-    printf 'ANALYTICS_API_BIND_HOST=%s\n' "$API_BIND_HOST"
-    printf 'ANALYTICS_API_PORT=%s\n' "$ANALYTICS_API_PORT"
-    printf 'ANALYTICS_UPSTREAM_HOST=%s\n' "$DOCKER_GATEWAY"
-    printf 'ANALYTICS_TLS_ENABLED=%s\n' "$ANALYTICS_TLS_ENABLED"
-    printf 'ANALYTICS_SSL_DIR=%s\n' "$ANALYTICS_SSL_DIR"
-    printf 'ANALYTICS_SSL_HOST_ROOT=%s\n' "$ANALYTICS_SSL_HOST_ROOT"
-    printf 'ANALYTICS_SSL_CERT_FILE=%s\n' "$ANALYTICS_SSL_CERT_FILE"
-    printf 'ANALYTICS_SSL_KEY_FILE=%s\n' "$ANALYTICS_SSL_KEY_FILE"
-    printf 'ANALYTICS_SERVER_NAME=%s\n' "$ANALYTICS_SERVER_NAME"
-    printf 'ANALYTICS_FRONTEND_CONTAINER_PORT=%s\n' "$ANALYTICS_FRONTEND_CONTAINER_PORT"
-    printf 'POSTGRES_DB=genieanalytics_history\n'
-    printf 'POSTGRES_USER=analytics_history\n'
-    printf 'POSTGRES_PASSWORD=%s\n' "$POSTGRES_PASSWORD"
-    printf 'ANALYTICS_HISTORY_URL=%s\n' "$ANALYTICS_HISTORY_URL"
-    printf 'MONGODB_DATABASE=%s\n' "$MONGODB_DATABASE"
-    printf 'MONGODB_URI=%s\n' "$MONGODB_URI"
-    printf 'MONGODB_URI_2=\n'
-    printf 'MONGODB_DATABASE_2=\n'
-    printf 'ANALYTICS_CONFIG_KEY=%s\n' "$ANALYTICS_CONFIG_KEY"
-    printf 'ANALYTICS_INITIAL_ADMIN_PASSWORD=%s\n' "$ANALYTICS_INITIAL_ADMIN_PASSWORD"
-    printf 'GENIEACS_NBI_URL=%s\n' "$GENIEACS_NBI_URL"
-  } > "$TEMP_ENV"
-  docker volume create "$HISTORY_VOLUME_NAME" >/dev/null
-  install -o root -g root -m 0600 "$TEMP_ENV" "$ENV_FILE"
-  rm -f "$TEMP_ENV" "$MONGO_BOOTSTRAP_ENV"
-  TEMP_ENV=""
-  MONGO_BOOTSTRAP_ENV=""
-  trap - EXIT
-  log "Configuração protegida criada em $ENV_FILE; analytics_ro foi criada com role read."
-  log "Consulte ANALYTICS_INITIAL_ADMIN_PASSWORD em $ENV_FILE e altere a senha no primeiro acesso."
-else
-  chmod 0600 "$ENV_FILE"
-  log "Ambiente existente preservado; contas e segredos MongoDB não foram alterados."
-fi
-
-# Migra configurações não secretas sem sobrescrever credenciais ou dados do usuário.
-set_app_env "ANALYTICS_API_PORT" "$ANALYTICS_API_PORT"
-set_app_env "ANALYTICS_API_BIND_HOST" "$DOCKER_GATEWAY"
-set_app_env "ANALYTICS_UPSTREAM_HOST" "$DOCKER_GATEWAY"
-PUBLIC_PORT="$(read_app_env ANALYTICS_HTTPS_PORT 2>/dev/null || read_app_env ANALYTICS_HTTP_BIND_PORT 2>/dev/null || true)"
-[ -n "$PUBLIC_PORT" ] || PUBLIC_PORT="8030"
-case "$PUBLIC_PORT" in *[!0-9]*|'') fail "ANALYTICS_HTTPS_PORT inválida em $ENV_FILE." ;; esac
-set_app_env "ANALYTICS_HTTPS_PORT" "$PUBLIC_PORT"
-set_app_env "ANALYTICS_TLS_ENABLED" "$ANALYTICS_TLS_ENABLED"
-set_app_env "ANALYTICS_SSL_DIR" "$ANALYTICS_SSL_DIR"
-set_app_env "ANALYTICS_SSL_HOST_ROOT" "$ANALYTICS_SSL_HOST_ROOT"
-set_app_env "ANALYTICS_SSL_CERT_FILE" "$ANALYTICS_SSL_CERT_FILE"
-set_app_env "ANALYTICS_SSL_KEY_FILE" "$ANALYTICS_SSL_KEY_FILE"
-set_app_env "ANALYTICS_SERVER_NAME" "$ANALYTICS_SERVER_NAME"
-set_app_env "ANALYTICS_FRONTEND_CONTAINER_PORT" "$ANALYTICS_FRONTEND_CONTAINER_PORT"
-
-set_app_env HISTORY_VOLUME_NAME "$HISTORY_VOLUME_NAME"
-
-UFW_STATUS=""
-if command -v ufw >/dev/null 2>&1; then UFW_STATUS="$(ufw status 2>/dev/null || true)"; fi
-if printf '%s\n' "$UFW_STATUS" | grep -qi '^Status: active'; then
-  log "Liberando a API apenas para redes bridge do Docker no UFW."
-  ufw allow from 172.16.0.0/12 to any port "$ANALYTICS_API_PORT" proto tcp comment 'GenieAnalytics Docker bridge' >/dev/null
-  if [ "$ANALYTICS_TLS_ENABLED" = "true" ]; then
-    ufw allow "$PUBLIC_PORT/tcp" comment 'GenieAnalytics HTTPS' >/dev/null
-  else
-    ufw allow "$PUBLIC_PORT/tcp" comment 'GenieAnalytics HTTP' >/dev/null
-  fi
-fi
-
-if [ "$ANALYTICS_TLS_ENABLED" = "true" ] && [ "$ANALYTICS_SSL_HOST_ROOT" = "/etc/letsencrypt" ]; then
-  CERTBOT_HOOK_DIR="/etc/letsencrypt/renewal-hooks/deploy"
-  install -d -o root -g root -m 0755 "$CERTBOT_HOOK_DIR"
-  install -o root -g root -m 0755 "$APP_DIR/deploy/certbot/50-genieanalytics-reload" "$CERTBOT_HOOK_DIR/50-genieanalytics-reload"
-fi
-
-log "Validando Compose."
-docker compose --project-name genieanalytics-production --file "$APP_DIR/docker-compose.production.yml" --env-file "$ENV_FILE" config --quiet
-
-log "Construindo e iniciando o Analytics."
-if ! docker compose --project-name genieanalytics-production --file "$APP_DIR/docker-compose.production.yml" --env-file "$ENV_FILE" up -d --build; then
-  log "O Compose retornou erro durante a inicialização; coletando diagnóstico sem mostrar o arquivo de segredos."
-  docker compose --project-name genieanalytics-production --file "$APP_DIR/docker-compose.production.yml" --env-file "$ENV_FILE" ps -a || true
-  log "Consulte os logs localmente como administrador."
-  docker inspect --format '{{range .State.Health.Log}}{{printf "exit=%d output=%s\n" .ExitCode .Output}}{{end}}' genieanalytics-production-analytics-1 2>/dev/null || true
-  exit 1
-fi
-
-BIND_PORT="$(read_app_env ANALYTICS_HTTPS_PORT 2>/dev/null || true)"
-if [ -z "$BIND_PORT" ]; then BIND_PORT="8030"; fi
-TLS_ENABLED="$(read_app_env ANALYTICS_TLS_ENABLED 2>/dev/null || true)"
-if [ "$TLS_ENABLED" = "true" ]; then
-  HEALTH_URL="https://127.0.0.1:$BIND_PORT/analytics/api/health"
-  SCHEME="https"
-else
-  HEALTH_URL="http://127.0.0.1:$BIND_PORT/analytics/api/health"
-  SCHEME="http"
-fi
-health_request() {
-  if [ "$TLS_ENABLED" = "true" ]; then
-    curl --insecure --fail --silent "$HEALTH_URL" >/dev/null
-  else
-    curl --fail --silent "$HEALTH_URL" >/dev/null
-  fi
-}
-log "Aguardando o health endpoint."
-for attempt in $(seq 1 60); do
-  if health_request; then
-    log "Analytics ativo em $SCHEME://127.0.0.1:$BIND_PORT/analytics/."
-    exit 0
-  fi
-  sleep 2
-done
-
-log "A stack não ficou saudável; estado dos serviços:"
-docker compose --project-name genieanalytics-production --file "$APP_DIR/docker-compose.production.yml" --env-file "$ENV_FILE" ps -a || true
-log "Consulte os logs localmente como administrador."
-log "Resultado recente do healthcheck da API:"
-docker inspect --format '{{range .State.Health.Log}}{{printf "exit=%d output=%s\n" .ExitCode .Output}}{{end}}' genieanalytics-production-analytics-1 2>/dev/null || true
-log "O health endpoint não respondeu. Corrija a causa exibida acima e execute o instalador novamente."
-exit 1
+    main()
+except (RuntimeError,OSError,ValueError,KeyError,subprocess.TimeoutExpired) as exc:
+    print("Erro:",exc,file=sys.stderr)
+    sys.exit(1)
+PY
