@@ -29,7 +29,11 @@ export async function archivedInventory(sql,query,facets=false){
   return {items,page,limit,kind:'devices',total:filtered.length,pages:Math.ceil(filtered.length/limit),archived:true}
 }
 
-export function registerDeviceArchive(app,{sql,adminOnly,inventoryRow,db,withLock}){
+export function registerDeviceArchive(app,{sql,adminOnly,inventoryRow,db,withLock,mapPermissions}){
+  async function visibleIds(req,ids) {
+    if ((await mapPermissions(req.analyticsSession)).canRead) return ids
+    return {...ids,location:null,locationKey:null,importLogin:null,current:{...ids.current,locationKey:null,importLogin:null}}
+  }
   const allowed=async req=>{
     if(req.analyticsSession?.role==='admin')return access('gerencia')
     if(req.analyticsSession?.authSource==='genieacs')return access(req.analyticsSession.deviceProfile||'atendimento')
@@ -62,7 +66,8 @@ export function registerDeviceArchive(app,{sql,adminOnly,inventoryRow,db,withLoc
     if(!(await allowed(req)).canReadArchive)return reply.code(404).send({error:'CPE indisponível.'})
     if(req.method!=='GET')return reply.code(409).send({error:'CPE arquivada. A ficha é somente para leitura.'})
     if(!snapshot.payload)return reply.code(404).send({error:'Consulta ausente no arquivo.'})
-    return reply.send({...snapshot.payload,archivedAt:snapshot.archived_at,archivedBy:snapshot.archived_by})
+    const payload=key==='ids'?await visibleIds(req,snapshot.payload):snapshot.payload
+    return reply.send({...payload,archivedAt:snapshot.archived_at,archivedBy:snapshot.archived_by})
   })
 
   async function identifiers(sn,row){
@@ -88,7 +93,7 @@ export function registerDeviceArchive(app,{sql,adminOnly,inventoryRow,db,withLoc
     const sn=req.params.id.trim()
     const row=await inventoryRow(sn)
     if(!row)return reply.code(404).send({error:'Serial ausente ou duplicado.'})
-    return identifiers(sn,row)
+    return visibleIds(req,await identifiers(sn,row))
   })
   app.post('/analytics/api/cpes/:id/archive',async(req,reply)=>{
     if(!(await allowed(req)).canArchive)return denied(reply)

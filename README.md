@@ -12,7 +12,9 @@ Abra **Catálogo de equipamentos** para conferir identificações observadas. Re
 
 Inventário, ficha e relatórios conservam os dados técnicos originais. O firmware é comparado pela combinação de fabricante, modelo técnico e revisão de hardware. Recomendações antigas sem revisão permanecem registradas e precisam de configuração por revisão para entrar no cálculo.
 
-**Usuários logados** mostra as sessões válidas para Redes e Gerência. Em **Administração → Configurações → Backups**, o administrador registra as políticas de PostgreSQL e MongoDB. Salvar uma política não agenda nem executa backups.
+**Usuários logados** lista sessões para Redes e Gerência. Em **Administração**, gerencie contas, grupos e exceções do mapa. A página **Serviços** consulta as portas TCP de CWMP, NBI, FS e UI. Redes e administradores consultam o código dos Virtual Parameters em modo de leitura. Na ficha da CPE, **Ordenar abas** salva a preferência por usuário. Apenas leituras recentes de RSSI recebem marcador na régua.
+
+Em **Configurações → Backups**, selecione uma pasta em `/backups`, confira os arquivos e informe a chave pública age. Guarde a identidade privada fora do servidor. Confirme uma execução manual ou ative explicitamente o agendamento diário ou semanal aos domingos. A retenção limpa arquivos do mesmo banco gerados pelo Analytics após a conclusão de um novo arquivo criptografado. Políticas anteriores ficam inativas.
 
 ## Tarefas, falhas e auditoria NBI
 
@@ -22,7 +24,7 @@ Rede Local distingue dispositivos conhecidos e ativos, endereços e concessões 
 
 Atendimento N1 resume contato, clientes Wi-Fi e hosts LAN. A ficha da CPE exibe canais, frequências, uptime, CPU, RAM e sensores individuais com horário de origem. O sinal óptico RX vem desativado e pode ser habilitado nas configurações da Administração.
 
-A candidata 0.21.0-rc.8 registra cada tentativa no PostgreSQL antes do envio pela NBI. A atualização usa as migrações aditivas `nbi-operations-v1` e `equipment-catalog-v1`. QA usa dados sintéticos e bloqueia comandos reais. Um resultado indeterminado exige conferência no GenieACS antes de repetir a operação.
+A candidata 0.21.0-rc.9 registra cada tentativa no PostgreSQL antes do envio pela NBI. A atualização usa as migrações aditivas `nbi-operations-v1` e `equipment-catalog-v1`. QA usa dados sintéticos e bloqueia comandos reais. Um resultado indeterminado exige conferência no GenieACS antes de repetir a operação.
 
 ## Execução local
 
@@ -45,4 +47,4 @@ Execute `sh test/qa.sh` para validar QA. A suíte utiliza containers temporário
 - [Pendências de homologação](docs/ROADMAP.md)
 - [Mudanças](CHANGELOG.md) e [regras do repositório](AGENTS.md)
 
-A única branch de trabalho é `main`. O instalador é exclusivo de PRD. A versão candidata é 0.21.0-rc.8. Use o hash Git para identificar o código exato.
+A única branch de trabalho é `main`. O instalador é exclusivo de PRD. A versão candidata é 0.21.0-rc.9. Use o hash Git para identificar o código exato.

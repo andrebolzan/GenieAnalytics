@@ -606,8 +606,8 @@ function App() {
               <button className={`nav-item ${operationsKind==='tasks' && activePage==='inventory' ? 'active' : ''}`} onClick={()=>openInventoryList('tasks','Tarefas')}><Server size={16}/> Tarefas</button>
               <button className={`nav-item ${operationsKind==='faults' && activePage==='inventory' ? 'active' : ''}`} onClick={()=>openInventoryList('faults','Falhas')}><AlertTriangle size={16}/> Falhas</button>
           </>}
-          {activeProfile==='analista' && <>
-            {showRawData && <>
+          {canOperate && activeProfile!=='atendimento' && <>
+            {(activeProfile==='analista' || showRawData) && <>
               <div className="side-label secondary-label">DADOS BRUTOS (MONGO / ACS)</div>
               <button className={`nav-item ${activePage === 'inventory' && inventoryDialog?.kind === 'virtualParameters' ? 'active' : ''}`} onClick={() => openInventoryList('virtualParameters', 'Virtual Parameters')}><Database size={16} /> Virtual Parameters</button>
             </>}
@@ -866,7 +866,7 @@ function App() {
             {inventoryError && <div className="error-banner">{inventoryError}</div>}
             <div className="inventory-list-status"><span>{inventoryLoading ? 'Consultando GenieACS…' : `${numberFormat.format(inventoryList?.total ?? 0)} registros encontrados`}</span><small>{inventoryList ? `Exibindo ${inventoryList.items.length} registros · página ${inventoryList.page} de ${Math.max(1, inventoryList.pages)}` : 'Busca limitada aos campos permitidos'}</small></div>
             <div className="inventory-table-wrap"><table className="inventory-table"><thead><tr><th>{inventoryDialog.kind === 'tasks' ? 'Task' : inventoryDialog.kind === 'faults' ? 'Falha' : inventoryDialog.kind === 'virtualParameters' ? 'Parâmetro virtual' : 'CPE'}</th><th>Associação</th><th>Detalhes</th><th>Ação</th></tr></thead><tbody>
-              {inventoryList?.items.map(item => <tr key={item.id}><td><strong>{item.title}</strong><small>{item.id}</small></td><td>{item.subtitle || 'Não informado'}</td><td>{item.meta || 'Sem detalhes adicionais'}</td><td>{inventoryDialog.kind === 'devices' ? <button type="button" className="inventory-open-link" onClick={() => { setSelectedCpeId(item.id); setSelectedCpeTab('overview'); setActivePage('cpes') }}>Abrir ficha <ChevronRight size={14} /></button> : <span className="inventory-readonly-label">Somente leitura</span>}</td></tr>)}
+              {inventoryList?.items.map(item => <tr key={item.id}><td><strong>{item.title}</strong><small>{item.id}</small></td><td>{item.subtitle || 'Não informado'}</td><td>{item.meta || 'Sem detalhes adicionais'}</td><td>{inventoryDialog.kind === 'devices' ? <button type="button" className="inventory-open-link" onClick={() => { setSelectedCpeId(item.id); setSelectedCpeTab('overview'); setActivePage('cpes') }}>Abrir ficha <ChevronRight size={14} /></button> : inventoryDialog.kind==='virtualParameters' && canOperate ? <VirtualParameter id={item.id}/> : <span className="inventory-readonly-label">Somente leitura</span>}</td></tr>)}
               {!inventoryLoading && !inventoryError && inventoryList?.items.length === 0 && <tr><td className="inventory-empty" colSpan={4}>Nenhum registro corresponde à busca.</td></tr>}
               {inventoryLoading && !inventoryList && <tr><td className="inventory-empty" colSpan={4}>Carregando registros…</td></tr>}
             </tbody></table></div>
@@ -1030,3 +1030,19 @@ function SessionList({revision,timezone}:{revision:number;timezone:string}) {
 }
 
 export default App
+
+function VirtualParameter({id}:{id:string}) {
+  const [text,setText]=useState('')
+  return <details onToggle={async e=>{
+    if (!e.currentTarget.open || text) return
+    try {
+      const response=await fetch('/analytics/api/virtual-parameters/'+encodeURIComponent(id),{cache:'no-store'})
+      if (!response.ok) throw Error()
+      const result=await response.json()
+      setText((result.script || 'Sem código reportado.')+(result.truncated?'\n… Exibição limitada a 128 mil caracteres.':''))
+    } catch { setText('Não foi possível consultar o parâmetro.') }
+  }}>
+    <summary style={{cursor:'pointer'}}>Código · somente leitura</summary>
+    <pre style={{maxWidth:'min(52vw,700px)',maxHeight:400,overflow:'auto',whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{text || 'Consultando…'}</pre>
+  </details>
+}

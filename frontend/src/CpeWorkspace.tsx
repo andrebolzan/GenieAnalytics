@@ -8,7 +8,7 @@ import './CpeWorkspace.css'
 import { frequency, type ReportedChannel, channelLabels, reportedAt, reportedValue, type ReportedTelemetry, scoreText, compareFields, spectrum, validSignal } from './cpeDisplay'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import ReactECharts from 'echarts-for-react'
-import { ArrowDown, ArrowLeft, ArrowUp, Camera, Cable, CircleHelp, ChevronDown, ChevronLeft, ChevronRight, Cpu, Gamepad2, Laptop, MapPinned, Monitor, Network, Power, Printer, Router, Search, Server, Settings2, RotateCcw, Speaker, Smartphone, Tablet, Thermometer, Tv, Wifi, Radio, type LucideIcon } from 'lucide-react'
+import { ArrowDown, ArrowLeft, ArrowUp, Camera, Cable, CircleHelp, ChevronDown, ChevronLeft, ChevronRight, Cpu, Gamepad2, Laptop, MapPinned, Monitor, Network, Power, Printer, Router, Search, Server, Settings2, RotateCcw, Speaker, Smartphone, Tablet, Tv, Wifi, Radio, type LucideIcon } from 'lucide-react'
 
 const DeviceActions=lazy(()=>import('@genieanalytics/cpe-map').then(m=>({default:m.DeviceActions})))
 const CpeMap = lazy(() => import('@genieanalytics/cpe-map'))
@@ -42,8 +42,10 @@ const cpeDetailTabs: { id: CpeTab; label: string }[] = [
   { id: 'diagnostic', label: 'Diagnóstico' },
   { id: 'history', label: 'Histórico' },
   { id: 'configuration', label: 'Configuração' },
-  { id: 'logins', label: 'Logins' }
+  { id: 'logins', label: 'Logins' },
+  { id: 'ids', label: 'Mapa de IDs' }
 ]
+const defaultTabs=cpeDetailTabs.map(tab=>tab.id)
 
 function normalizeCpeTab(tab: string): CpeTab {
   if (tab === 'clients' || tab === 'wifi') return 'local-network'
@@ -141,6 +143,32 @@ export default function CpeWorkspace({ timeZone, canOperate, technical, view, ro
   const [opRevision,setOpRevision] = useState(0)
   const [actionBusy, setActionBusy] = useState(false)
   const [actionFeedback, setActionFeedback] = useState<{ text: string; error: boolean } | null>(null)
+  const [order,setOrder]=useState(defaultTabs)
+  const [draft,setDraft]=useState<CpeTab[]|null>(null)
+  const [savingTabs,setSavingTabs]=useState(false)
+  const [tabError,setTabError]=useState('')
+  const visibleTabs=(ids:CpeTab[])=>ids.filter(id=>(id!=='operations'||canOperate) && (id!=='ids'||technical))
+    .map(id=>cpeDetailTabs.find(tab=>tab.id===id)!)
+  const editingTabs=visibleTabs(draft||order)
+  function reorder(index:number,step:number) {
+    if (!draft) return
+    const a=draft.indexOf(editingTabs[index].id), b=draft.indexOf(editingTabs[index+step].id)
+    const next=draft.slice()
+    next[a]=draft[b]
+    next[b]=draft[a]
+    setDraft(next)
+  }
+  async function saveTabs() {
+    if (!draft) return
+    setSavingTabs(true)
+    try {
+      const response=await fetch('/analytics/api/profile/cpe-tabs',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({order:draft})})
+      if (!response.ok) throw Error()
+      setOrder(draft)
+      setDraft(null)
+    } catch {setTabError('Falha ao salvar a ordem das abas.')}
+    finally { setSavingTabs(false) }
+  }
   const [detailTab, setDetailTab] = useState<CpeTab>(() => normalizeCpeTab(selectedCpeTab))
   const [tabResult, setTabResult] = useState<{ id: string; tab: CpeTab; data: any } | null>(null)
   const tabData = tabResult?.id === selectedCpeId && tabResult.tab === detailTab ? tabResult.data : null
@@ -172,10 +200,19 @@ export default function CpeWorkspace({ timeZone, canOperate, technical, view, ro
     fetch('/analytics/api/inventory/device-facets'+(archived?'?archived=1':''), { credentials: 'same-origin' })
       .then(async response => { const data = await response.json(); if (!response.ok) throw new Error(data.error || 'Falha ao carregar fabricantes.'); setFacets(data.manufacturers || []) })
       .catch(error => setFacetError(error instanceof Error ? error.message : 'Falha ao carregar fabricantes.'))
-    fetch('/analytics/api/profile/cpe-list', { credentials: 'same-origin' })
-      .then(async response => { const data = await response.json(); if (!response.ok) throw new Error(data.error || 'Falha ao carregar o perfil.'); setOpticalEnabled(data.opticalEnabled === true); const valid = (data.columns || []).filter((column: string): column is CpeColumn => column in cpeColumnLabels); setCpeColumns(valid.includes('name') ? valid : defaultCpeColumns) })
-      .catch(() => setCpeColumns(defaultCpeColumns))
   }, [view, selectedCpeId, archived])
+
+  useEffect(() => {
+    if (view!=='cpes') return
+    const controller=new AbortController()
+    fetch('/analytics/api/profile/cpe-list', { credentials: 'same-origin',signal:controller.signal })
+      .then(async response => { const data = await response.json(); if (!response.ok) throw new Error(data.error || 'Falha ao carregar o perfil.'); setOpticalEnabled(data.opticalEnabled === true)
+        const saved:CpeTab[]=Array.isArray(data.tabs)?data.tabs.filter((id:CpeTab)=>defaultTabs.includes(id)):[]
+        setOrder([...new Set([...saved,...defaultTabs])])
+         const valid = (data.columns || []).filter((column: string): column is CpeColumn => column in cpeColumnLabels); setCpeColumns(valid.includes('name') ? valid : defaultCpeColumns) })
+      .catch(() => { if (!controller.signal.aborted) setCpeColumns(defaultCpeColumns) })
+    return ()=>controller.abort()
+  }, [view])
 
   useEffect(() => {
     if (view !== 'cpes' || !selectedCpeId || (detail?.id===selectedCpeId && detail.archivedAt)) return
@@ -371,10 +408,22 @@ export default function CpeWorkspace({ timeZone, canOperate, technical, view, ro
         </div>
       </header>
       {actionFeedback && <div className={actionFeedback.error ? 'error-banner cpe-action-feedback' : 'cpe-action-feedback'} role={actionFeedback.error ? 'alert' : 'status'} aria-live="polite">{actionFeedback.text}</div>}
+      <div className="cpe-controls">
+        <button type="button" aria-expanded={!!draft} disabled={savingTabs} onClick={()=>{setTabError('');setDraft(draft?null:order)}}><Settings2 size={15}/> Ordenar abas</button>
+      </div>
+      {draft && <section className="panel cpe-columns-editor">
+        <header><strong>Ordem das abas no meu perfil</strong><button disabled={savingTabs} onClick={()=>setDraft(defaultTabs)}>Restaurar padrão</button></header>
+        <div className="cpe-column-order">{editingTabs.map(({id,label},i)=><div key={id}>
+          <span>{i+1}. {label}</span>
+          <button aria-label={'Subir '+label} disabled={!i||savingTabs} onClick={()=>reorder(i,-1)}><ArrowUp size={14}/></button>
+          <button aria-label={'Descer '+label} disabled={i===editingTabs.length-1||savingTabs} onClick={()=>reorder(i,1)}><ArrowDown size={14}/></button>
+        </div>)}</div>
+        <footer>{tabError && <span role="alert">{tabError}</span>}<button disabled={savingTabs} onClick={()=>setDraft(null)}>Cancelar</button>
+          <button className="cpe-columns-save" disabled={savingTabs} onClick={()=>void saveTabs()}>Salvar ordem</button></footer>
+      </section>}
       <div className="cpe-detail-layout">
       <nav className="cpe-detail-tabs" role="tablist" aria-label="Guias da CPE">
-        {cpeDetailTabs.filter(tab=>tab.id!=='operations' || canOperate).map(({ id, label }) => <button key={id} type="button" role="tab" aria-selected={detailTab === id} className={detailTab === id ? 'selected' : ''} onClick={() => { setDetailTab(id); onCpeTabChange(id) }}>{label}</button>)}
-        {technical && <button type="button" role="tab" aria-selected={detailTab === 'ids'} className={detailTab === 'ids' ? 'selected' : ''} onClick={() => { setDetailTab('ids'); onCpeTabChange('ids') }}>Mapa de IDs</button>}
+        {visibleTabs(order).map(({ id, label }) => <button key={id} type="button" role="tab" aria-selected={detailTab === id} className={detailTab === id ? 'selected' : ''} onClick={() => { setDetailTab(id); onCpeTabChange(id) }}>{label}</button>)}
       </nav>
       <div className="cpe-detail-content" role="tabpanel">
       {detailTab === 'overview' ? <div className="cpe-detail-grid">
@@ -623,35 +672,41 @@ function WifiAnalysisView({ sn }: { sn: string }) {
     ...own.map(row => {
       const names = row.networks?.map(n=>n.ssid).filter(Boolean).join(' / ')
       return {name:`CPE · ${names || 'Rádio '+row.radioIndex} · canal ${row.channel}`, channel:row.centerChannel ?? row.channel,
-        width:row.bandwidth, signal:null, own:true}
+        primary:row.primary===null?null:row.channel, width:row.bandwidth, signal:null, own:true}
     }),
     ...nearby.map(row => ({name:`Vizinha · ${row.ssid || row.bssid} · canal ${row.channel}`,
-      channel:row.centerChannel ?? row.channel!, width:row.bandwidth, signal:validSignal(row.rssi) ? row.rssi : null, own:false}))
+      primary:null, channel:row.centerChannel ?? row.channel!, width:row.bandwidth, signal:validSignal(row.rssi) ? row.rssi : null, own:false}))
   ].map(row => {
     const label = row.width ? `${row.width} MHz` : 'largura não informada'
-    const color = row.own ? '#26d693' : '#69acff'
+    const color = row.own ? '#26d693' : ['#6ab7ff','#b59aff','#ffb457','#f589b6'][row.channel%4]
+    const primary=row.primary && frequency(row.primary)
     return {
       name:`${row.name} · centro ${frequency(row.channel)} MHz · ${label} · ${row.signal == null ? 'esquema' : row.signal+' dBm'}`,
       type:'line', yAxisIndex:row.signal == null ? 1 : 0, z:row.own ? 4 : 2,
       data:spectrum(row.channel,row.width ?? 20,row.signal),
       triggerLineEvent:true, showSymbol:false, itemStyle:{color},
       lineStyle:{color,width:row.own ? 3 : 2,type:row.width ? 'solid' : 'dashed'},
-      areaStyle:{opacity:row.own ? 0.14 : 0.07},
+      areaStyle:{origin:'start',color:{type:'linear',x:0,y:0,x2:0,y2:1,
+        colorStops:[{offset:0,color:color+(row.own?'70':'50')},{offset:1,color:color+'09'}]}},
+      markLine:primary ? {silent:true,symbol:'none',lineStyle:{color,type:'dotted'},
+        label:{formatter:'CH '+row.primary,color,fontWeight:'bold'},data:[{xAxis:primary}]} : undefined,
+      emphasis:{focus:'series',lineStyle:{width:4}},
     }
   })
   const chartOption = {
     backgroundColor:'transparent', animation:false,
     tooltip:{trigger:'item',renderMode:'richText',formatter:'{a}'},
-    legend:{type:'scroll',textStyle:{color:'#a9b7c8'},bottom:0},
-    grid:{left:hasSignal ? 75 : 26,right:28,top:24,bottom:84},
-    xAxis:{type:'value',name:'Canal / MHz',nameLocation:'middle',nameGap:39,
+    legend:{type:'scroll',textStyle:{color:'#c9d9e7',width:240,overflow:'truncate'},bottom:0,
+      pageTextStyle:{color:'#c9d9e7'},pageIconColor:'#98bedc',formatter:(name:string)=>name.split(' · centro')[0]},
+    grid:{left:hasSignal ? 75 : 26,right:28,top:38,bottom:96},
+    xAxis:{type:'value',name:'Canal / MHz',nameLocation:'middle',nameGap:46,nameTextStyle:{color:'#b2c2d4'},axisLine:{onZero:false},
       min:band==='2g'?2390:5140,max:band==='2g'?2505:5935,interval:band==='2g'?1:5,
-      axisLabel:{hideOverlap:true,formatter:(mhz:number)=>{
+      axisLabel:{color:'#c9d9e7',fontSize:11,lineHeight:15,hideOverlap:true,formatter:(mhz:number)=>{
         const channel = channels.find(c=>frequency(c)===mhz)
         return channel ? `${channel}\n${mhz}` : ''
       }},
       axisTick:{show:false},splitLine:{show:false}},
-    yAxis:[{type:'value',show:hasSignal,min:-100,max:0,axisLabel:{formatter:'{value} dBm'}},
+    yAxis:[{type:'value',show:hasSignal,min:-100,max:0,axisLabel:{color:'#afc4d6',formatter:'{value} dBm'},splitLine:{lineStyle:{color:'#344455',type:'dashed'}}},
       {type:'value',show:false,min:0,max:1.08}],
     series
   }
@@ -661,7 +716,7 @@ function WifiAnalysisView({ sn }: { sn: string }) {
   return <section className={`panel wifi-analysis-panel ${mode === 'timeline' ? 'wifi-timeline-panel' : ''}`}>
     <header className="cpe-panel-heading">
       <div><h2>{mode === 'current' ? 'Wi-Fi Analyzer · Atual' : 'Wi-Fi Analyzer · Intervalo de datas'}</h2><p>{mode === 'current'
-        ? 'Verde · redes da CPE. Azul · redes vizinhas. Altura esquemática sem RSSI. Tracejado indica largura desconhecida.'
+        ? 'Sem RSSI, a altura do arco é esquemática. Tracejado indica largura desconhecida.'
         : 'O mesmo gráfico do Wi-Fi Analyzer, filtrado pelo intervalo selecionado. Dados disponíveis dos últimos 7 dias.'}</p>{mode === 'current' && ownChannels.length > 0 && <small>{channelLabels(ownChannels).join(' / ')}</small>}</div>
       <div className="wifi-analysis-controls">
         <div className="wifi-analysis-mode-toggle" role="group" aria-label="Período do analisador Wi-Fi">
@@ -676,6 +731,11 @@ function WifiAnalysisView({ sn }: { sn: string }) {
       <label>Até<input type="date" value={rangeEnd} min={minimumDate} max={maximumDate} onChange={event => setRangeEnd(event.target.value)} /></label>
       {!validRange && <span role="alert">A data inicial precisa ser anterior à data final.</span>}
     </div>}
+    <div className="spectrum-key">
+      {mode==='current' && <span><i/>CPE · {own.length} rádio(s) reportado(s)</span>}
+      <span><i/>{nearby.length} vizinha(s) reportada(s)</span>
+      {hasSignal && <span>dBm apenas para sinais medidos</span>}
+    </div>
     {own.length>0 && <div className="wifi-own-labels">{own.map(r=><span key={r.radioIndex}>
       <b>{r.networks?.map(n=>n.ssid).filter(Boolean).join(' / ') || 'CPE'}</b> · {r.primary===null?'Canal em uso':'Primário'} {r.channel} ({frequency(r.channel)} MHz)
       {r.centerChannel && r.centerChannel!==r.channel ? ` · Centro ${frequency(r.centerChannel)} MHz` : ''}
@@ -773,12 +833,12 @@ type Client = {
   active?: boolean | null; rssi?: number | null; recentlyObserved?: boolean; lastSeen?: string }
 function clientDevicePresentation(item: Client): { label: string; Icon: LucideIcon } {
   const identity = [item.hostname, item.vendor].filter(Boolean).join(' ').toLocaleLowerCase()
-  if (/router|gateway|modem|\bont\b|\bonu\b/.test(identity)) return { label: 'Roteador', Icon: Router }
+  if (/router|roteador|gateway|modem|\bont\b|\bonu\b/.test(identity)) return { label: 'Roteador', Icon: Router }
   if (/tablet|ipad/.test(identity)) return { label: 'Tablet', Icon: Tablet }
   if (/iphone/.test(identity)) return { label: 'iPhone', Icon: Smartphone }
-  if (/smartphone|android|galaxy|pixel|celular|phone/.test(identity)) return { label: 'Celular', Icon: Smartphone }
+  if (/television|android.?tv|google.?tv|smart.?tv|fire.?tv|firestick|chromecast|roku|\btv\b/.test(identity)) return { label: 'TV', Icon: Tv }
+  if (/smartphone|android|redmi|moto.?g|galaxy|pixel|celular|phone/.test(identity)) return { label: 'Celular', Icon: Smartphone }
   if (/laptop|notebook|macbook|chromebook/.test(identity)) return { label: 'Notebook', Icon: Laptop }
-  if (/television|smart.?tv|fire.?tv|firestick|chromecast|roku|\btv\b/.test(identity)) return { label: 'TV', Icon: Tv }
   if (/printer|impressora/.test(identity)) return { label: 'Impressora', Icon: Printer }
   if (/camera|câmera|cctv|webcam/.test(identity)) return { label: 'Câmera', Icon: Camera }
   if (/console|playstation|\bps[345]\b|xbox|nintendo|switch/.test(identity)) return { label: 'Console', Icon: Gamepad2 }
@@ -834,10 +894,10 @@ function ClientsView({ data, loading }: {
         const signalDbm = wifi && !item.historical && item.signalRecent !== false && item.active !== false && item.recentlyObserved !== false && validSignal(item.rssi) ? item.rssi : null
         const signalState = signalDbm == null ? 'off' : signalDbm >= -60 ? 'good' : signalDbm >= -70 ? 'regular' : 'weak'
         const signalLabel = signalState === 'good' ? 'Bom' : signalState === 'regular' ? 'Regular' : signalState === 'weak' ? 'Fraco' : item.active === false ? 'Inativo' : wifi ? 'Sem leitura' : '—'
-        const signalPercent = signalDbm == null ? 0 : Math.max(0, Math.min(100, ((signalDbm + 90) / 40) * 100))
+        const signalPercent = signalDbm == null ? 0 : Math.max(0, Math.min(100, ((signalDbm + 100) / 70) * 100))
         const linkType = !wifi ? (/ethernet|cabo/i.test(item.interfaceType || '') ? 'Cabo' : item.interfaceType || 'Não informado') : item.wifiBand === '2g' ? '2,4 GHz' : item.wifiBand === '5g' ? '5 GHz' : 'Wi-Fi'
         return <article className="local-device-card" role="listitem" key={item.mac + index}>
-          <div className="local-device-icon" aria-hidden="true"><Icon size={22} strokeWidth={1.8} /></div>
+          <div className="local-device-icon" data-state={item.historical || item.recentlyObserved===false?'old':item.active==null?'unknown':item.active?'active':'inactive'} title={label+' · '+status}><Icon size={27} strokeWidth={1.8} /></div>
           <div className="local-device-content">
             <header><div><h3 title={item.hostname?.trim() || undefined}>{item.hostname?.trim() || 'Hostname não reportado'}{item.historicalHostname && ' (histórico)'}</h3><span title="Tipo estimado pelo nome e fabricante">{label} · {item.vendor || 'Fabricante desconhecido'}</span></div><span className={`local-device-link ${wifi ? 'wifi' : 'wired'}`}>{wifi ? <Wifi size={13} /> : linkType === 'Cabo' ? <Cable size={13} /> : <Network size={13} />}{linkType}</span></header>
             <div className="local-addresses">
@@ -849,8 +909,10 @@ function ClientsView({ data, loading }: {
               {wifi && (item.downlinkRate != null || item.uplinkRate != null) && <div>Enlace ↓ {item.downlinkRate ?? '—'} {item.downlinkUnit} / ↑ {item.uplinkRate ?? '—'} {item.uplinkUnit}{!item.downlinkUnit && !item.uplinkUnit && ' · unidade não informada'}</div>}
             </div>
             {wifi && <div className={`local-device-wifi-state ${signalState}`} role="img" aria-label={`Sinal Wi-Fi: ${signalLabel}${signalDbm == null ? '' : `, ${signalDbm} dBm`}`} title={signalDbm == null ? (wifi ? 'Sem leitura recente de sinal Wi-Fi' : 'Conectado por cabo') : `${signalLabel}: ${signalDbm} dBm`}>
-              <Thermometer size={16} aria-hidden="true" />
-              <span className="local-device-wifi-track" aria-hidden="true"><i style={{ width: `${signalPercent}%` }} /></span>
+              {signalDbm!=null && <div className="rssi-ruler" aria-hidden="true">
+                <i style={{left:`${signalPercent}%`}}/>
+                <span>−100</span><span>−70</span><span>−60</span><span>−30</span>
+              </div>}
               <strong>{signalLabel}</strong>
               <small>{signalDbm == null ? (wifi ? 'RSSI indisponível' : linkType) : `${signalDbm} dBm`}</small>
             </div>}

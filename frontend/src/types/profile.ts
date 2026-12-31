@@ -7,16 +7,7 @@ export type DashboardWidgetId =
   | 'models'
   | 'inventory' | 'reboots' | 'wifi' | 'groups' | 'geo' | 'firmware';
 
-export type CpeTabId =
-  | 'overview'
-  | 'wifi-analysis'
-  | 'atendimento'
-  | 'cpu'
-  | 'reboots'
-  | 'timeline'
-  | 'clients'
-  | 'configuration'
-  | 'raw-params';
+export type CpeTabId = 'overview' | 'operations' | 'telemetry' | 'wifi-analysis' | 'local-network' | 'neighbors' | 'diagnostic' | 'history' | 'configuration' | 'logins' | 'ids';
 
 export interface ProfilePreferences {
   activeProfile: UserProfileMode;
@@ -29,7 +20,7 @@ export const DEFAULT_PREFERENCES: ProfilePreferences = {
   activeProfile: 'supervisao',
   showRawAdminData: false,
   widgetsOrder: ['inventory','lifecycle','stability','reboots','wifi','models','groups','firmware','quality','geo'],
-  cpeTabsOrder: ['overview', 'wifi-analysis', 'atendimento', 'cpu', 'reboots', 'timeline', 'clients', 'configuration']
+  cpeTabsOrder: ['overview', 'operations', 'telemetry', 'wifi-analysis', 'local-network', 'neighbors', 'diagnostic', 'history', 'configuration', 'logins', 'ids']
 };
 
 export const PROFILE_LABELS: Record<UserProfileMode, { label: string; icon: string; description: string }> = {

@@ -13,11 +13,17 @@ const sessions = new Map();
 const attempts = new Map();
 
 import { getAppUser, updateAppUserPassword } from "./control.mjs";
-import { getUserResourceAcl } from "./control.mjs";
+import { accountGroup, mapPermissions, getAppSetting } from "./control.mjs";
 
 export function revokeSessions(username) {
   for (const [id, session] of sessions) {
-    if (session.username === username) sessions.delete(id);
+    if (session.authSource==='analytics' && session.username === username) sessions.delete(id);
+  }
+}
+
+export function revokeGroupSessions() {
+  for (const [id,s] of sessions) {
+    if (s.authSource==="genieacs" && s.role!=="admin") sessions.delete(id);
   }
 }
 
@@ -162,6 +168,7 @@ export function installAuth(app, { findGenieacsUser } = {}) {
       authenticatedUser = Boolean(user && verifyPassword(password, user));
       if (authenticatedUser) {
         role = user.role;
+        deviceProfile=user.deviceProfile || "atendimento";
         mustChangePassword = Boolean(user.mustChangePassword);
       }
     } else {
@@ -177,12 +184,17 @@ export function installAuth(app, { findGenieacsUser } = {}) {
       }
       authenticatedUser = Boolean(user && verifyGenieacsPassword(password, user));
       if (authenticatedUser) {
-        const roles = Array.isArray(user.roles)
+        const groups = Array.isArray(user.roles)
           ? user.roles.map(value => String(value).trim())
           : String(user.roles || "").split(",").map(value => value.trim());
-        if (roles.includes("admin")) {
+        if (groups.includes("admin")) {
           role = "admin";
           deviceProfile = "gerencia";
+        } else {
+          const allowed=await getAppSetting("genieacs_groups") || [];
+          const matches=[...new Set(groups.filter(g=>["gerente","redes","atendimento"].includes(g)))];
+          if (matches.length===1 && allowed.includes(matches[0]))
+            deviceProfile=matches[0]==="gerente"?"gerencia":matches[0];
         }
       }
     }
@@ -222,22 +234,15 @@ export function installAuth(app, { findGenieacsUser } = {}) {
       return reply.code(401).send({ authenticated: false });
     }
 
-    let deviceProfile = session.deviceProfile || "atendimento";
-    let mapAcl = { canRead: false, canWrite: false };
-    if (session.authSource !== "genieacs") {
-      const [account] = await postgresClient()`SELECT device_profile FROM app_users WHERE username=${session.username} AND active`;
-      deviceProfile = account?.device_profile || "atendimento";
-      mapAcl = session.role === "admin" ? { canRead: true, canWrite: true }
-        : deviceProfile === "atendimento" ? { canRead: false, canWrite: false }
-        : await getUserResourceAcl(session.username, "map");
-    } else if (session.role === "admin") {
-      mapAcl = { canRead: true, canWrite: true };
-    }
+    const deviceProfile=session.authSource==="genieacs" ? session.deviceProfile :
+      (await getAppUser(session.username))?.deviceProfile || "atendimento";
+    const mapAcl=await mapPermissions(session);
 
     return {
       authenticated: true,
       username: session.username,
       role: session.role,
+      group:accountGroup(session.role,deviceProfile),
       authSource: session.authSource || "analytics",
       ...access(session.role === "admin" ? "gerencia" : deviceProfile),
       mapCanRead: mapAcl.canRead,

@@ -5,6 +5,9 @@ COPY backend/vendor ./vendor
 RUN npm ci --omit=dev --no-audit --no-fund
 
 FROM base AS runtime
+RUN apk add --no-cache postgresql18-client=18.7-r1 mongodb-tools=100.14.1-r5 age=1.4.0-r0 \
+ && mkdir -p /backups/postgresql /backups/mongodb \
+ && chown -R node:node /backups && chmod -R 700 /backups
 COPY backend/src ./src
 RUN chmod -R a+rX src vendor package.json
 ENV NODE_ENV=production PORT=3080 HOST=0.0.0.0

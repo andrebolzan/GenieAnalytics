@@ -30,9 +30,11 @@ const httpsOptions = process.env.TLS_ENABLED === "false" ? {} : {
 const app = Fastify({ logger: true, ...httpsOptions });
 
 
-import { installAuth, loggedUsers, revokeSessions } from "./auth.mjs";
+import { registerBackups } from "./backups.mjs";
+import { createConnection } from "node:net";
+import { installAuth, revokeGroupSessions, loggedUsers, revokeSessions } from "./auth.mjs";
 import { getTraffic, recordTraffic, captureCpeSnapshot, closeHistoryStore, compareCpeSnapshot, dnsRetentionDays, cpuSampleIntervalMs, cpuSampleRetentionDays, cpeDiffRetentionDays, deleteSavedReport, getCpeChanges, getCpeCurrentState, getCpeHardwareHistory, getCpeLifecycle, getCpeLifecycleSummary, getCpeListProfile, getCpeLocations, getCpeLocationsForSerials, getCpeLoginHistory, getCpeNeighbors, getCpeReboots, getCpeSnapshots, getCpeStabilitySummary, getCpeTimeline, getCpeWifiChannelHistory, getCpeWifiClients, getCpeWifiSiteSurvey, getCpeWifiSummary, getCpuSamples, historyAvailable, initHistoryStore, listSavedReports, markCpesMissingFromInventory, pingHistoryStore, purgeOldHistoryData, recordCpuSample, sanitizeSnapshotFields, saveCpeListProfile, saveCpeLocation, saveReport } from "./history.mjs";
-import { activateMongoConnection, activeMongoConnection, controlMigrationComplete, createAppUser, deleteMongoConnection, ensureQaAdminProfile, ensureQaAttendanceUser, getAppSetting, getMapAclRows, getMongoConnection, getUserDeviceProfile, getUserResourceAcl, initializeControlStore, insertMongoConnection, listAppUsers, listMongoConnections, resetAppUserPassword, saveAppSetting, saveUserResourceAcl, updateAppUser, updateAppUserPassword, updateMongoConnection } from "./control.mjs";
+import { mapPermissions, groupFields, accountGroup, activateMongoConnection, activeMongoConnection, controlMigrationComplete, createAppUser, deleteMongoConnection, ensureQaAdminProfile, ensureQaAttendanceUser, getAppSetting, getMapAclRows, getMongoConnection, getUserDeviceProfile, getUserResourceAcl, initializeControlStore, insertMongoConnection, listAppUsers, listMongoConnections, resetAppUserPassword, saveAppSetting, saveUserResourceAcl, updateAppUser, updateAppUserPassword, updateMongoConnection } from "./control.mjs";
 
 const PORT = Number(process.env.PORT || 3080);
 const HOST = process.env.HOST || "0.0.0.0";
@@ -67,6 +69,7 @@ const client = new MongoClient(URI, {
   appName: "genieacs-analytics"
 });
 let activeOperationalClient = client;
+let activeUri = URI;
 
 let database;
 let primarySource = true;
@@ -121,15 +124,14 @@ async function requestDeviceProfile(request) {
 
 async function mapReadAccess(request, reply) {
   if (request.analyticsSession?.role === "admin") return;
-  if (await requestDeviceProfile(request) === "atendimento") return reply.code(403).send({ error: "O perfil Atendimento não tem acesso ao mapa." });
-  const acl = await getUserResourceAcl(request.analyticsSession.username, "map");
+  const acl = await mapPermissions(request.analyticsSession);
   if (!acl.canRead) return reply.code(403).send({ error: "Seu perfil não tem permissão para consultar o mapa." });
 }
 
 async function mapWriteAccess(request, reply) {
   if (request.analyticsSession?.role === "admin") return;
   if (await requestDeviceProfile(request) === "atendimento") return reply.code(403).send({ error: "O perfil Atendimento não pode editar localizações." });
-  const acl = await getUserResourceAcl(request.analyticsSession.username, "map");
+  const acl = await mapPermissions(request.analyticsSession);
   if (!acl.canWrite) return reply.code(403).send({ error: "Seu perfil não tem permissão para editar localizações." });
 }
 
@@ -177,7 +179,7 @@ async function activeFilter(){
 }
 
 registerDeviceArchive(app,{
-  sql:postgresClient,adminOnly,db:()=>database,withLock:withInventoryLock,
+  sql:postgresClient,adminOnly,db:()=>database,withLock:withInventoryLock,mapPermissions,
   async inventoryRow(sn){
     const collection=database.collection('devices')
     const docs=await collection.find({'_deviceId._SerialNumber':sn},{projection:inventoryListConfig.devices.projection,maxTimeMS:15000}).limit(2).toArray()
@@ -189,26 +191,31 @@ registerDeviceArchive(app,{
 
 
 app.get("/analytics/api/admin/users", { preHandler: adminOnly }, async () => {
-  return await listAppUsers();
+  return (await listAppUsers()).map(user=>({...user,group:accountGroup(user.role,user.deviceProfile)}));
 });
 
 app.post("/analytics/api/admin/users", { preHandler: adminOnly }, async (request, reply) => {
   const username = String(request.body?.username || "").trim().toLowerCase();
   const password = String(request.body?.password || "");
-  const role = request.body?.role === "admin" ? "admin" : "viewer";
+  const fields=groupFields(request.body?.group ?? (request.body?.role==="admin" ? "admin" : "atendimento"));
+  if (!fields) return reply.code(400).send({error:"Grupo inválido."});
   if (!/^[a-z0-9_-]{3,40}$/.test(username) || password.length < 8 || password.length > 256) return reply.code(400).send({ error: "Informe usuário válido e senha provisória com pelo menos 8 caracteres." });
-  const created = await createAppUser({ username, ...passwordFields(password), role, createdBy: request.analyticsSession.username });
+  const created = await createAppUser({ username, ...passwordFields(password), ...fields, createdBy: request.analyticsSession.username });
   if (!created) return reply.code(409).send({ error: "Este usuário já existe." });
   return reply.code(201).send({ created: true, username });
 });
 
 app.patch("/analytics/api/admin/users/:username", { preHandler: adminOnly }, async (request, reply) => {
   const username = String(request.params.username).toLowerCase();
-  const active = request.body?.active === undefined ? undefined : Boolean(request.body.active);
-  const role = request.body?.role === "admin" || request.body?.role === "viewer" ? request.body.role : undefined;
-  const updated = await updateAppUser(username, { active, role }, request.analyticsSession.username);
+  const {active,role,group}=request.body || {};
+  if ((active!==undefined && typeof active!=="boolean") ||
+      (role!==undefined && !["admin","viewer"].includes(role)) ||
+      (group!==undefined && (!groupFields(group) || role!==undefined)) ||
+      (active===undefined && role===undefined && group===undefined)) return reply.code(400).send({error:"Grupo ou estado inválido."});
+  const fields=group!==undefined ? groupFields(group) : {role};
+  const updated=await updateAppUser(username,{active,...fields},request.analyticsSession.username);
+  if (updated.lastAdmin) return reply.code(400).send({error:"Mantenha ao menos um administrador ativo."});
   if (!updated.found) return reply.code(404).send({ error: "Usuário não encontrado." });
-  if (updated.lastAdmin) return reply.code(400).send({ error: "Não é permitido desativar ou rebaixar o último administrador ativo." });
   if (!updated.active || updated.revoked) revokeSessions(username);
   return { updated: true };
 });
@@ -223,19 +230,64 @@ app.post("/analytics/api/admin/users/:username/reset-password", { preHandler: ad
   return { reset: true, mustChangePassword: true };
 });
 
-app.get("/analytics/api/admin/acl/map", { preHandler: adminOnly }, async () => ({ users: await getMapAclRows() }));
+app.get("/analytics/api/admin/groups",{preHandler:adminOnly},async()=>({external:await getAppSetting("genieacs_groups") || []}));
+app.put("/analytics/api/admin/groups",{preHandler:adminOnly},async(req,reply)=>{
+  const {external,confirm}=req.body||{};
+  if (confirm!==true || !Array.isArray(external) || external.some(g=>!["redes","gerente"].includes(g)))
+    return reply.code(400).send({error:"Confirme os grupos do GenieACS."});
+  await saveAppSetting("genieacs_groups",[...new Set(external)],req.analyticsSession.username);
+  revokeGroupSessions();
+  return {saved:true};
+});
+app.get("/analytics/api/admin/acl/map", { preHandler: adminOnly }, async () => ({
+  users:await getMapAclRows(),
+  groups:await Promise.all(["redes","gerente"].map(async group=>({group,...await getUserResourceAcl("@group:"+group,"map")})))
+}));
+app.put("/analytics/api/admin/acl/map/groups/:group",{preHandler:adminOnly},async(req,reply)=>{
+  const {group}=req.params;
+  const {canRead,canWrite,confirm}=req.body||{};
+  if (!["redes","gerente"].includes(group) || typeof canRead!=="boolean" || typeof canWrite!=="boolean" ||
+      confirm!==true || (canWrite && !canRead)) return reply.code(400).send({error:"Confirme o grupo e as permissões do mapa."});
+  await saveUserResourceAcl("@group:"+group,"map",{canRead,canWrite},req.analyticsSession.username);
+  return {saved:true};
+});
 
 app.put("/analytics/api/admin/acl/map/:username", { preHandler: adminOnly }, async (request, reply) => {
   const username = String(request.params.username || "").trim().toLowerCase();
   if (!/^[a-z0-9_-]{3,40}$/.test(username)) return reply.code(400).send({ error: "Usuário inválido." });
+  if (request.body?.inherit!==true && (typeof request.body?.canRead!=="boolean" || typeof request.body?.canWrite!=="boolean"))
+    return reply.code(400).send({error:"Permissões inválidas."});
   const canWrite = Boolean(request.body?.canWrite);
   const canRead = canWrite || Boolean(request.body?.canRead);
   const target = (await listAppUsers()).find(user => user.username === username);
   if (!target) return reply.code(404).send({ error: "Usuário não encontrado." });
   if (target.role === "admin") return reply.code(400).send({ error: "Administradores já têm acesso completo ao mapa." });
+  if (request.body?.inherit===true) {
+    await postgresClient()`DELETE FROM app_acl WHERE username=${username} AND resource='map'`;
+    return {inherited:true};
+  }
+  if (target.deviceProfile==="atendimento" && canRead) return reply.code(400).send({error:"Atendimento não tem acesso ao mapa."});
   await saveUserResourceAcl(username, "map", { canRead, canWrite }, request.analyticsSession.username);
   return { username, canRead, canWrite };
 });
+
+const geniePorts = {CWMP:7547,NBI:7557,FS:7567,UI:3000};
+async function monitorGenie(name) {
+  const service={id:"genieacs-"+name.toLowerCase(),name:"GenieACS · "+name,group:"GenieACS"};
+  const port=Number(process.env[`GENIEACS_${name}_PORT`] || geniePorts[name]);
+  if (APP_MODE!=="production" || !Number.isInteger(port) || port<1 || port>65535)
+    return {...service,status:"not-monitored",detail:"Sonda local desativada ou porta inválida."};
+  return new Promise(resolve=>{
+    const socket=createConnection({host:"127.0.0.1",port});
+    const end=up=>{
+      socket.destroy();
+      resolve({...service,status:up?"up":"down",detail:`TCP local ${port} · ${up?"aceitou conexão":"sem resposta"}.`});
+    };
+    socket.setTimeout(1500,()=>end(false));
+    socket.once("connect",()=>end(true));
+    socket.once("error",()=>end(false));
+  });
+}
 
 app.get("/analytics/api/admin/services", { preHandler: adminOnly }, async (request) => {
   const [mongoState, postgresState] = await Promise.all([
@@ -266,7 +318,7 @@ app.get("/analytics/api/admin/services", { preHandler: adminOnly }, async (reque
       { id: "postgresql", name: "PostgreSQL", group: "Banco de dados", ...postgresState },
       { id: "genieacs-mongodb", name: "MongoDB · GenieACS", group: "Banco de dados", ...mongoState },
       { id: "nginx-proxy", name: "Nginx · proxy web", group: "Plataforma", status: "not-monitored", detail: "A interface web está carregada, mas esta instalação não fornece uma sonda separada para o processo Nginx." },
-      { id: "genieacs-daemons", name: "Serviços GenieACS · CWMP / NBI / FS", group: "Serviços externos", status: "not-monitored", detail: "A aplicação valida o banco MongoDB, mas não tem endpoint configurado para medir os processos GenieACS." },
+      ...await Promise.all(Object.keys(geniePorts).map(monitorGenie)),
       { id: "docker-engine", name: "Docker Engine", group: "Plataforma", status: "not-monitored", detail: "O container não tem acesso ao socket ou a uma API de monitoramento do Docker." }
     ]
   };
@@ -286,7 +338,7 @@ app.get("/analytics/api/system-metrics", async () => {
 });
 
 app.get("/analytics/api/admin/about", { preHandler: adminOnly }, async () => ({
-  application: "GenieACS Analytics", version: "0.21.0-rc.8", startedAt: new Date(startedAt).toISOString(),
+  application: "GenieACS Analytics", version: "0.21.0-rc.9", startedAt: new Date(startedAt).toISOString(),
   nodeVersion: process.version, activeDatabase: database.databaseName, runtimeMode: APP_MODE,
   historyStore: "PostgreSQL",
   accessMode: "read-only queries"
@@ -304,27 +356,8 @@ async function applicationSettings() {
     timezone:settings?.timezone || "America/Sao_Paulo"};
 }
 
-// Planning only. No credentials, filesystem access, process execution or job scheduling.
-const engines=["postgresql","mongodb"];
-app.get("/analytics/api/admin/backups",{preHandler:adminOnly},async ()=>{
-  const saved=await getAppSetting("backup_policies");
-  return {timezone:(await applicationSettings()).timezone,policies:saved || Object.fromEntries(engines.map(k=>[k,
-    {frequency:"disabled",time:"",directory:"",retentionDays:30}]))};
-});
-app.put("/analytics/api/admin/backups",{preHandler:adminOnly},async (req,reply)=>{
-  const policies={};
-  for (const engine of engines) {
-    const {frequency,time,directory,retentionDays}=req.body?.policies?.[engine] || {};
-    if (!["disabled","daily","weekly"].includes(frequency) || typeof time!=="string" || typeof directory!=="string"
-      || ((time || frequency!=="disabled") && !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time))
-      || ((directory || frequency!=="disabled") && (!/^\/[a-zA-Z0-9_-][a-zA-Z0-9_./-]{0,239}$/.test(directory) || directory.split("/").includes("..")))
-      || !Number.isInteger(retentionDays) || retentionDays<1 || retentionDays>3650)
-      return reply.code(400).send({error:"Confira a periodicidade, hora, caminho absoluto e retenção de "+engine+"."});
-    policies[engine]={frequency,time,directory,retentionDays};
-  }
-  await saveAppSetting("backup_policies",policies,req.analyticsSession.username);
-  return {policies};
-});
+registerBackups(app,{adminOnly,settings:applicationSettings,mode:APP_MODE,
+  mongo:()=>({database:database.databaseName,uri:activeUri})});
 
 app.get("/analytics/api/admin/settings", { preHandler: adminOnly }, applicationSettings);
 
@@ -371,7 +404,7 @@ app.get("/analytics/api/dashboard", { preHandler:technicalProfileOnly }, async (
   const { dimension="manufacturer", selection="" } = request.query;
   if (!dimensions.includes(dimension) || typeof selection!=="string" || selection.length>600)
     return reply.code(400).send({error:"Agrupamento inválido."});
-  const geo = request.analyticsSession.role==="admin" || (await getUserResourceAcl(request.analyticsSession.username,"map")).canRead;
+  const geo = (await mapPermissions(request.analyticsSession)).canRead;
   const interval = cpuSampleIntervalMs();
   const [rows,metrics,rec] = await Promise.all([classifiedFleet(),readSamples(postgresClient(),interval,geo),getAppSetting("firmware_recommendations")]);
   const matrix = firmwareMatrix(rows,rec || []);
@@ -477,6 +510,7 @@ app.post("/analytics/api/admin/connections/:id/activate", { preHandler: adminOnl
   await activateMongoConnection(id);
   const previousClient = activeOperationalClient;
   activeOperationalClient = nextClient;
+  activeUri=uri;
   database = nextClient.db(item.database_name);
   primarySource = uri === URI && item.database_name === OPERATIONAL_DATABASE;
   if (previousClient && previousClient !== client) await previousClient.close().catch(() => {});
@@ -1399,8 +1433,18 @@ app.post("/analytics/api/cpes/:id/location", { preHandler: mapWriteAccess }, asy
   }
 });
 
-const CPE_LIST_COLUMNS = ["online", "rxDbm", "wifiScore", "name", "manufacturer", "model", "firmware", "hardware", "mac", "login", "wanIp", "lastInform", "tags", "locality"];
+const CPE_LIST_COLUMNS = ["brand","commercialModel","platform","groups","labels","life","approval","online", "rxDbm", "wifiScore", "name", "manufacturer", "model", "firmware", "hardware", "mac", "login", "wanIp", "lastInform", "tags", "locality"];
 const DEFAULT_CPE_LIST_COLUMNS = ["online", "login", "name", "manufacturer", "model", "tags", "locality", "firmware", "rxDbm", "wifiScore", "lastInform"];
+
+const cpeTabs=["overview","operations","telemetry","wifi-analysis","local-network","neighbors","diagnostic","history","configuration","logins","ids"];
+const tabsKey = session=>session.authSource==="genieacs" ? "genieacsTabs" : "tabs";
+app.put("/analytics/api/profile/cpe-tabs",async(req,reply)=>{
+  const order=req.body?.order;
+  if (!Array.isArray(order) || order.length>cpeTabs.length || new Set(order).size!==order.length ||
+      order.some(id=>!cpeTabs.includes(id))) return reply.code(400).send({error:"Ordem de abas inválida."});
+  await saveCpeListProfile(req.analyticsSession.username,{[tabsKey(req.analyticsSession)]:order});
+  return {saved:true};
+});
 
 app.get("/analytics/api/profile/cpe-list", async (request, reply) => {
   try {
@@ -1408,7 +1452,7 @@ app.get("/analytics/api/profile/cpe-list", async (request, reply) => {
     const columns = preferences?.columns
       ? preferences.version === 2 ? preferences.columns : [...new Set([...preferences.columns, "login", "wanIp"])]
       : DEFAULT_CPE_LIST_COLUMNS;
-    return { columns, opticalEnabled };
+    return { columns, opticalEnabled, tabs:preferences?.[tabsKey(request.analyticsSession)] || [] };
   } catch (error) {
     request.log.error(error);
     return reply.code(503).send({ error: "Não foi possível carregar as colunas do perfil." });
@@ -1496,6 +1540,21 @@ app.get("/analytics/api/atendimento/cpes", { preHandler: attendanceSearchOnly },
   }
 });
 
+app.get("/analytics/api/virtual-parameters/:id",{preHandler:technicalProfileOnly},async(req,reply)=>{
+  const session=req.analyticsSession;
+  if (session.role!=="admin" && await requestDeviceProfile(req)!=="redes")
+    return reply.code(403).send({error:"O código está disponível apenas para Administração e Redes."});
+  const id=req.params.id;
+  if (!id || id.length>256) return reply.code(400).send({error:"Identificador inválido."});
+  const doc=await database.collection("virtualParameters").findOne({_id:id},{projection:{_id:1,script:1},maxTimeMS:5000});
+  if (!doc) return reply.code(404).send({error:"Parâmetro não encontrado."});
+  reply.header("Cache-Control","no-store");
+  const script=typeof doc.script==="string"?doc.script:"";
+  const sensitive=/password|passwd|senha|credential|secret|token|authorization|api[_-]?key|private.key|passphrase|pre.?shared|https?:\/\/[^/\s]+@/i;
+  return {id,script:script.slice(0,128000).split(/\r?\n/).map(line=>sensitive.test(line)?"// Linha sensível ocultada":line).join("\n"),
+    truncated:script.length>128000};
+});
+
 app.get("/analytics/api/inventory/:kind", { preHandler: technicalProfileOnly }, async (request, reply) => {
   const kind = String(request.params.kind || "");
   if (["tasks","faults"].includes(kind)) return reply.code(403).send({ error: "Lista restrita." });
@@ -1537,7 +1596,7 @@ app.get("/analytics/api/inventory/:kind", { preHandler: technicalProfileOnly }, 
       const metrics = await inventoryMetrics(collection, documents, INVENTORY_RADIOS, safeCpeDetails, CPE_ONLINE_MINUTES);
       const classify=classifier(await readCatalog(postgresClient()));
       const items = documents.map((document, index) => ({ ...inventoryListRow(kind, document), ...classify(identity(document)), ...metrics[index] }));
-      const locations = historyAvailable() ? await getCpeLocationsForSerials(items.map(item => item.serial)) : [];
+      const locations = historyAvailable() && (await mapPermissions(request.analyticsSession)).canRead ? await getCpeLocationsForSerials(items.map(item => item.serial)) : [];
       const locationBySn = new Map(locations.map(location => [location.sn, location]));
       const enrichedItems = items.map(item => {
         const location = locationBySn.get(item.serial);
@@ -1863,6 +1922,7 @@ try {
       await selectedClient.connect();
       await selectedClient.db(selected.database_name).command({ ping: 1 });
       activeOperationalClient = selectedClient;
+      activeUri=selectedUri;
       database = selectedClient.db(selected.database_name);
       primarySource = selectedUri === URI && selected.database_name === OPERATIONAL_DATABASE;
     } catch (error) {

@@ -6,7 +6,7 @@ A saúde, a tentativa de login, a consulta de sessão e o logout não exigem ses
 
 ## Permissões
 
-- Administração controla usuários, conexões, firmware, importação e serviços. `GET admin/services` mede PostgreSQL e MongoDB. Serviços sem sonda aparecem como não monitorados.
+- Administração controla usuários, conexões, firmware, importação e serviços. `GET admin/services` mede PostgreSQL, MongoDB e, em produção, a disponibilidade TCP local de CWMP, NBI, FS e UI. Serviços sem sonda aparecem como não monitorados.
 - Atendimento usa a pesquisa restrita. Redes e Gerência podem consultar IDs e arquivar. O mapa exige ACL de leitura ou escrita. Administradores têm acesso completo ao mapa e ao arquivo.
 - `POST cpes/:id/actions/:action` aceita `summon` e `reboot`. Exige PRD, NBI configurada, administrador ou perfil Redes e CPE ativa com SN único. Gerência sem administração e Atendimento ficam bloqueados.
 - `:id` na ficha é o SN codificado na URL. `history` reúne trocas de login, `timeline` agrega eventos e `traffic` retorna amostras e deltas por interface usados também no arquivo.
@@ -52,7 +52,11 @@ Gerência e Redes podem consultar o painel, o catálogo e as sessões. A ediçã
 - `GET equipment-catalog?search=SN` retorna a revisão, modelos, grupos, tags, exceções, identificações observadas e até 50 equipamentos por busca de serial. `GET equipment-catalog/history?before=REV` retorna até 50 alterações anteriores, com autor, hora e valores. Não há rota para alterar o histórico.
 - `POST equipment-catalog/preview` recebe `kind` (`models`, `groups`, `labels` ou `overrides`), `revision`, `id`, `value` e `remove`. O ID de uma exceção é o serial. Use um identificador local único nos demais cadastros. Cada regra de `value.rules` aceita `manufacturer`, `productClass`, `oui`, `modelName`, `hardware` e `evidence`. Consulte `affected`, `breakdown` e `conflicts`. Reenvie o mesmo corpo por `PUT equipment-catalog` com `confirm: true` e o `token` da prévia. Divergências exigem nova prévia.
 - `GET sessions` retorna usuário, fonte, perfil, quantidade de sessões, início e última requisição. O relógio de atividade inclui atualização automática da página.
-- `GET admin/backups` retorna `timezone` e `policies`. `PUT admin/backups` recebe as políticas `postgresql` e `mongodb`, cada uma com `frequency` (`disabled`, `daily` ou `weekly` aos domingos), `time` no formato HH:mm, `directory` absoluto e `retentionDays` de 1 a 3650. Não forneça credenciais. O cadastro não aciona tarefas.
+- `GET admin/backups` retorna `timezone`, `policies`, `available` e `results`. `PUT admin/backups` recebe `policies` para `postgresql` e `mongodb`. Campos por banco incluem `frequency` (`disabled`, `daily` ou `weekly` aos domingos), `time` em HH:mm, `directory` em `/backups`, `retentionDays` de 1 a 3650, `recipient` (chave pública age) e `armed`. Ativação exige `confirm: true` no corpo e chave válida. QA bloqueia a ativação e a execução.
+- `GET admin/backups/files?directory=/backups` lista diretórios e arquivos sem seguir links. `POST admin/backups/:engine/run` exige `confirm` igual ao banco e retorna 202 após registrar o início. Consulte `results` para distinguir conclusão, interrupção, falha ou erro de retenção.
+- `POST admin/users` e `PATCH admin/users/:username` aceitam `group` entre `admin`, `redes`, `gerente` e `atendimento`. `GET/PUT admin/groups` gerencia o vetor `external` de vínculos opcionais para redes e gerente com `confirm: true`. O grupo efetivo consta em `auth/session`.
+- `PUT admin/acl/map/groups/:group` requer `canRead`, `canWrite` e `confirm: true`. `PUT admin/acl/map/:username` aceita exceção local ou `inherit: true`. Atendimento continua sem mapa.
+- `PUT profile/cpe-tabs` grava `order` com IDs únicos. `GET profile/cpe-list` inclui `tabs`. `GET virtual-parameters/:id` devolve o código somente para Redes e administração, com limite de 128 mil caracteres e ocultação de linhas com indícios de credenciais.
 - `PUT admin/firmware-recommendations` recebe `recommendations` com `manufacturer`, `model`, `hardware` e `version`. O relatório de conformidade inclui `evaluated` por revisão.
 
 ## Rotas
@@ -61,8 +65,13 @@ Gerência e Redes podem consultar o painel, o catálogo e as sessões. A ediçã
 |---|---|---|
 | GET | `dashboard` | `server.mjs` |
 | GET | `sessions` | `auth.mjs` e `server.mjs` |
-| GET | `admin/backups` | `server.mjs` |
-| PUT | `admin/backups` | `server.mjs` |
+| GET, PUT | `admin/backups` | `backups.mjs` |
+| GET | `admin/backups/files` | `backups.mjs` |
+| POST | `admin/backups/:engine/run` | `backups.mjs` |
+| GET, PUT | `admin/groups` | `server.mjs` |
+| PUT | `admin/acl/map/groups/:group` | `server.mjs` |
+| PUT | `profile/cpe-tabs` | `server.mjs` |
+| GET | `virtual-parameters/:id` | `server.mjs` |
 | GET | `equipment-catalog` | `equipment-catalog.mjs` |
 | PUT | `equipment-catalog` | `equipment-catalog.mjs` |
 | POST | `equipment-catalog/preview` | `equipment-catalog.mjs` |

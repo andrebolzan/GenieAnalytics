@@ -26,6 +26,8 @@ services:
   analytics:
     image: ${GA_BACKEND_IMAGE:?Use install.sh}
     network_mode: host
+    volumes:
+      - backup_data:/backups
     environment:
       APP_MODE: production
       IXC_URL: ${IXC_URL:-}
@@ -52,6 +54,10 @@ services:
       MONGODB_DATABASE_2: ${MONGODB_DATABASE_2:-}
       ANALYTICS_CONFIG_KEY: ${ANALYTICS_CONFIG_KEY}
       ANALYTICS_INITIAL_ADMIN_PASSWORD: ${ANALYTICS_INITIAL_ADMIN_PASSWORD:-}
+      GENIEACS_CWMP_PORT: ${GENIEACS_CWMP_PORT:-7547}
+      GENIEACS_NBI_PORT: ${GENIEACS_NBI_PORT:-7557}
+      GENIEACS_FS_PORT: ${GENIEACS_FS_PORT:-7567}
+      GENIEACS_UI_PORT: ${GENIEACS_UI_PORT:-3000}
       GENIEACS_NBI_URL: ${GENIEACS_NBI_URL:-http://127.0.0.1:7557}
     depends_on:
       history-db:
@@ -101,6 +107,7 @@ services:
     restart: unless-stopped
 
 volumes:
+  backup_data:
   history_data:
     external: true
     name: ${HISTORY_VOLUME_NAME:-genieanalytics-production_history_data}

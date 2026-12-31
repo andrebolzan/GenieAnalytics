@@ -64,6 +64,10 @@ test('Rede local mostra sinal recente somente nos clientes Wi-Fi', async () => {
   assert.doesNotMatch(render({ recentlyObserved: false }), /-66 dBm/)
   assert.doesNotMatch(render({ active: false }), /-66 dBm/)
   assert.match(render({}), /-66 dBm/)
+  assert.match(render({hostname:'Android-TV'}), /lucide-tv/)
+  assert.match(render({rssi:-65}), /rssi-ruler.*left:50%/)
+  for (const sample of [{active:false},{historical:true},{signalRecent:false},{rssi:null},{wifi:false}])
+    assert.doesNotMatch(render(sample), /rssi-ruler/)
 })
 
 test('Vizinhos mantém a última leitura por BSSID e ordena por nome, data e sinal', async () => {

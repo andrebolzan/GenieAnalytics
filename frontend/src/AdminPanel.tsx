@@ -2,7 +2,13 @@ import { useEffect, useState } from 'react'
 import { X, Users, Database, Settings, Info, MapPinned, Cpu, Activity, ArrowRight, CircleCheck, CircleHelp, CircleX, RefreshCw } from 'lucide-react'
 
 type Tab = 'backups' | 'users' | 'connections' | 'settings' | 'about' | 'acl' | 'firmware' | 'services'
-type UserRow = { deviceProfile?:string; username: string; role: string; active: boolean; mustChangePassword?: boolean; createdAt?: string }
+const groups = {admin:'Administrador',redes:'Redes',gerente:'Gerente',atendimento:'Atendimento'}
+type Group = keyof typeof groups
+type Policy = {frequency:string; time:string; directory:string; retentionDays:number; recipient?:string; armed?:boolean}
+type BackupState = { timezone:string; available:boolean; policies:Record<string,Policy>; results:Record<string,{state:string;startedAt:string;name?:string}|null> }
+type Folder = {directory:string;parent?:string;folders:string[];files:{name:string;bytes:number;modified:string}[]}
+type Permissions = {canRead:boolean;canWrite:boolean}
+type UserRow = { group:Group; deviceProfile?:string; username: string; role: string; active: boolean; mustChangePassword?: boolean; createdAt?: string }
 type Connection = { id: string; name: string; database: string; active: boolean; source: string }
 type FirmwareModel = { hardware: string; manufacturer: string; model: string; devices: number; versions: { firmware: string; devices: number }[]; recommendedFirmware: string; compliantDevices: number }
 type ServiceStatus = 'up' | 'down' | 'not-monitored'
@@ -25,13 +31,24 @@ export default function AdminPanel({ onClose, initialTab = 'users' }: { onClose:
   const [firmwareModels, setFirmwareModels] = useState<FirmwareModel[]>([])
   const [serviceReport, setServiceReport] = useState<ServiceReport | null>(null)
   const [serviceLoading, setServiceLoading] = useState(false)
-  const [aclUsers, setAclUsers] = useState<{ username: string; role: string; active: boolean; canRead: boolean; canWrite: boolean }[]>([])
+  const [aclUsers,setAclUsers]=useState<(UserRow & Permissions & {inherited:boolean})[]>([])
+  const [aclGroups,setAclGroups]=useState<(Permissions & {group:Group})[]>([])
   const [about, setAbout] = useState<Record<string, any> | null>(null)
-  const [backups,setBackups]=useState<{timezone:string;policies:Record<string,{frequency:string;time:string;directory:string;retentionDays:number}>}|null>(null)
+  const [backups,setBackups]=useState<BackupState|null>(null)
+  const [browser,setBrowser]=useState<{engine:string;folder:Folder}|null>(null)
+  const [edited,setEdited]=useState(false)
+  async function browse(engine:string,directory:string) {
+    setError('')
+    try {setBrowser({engine,folder:await api('backups/files?'+new URLSearchParams({directory}))})}
+    catch {setError('Não foi possível abrir o diretório autorizado.')}
+  }
   const [settings, setSettings] = useState({ opticalEnabled: false, siteName: 'GenieACS Analytics', refreshSeconds: 60, timezone: 'America/Sao_Paulo' })
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
-  const [role, setRole] = useState('viewer')
+  const [group,setGroup]=useState<Group>('atendimento')
+  const [external,setExternal]=useState<string[]>([])
+  const [reset,setReset]=useState('')
+  const [temporary,setTemporary]=useState('')
   const [name, setName] = useState('')
   const [database, setDatabase] = useState('genieacs')
   const [uri, setUri] = useState('')
@@ -43,12 +60,12 @@ export default function AdminPanel({ onClose, initialTab = 'users' }: { onClose:
   async function refresh() {
     setError('')
     try {
-      if (tab === 'users') setUsers(await api('users'))
+      if (tab === 'users') {setUsers(await api('users'));setExternal((await api('groups')).external)}
       if (tab === 'connections') setConnections((await api('connections')).connections || [])
       if (tab === 'about') setAbout(await api('about'))
-      if (tab === 'backups') setBackups(await api('backups'))
+      if (tab === 'backups') {setBackups(await api('backups'));setEdited(false)}
       if (tab === 'settings') setSettings(await api('settings'))
-      if (tab === 'acl') setAclUsers((await api('acl/map')).users || [])
+      if (tab === 'acl') {const acl=await api('acl/map');setAclUsers(acl.users);setAclGroups(acl.groups)}
       if (tab === 'firmware') setFirmwareModels((await api('firmware-recommendations')).models || [])
       if (tab === 'services') {
         setServiceLoading(true)
@@ -73,10 +90,23 @@ export default function AdminPanel({ onClose, initialTab = 'users' }: { onClose:
     finally { setBusy(false) }
   }
 
+  function patchUser(user:UserRow,patch:object) {
+    if (confirm(`Confirmar alteração de ${user.username}? A sessão poderá ser encerrada.`))
+      void run(()=>api('users/'+user.username,{method:'PATCH',body:JSON.stringify(patch)}),'Usuário atualizado.')
+  }
+  function changeMap(path:string,value:string) {
+    if (!confirm('Confirmar a alteração de acesso ao mapa?')) return
+    const grant=value==='inherit'?{inherit:true}:{canRead:value!=='none',canWrite:value==='write',confirm:true}
+    void run(()=>api('acl/map/'+path,{method:'PUT',body:JSON.stringify(grant)}),'Acesso ao mapa atualizado.')
+  }
+  const permission=(row:Permissions)=>row.canWrite?'write':row.canRead?'read':'none'
+  const levels=<><option value="none">Sem acesso</option><option value="read">Consulta</option><option value="write">Consulta e edição</option></>
+  const groupOptions=Object.entries(groups).map(([key,name])=><option key={key} value={key}>{name}</option>)
+
   async function createUser(event: React.FormEvent) {
     event.preventDefault()
-    await run(() => api('users', { method: 'POST', body: JSON.stringify({ username, password, role }) }), 'Usuário criado. A troca de senha será exigida no primeiro acesso.')
-    setUsername(''); setPassword('')
+    await run(() => api('users', { method: 'POST', body: JSON.stringify({ username, password, group }) }), 'Usuário criado. A troca de senha será exigida no primeiro acesso.')
+    setUsername(''); setPassword(''); setGroup('atendimento')
   }
 
   async function saveConnection(event: React.FormEvent) {
@@ -125,42 +155,91 @@ export default function AdminPanel({ onClose, initialTab = 'users' }: { onClose:
           <div className="service-list">
             {serviceReport?.services.filter(service => service.group !== 'Banco de dados').map(service => <ServiceRow key={service.id} service={service} />) || <div className="service-loading">Consultando os serviços…</div>}
           </div>
-          <p className="service-monitor-note">“Não monitorado” significa que esta instalação ainda não fornece um endpoint ou agente para verificar esse processo. A conexão com o MongoDB confirma o banco do GenieACS, não os processos CWMP, NBI ou FS.</p>
+          <p className="service-monitor-note">Para CWMP, NBI, FS e UI, a sonda verifica se a porta TCP aceita conexões. A resposta funcional de cada serviço exige validação própria.</p>
         </>}
         {tab === 'users' && <>
-          <form className="admin-form-row" onSubmit={createUser}><label>Usuário<input required minLength={3} value={username} onChange={e => setUsername(e.target.value)} /></label><label>Senha provisória<input required minLength={8} type="password" value={password} onChange={e => setPassword(e.target.value)} /></label><label>Perfil<select value={role} onChange={e => setRole(e.target.value)}><option value="viewer">Consulta</option><option value="admin">Administrador</option></select></label><button disabled={busy}>Criar usuário</button></form>
-          <div className="admin-table-wrap"><table><thead><tr><th>Usuário</th><th>Perfil</th><th>Dispositivos</th><th>Estado</th><th>Acesso</th><th>Ações</th></tr></thead><tbody>{users.map(user => <tr key={user.username}><td>{user.username}</td><td>{user.role}</td><td><select aria-label={`Acesso a dispositivos de ${user.username}`} disabled={busy||!user.deviceProfile} value={user.deviceProfile||'atendimento'} onChange={e=>{const profile=e.target.value;void run(()=>api(`users/${user.username}/device-profile`,{method:'PUT',body:JSON.stringify({profile})}),'Perfil de dispositivos atualizado.')}}><option value="atendimento">Atendimento</option><option value="redes">Redes</option><option value="gerencia">Gerência</option></select></td><td>{user.active ? 'Ativo' : 'Desativado'}</td><td>{user.mustChangePassword ? 'Troca pendente' : 'Normal'}</td><td><button onClick={() => void run(() => api(`users/${user.username}`, { method: 'PATCH', body: JSON.stringify({ active: !user.active }) }), 'Estado atualizado.')}>{user.active ? 'Desativar' : 'Ativar'}</button><button onClick={() => { const temp = window.prompt(`Senha provisória para ${user.username} (mínimo 8 caracteres):`); if (temp) void run(() => api(`users/${user.username}/reset-password`, { method: 'POST', body: JSON.stringify({ password: temp }) }), 'Senha redefinida; troca obrigatória no próximo acesso.') }}>Redefinir senha</button></td></tr>)}</tbody></table></div>
+          <form className="admin-form-row" onSubmit={createUser}><label>Usuário<input required minLength={3} value={username} onChange={e => setUsername(e.target.value)} /></label><label>Senha provisória<input required minLength={8} type="password" value={password} onChange={e => setPassword(e.target.value)} /></label><label>Grupo<select value={group} onChange={e=>setGroup(e.target.value as Group)}>{groupOptions}</select></label><button disabled={busy}>Criar usuário</button></form>
+          <div className="admin-table-wrap"><table><thead><tr><th>Usuário</th><th>Grupo</th><th>Estado</th><th>Acesso</th><th>Ações</th></tr></thead>
+            <tbody>{users.map(user=><tr key={user.username}><td>{user.username}</td>
+              <td><select aria-label={'Grupo de '+user.username} disabled={busy} value={user.group} onChange={e=>patchUser(user,{group:e.target.value})}>{groupOptions}</select></td>
+              <td>{user.active?'Ativo':'Desativado'}</td><td>{user.mustChangePassword?'Troca pendente':'Normal'}</td>
+              <td><button disabled={busy} onClick={()=>patchUser(user,{active:!user.active})}>{user.active?'Desativar':'Ativar'}</button>
+                <button disabled={busy} onClick={()=>{setReset(user.username);setTemporary('')}}>Redefinir senha</button></td></tr>)}</tbody></table></div>
+          {reset && <form className="admin-form-row" onSubmit={event=>{
+            event.preventDefault()
+            if (!confirm('Redefinir senha e encerrar sessões de '+reset+'?')) return
+            void run(()=>api('users/'+reset+'/reset-password',{method:'POST',body:JSON.stringify({password:temporary})}),'Troca obrigatória no próximo acesso.')
+            setReset('');setTemporary('')
+          }}><label>Nova senha provisória de {reset}<input type="password" required autoComplete="new-password" minLength={8} value={temporary} onChange={e=>setTemporary(e.target.value)}/></label>
+            <button disabled={busy}>Confirmar redefinição</button><button type="button" onClick={()=>{setReset('');setTemporary('')}}>Cancelar</button></form>}
+          <h3>Grupos do GenieACS</h3>
+          <p>Vincule somente grupos autorizados. Sem vínculo ou com grupos conflitantes, a conta externa permanece em Atendimento. Administradores do GenieACS mantêm seu acesso.</p>
+          {(['redes','gerente'] as const).map(key=><label key={key}><input type="checkbox" checked={external.includes(key)} disabled={busy}
+            onChange={e=>{const next=e.target.checked?[...external,key]:external.filter(k=>k!==key)
+              if(confirm('Atualizar vínculo do grupo '+key+' e encerrar sessões externas não administrativas?'))
+                void run(()=>api('groups',{method:'PUT',body:JSON.stringify({external:next,confirm:true})}),'Vínculos atualizados.')
+            }}/>{groups[key]}</label>)}
         </>}
         {tab === 'connections' && <>
           <p className="admin-note">Use credenciais MongoDB com permissão de leitura nos bancos operacionais. A URI fica criptografada no banco administrativo e nunca volta para o navegador.</p>
           <form className="admin-connection-form" onSubmit={saveConnection}><label>Nome<input required value={name} onChange={e => setName(e.target.value)} /></label><label>Database<input required value={database} onChange={e => setDatabase(e.target.value)} /></label><label>URI MongoDB<input required={!editing} type="password" autoComplete="new-password" placeholder={editing ? 'Deixe vazio para manter a atual' : 'mongodb://…'} value={uri} onChange={e => setUri(e.target.value)} /></label><div><button type="button" disabled={!uri || busy} onClick={() => void testConnection()}>Testar conexão</button><button disabled={busy}>{editing ? 'Salvar edição' : 'Adicionar conexão'}</button>{editing && <button type="button" onClick={() => { setEditing(''); setName(''); setUri('') }}>Cancelar</button>}</div></form>
           <div className="admin-connection-list">{connections.map(c => <article key={c.id}><div><strong>{c.name}</strong><small>{c.database} · {c.source}{c.active ? ' · ativa' : ''}</small></div><div><button onClick={() => { setEditing(c.id); setName(c.name); setDatabase(c.database); setUri('') }}>Editar</button><button disabled={c.active} onClick={() => void run(() => api(`connections/${c.id}/activate`, { method: 'POST' }), 'Conexão ativada.')}>Ativar</button>{c.source !== 'environment' && <button disabled={c.active} onClick={() => { if (window.confirm(`Excluir a conexão ${c.name}?`)) void run(() => api(`connections/${c.id}`, { method: 'DELETE' }), 'Conexão excluída.') }}>Excluir</button>}</div></article>)}</div>
         </>}
-        {tab === 'acl' && <><p className="admin-note">Defina quem pode consultar o mapa e cadastrar ou ajustar localizações. Administradores têm acesso completo.</p><div className="admin-table-wrap"><table><thead><tr><th>Usuário</th><th>Perfil</th><th>Consultar mapa</th><th>Editar localizações</th></tr></thead><tbody>{aclUsers.map(user => <tr key={user.username}><td>{user.username}</td><td>{user.role}</td><td><input aria-label={`Permitir consulta ao mapa para ${user.username}`} type="checkbox" checked={user.role === 'admin' || user.canRead} disabled={user.role === 'admin' || busy} onChange={e => void run(() => api(`acl/map/${user.username}`, { method: 'PUT', body: JSON.stringify({ canRead: e.target.checked, canWrite: user.canWrite }) }), 'Permissão atualizada.')} /></td><td><input aria-label={`Permitir edição do mapa para ${user.username}`} type="checkbox" checked={user.role === 'admin' || user.canWrite} disabled={user.role === 'admin' || busy} onChange={e => void run(() => api(`acl/map/${user.username}`, { method: 'PUT', body: JSON.stringify({ canRead: user.canRead || e.target.checked, canWrite: e.target.checked }) }), 'Permissão atualizada.')} /></td></tr>)}</tbody></table></div></>}
+        {tab === 'acl' && <>
+          <p>Administradores têm acesso completo. Atendimento não acessa o mapa. Exceções individuais prevalecem sobre o grupo.</p>
+          <div className="admin-form-row">{aclGroups.map(row=><label key={row.group}>Grupo {groups[row.group]}
+            <select disabled={busy} value={permission(row)} onChange={e=>changeMap('groups/'+row.group,e.target.value)}>{levels}</select></label>)}</div>
+          <div className="admin-table-wrap"><table><thead><tr><th>Conta local</th><th>Grupo</th><th>Permissão</th></tr></thead>
+            <tbody>{aclUsers.map(user=>{
+              const key=user.role==='admin'?'admin':user.deviceProfile==='gerencia'?'gerente':user.deviceProfile==='redes'?'redes':'atendimento'
+              return <tr key={user.username}><td>{user.username}</td><td>{groups[key]}</td><td>
+                {key==='admin'?'Completo':key==='atendimento'?'Sem acesso':
+                  <select aria-label={'Acesso ao mapa de '+user.username} disabled={busy} value={user.inherited?'inherit':permission(user)} onChange={e=>changeMap(user.username,e.target.value)}>
+                    <option value="inherit">Herdar do grupo</option>{levels}</select>}
+              </td></tr>})}</tbody></table></div>
+        </>}
         {tab === 'firmware' && <form className="admin-firmware-form" onSubmit={saveFirmwareRecommendations}>
           <p className="admin-note">Defina a versão esperada por fabricante, modelo técnico e revisão de hardware. As recomendações antigas sem revisão ficam preservadas e suspensas até a configuração por revisão.</p>
           {!firmwareModels.length ? <div className="admin-empty">A matriz será preenchida após a primeira coleta de CPEs no PostgreSQL.</div> : <div className="admin-table-wrap"><table><thead><tr><th>Fabricante / modelo</th><th>Versões observadas</th><th>CPEs</th><th>Versão recomendada</th></tr></thead><tbody>{firmwareModels.map(item => { const listId = `firmware-options-${encodeURIComponent(item.manufacturer)}-${encodeURIComponent(item.model)}-${encodeURIComponent(item.hardware)}`; return <tr key={listId}><td><strong>{item.manufacturer}</strong><small className="admin-firmware-model">{item.model} · {item.hardware || "Sem revisão"}</small></td><td>{item.versions.map(version => `${version.firmware || 'Sem versão'} (${version.devices})`).join(' · ')}</td><td>{item.devices}</td><td><input disabled={!item.hardware || !item.manufacturer || !item.model} aria-label={`Firmware recomendado para ${item.manufacturer} ${item.model}`} value={item.recommendedFirmware} list={listId} onChange={event => setFirmwareModels(current => current.map(row => row.manufacturer === item.manufacturer && row.model === item.model && row.hardware === item.hardware ? { ...row, recommendedFirmware: event.target.value } : row))} /><datalist id={listId}>{item.versions.filter(version => version.firmware).map(version => <option key={version.firmware} value={version.firmware} />)}</datalist></td></tr>})}</tbody></table></div>}
           <button disabled={busy}>Salvar recomendações</button>
         </form>}
         {tab === 'settings' && <form className="admin-settings-form" onSubmit={saveSettings}><label><input type="checkbox" checked={settings.opticalEnabled === true} onChange={e => setSettings({ ...settings, opticalEnabled: e.target.checked })} /> Habilitar leitura de sinal óptico RX</label><label>Nome da aplicação<input value={settings.siteName} onChange={e => setSettings({ ...settings, siteName: e.target.value })} /></label><label>Atualização do dashboard (segundos)<input type="number" min={15} max={3600} value={settings.refreshSeconds} onChange={e => setSettings({ ...settings, refreshSeconds: Number(e.target.value) })} /></label><label>Fuso horário<input value={settings.timezone} onChange={e => setSettings({ ...settings, timezone: e.target.value })} /></label><button disabled={busy}>Salvar configurações</button></form>}
-        {tab==='backups' && backups && <form className="admin-settings-form" onSubmit={event=>{
+        {tab==='backups' && backups && <form className="admin-settings-form backup-settings" onSubmit={event=>{
           event.preventDefault()
-          if (confirm('Salvar as políticas dos dois bancos? Nenhum backup será executado ou agendado.'))
-            void run(()=>api('backups',{method:'PUT',body:JSON.stringify({policies:backups.policies})}),'Políticas registradas.')
+          if (confirm('Salvar os destinos e aplicar as agendas marcadas? A retenção será aplicada após cada backup válido.'))
+            void run(()=>api('backups',{method:'PUT',body:JSON.stringify({policies:backups.policies,confirm:true})}),'Políticas salvas.')
         }}>
-          <p className="admin-note">Planejamento de backups · {backups.timezone}. A execução e o agendamento externo exigem autorização específica. Use caminhos locais sem credenciais.</p>
+          <p className="admin-note">Horários de {backups.timezone}. Arquivos tar.gz criptografados com age. Guarde a chave privada fora do servidor. Apenas arquivos gerados pelo Analytics entram na retenção.</p>
+          {!backups.available && <p>Execução bloqueada em QA.</p>}
           {Object.entries(backups.policies).map(([engine,value])=>{
-            const update=(patch:object)=>setBackups({...backups,policies:{...backups.policies,[engine]:{...value,...patch}}})
-            return <fieldset key={engine} className="catalog-grid"><legend>{engine==='postgresql'?'PostgreSQL · Analytics':'MongoDB · GenieACS'}</legend>
-              <label>Periodicidade<select value={value.frequency} onChange={e=>update({frequency:e.target.value})}>
-                <option value="disabled">Desativada</option><option value="daily">Diária</option><option value="weekly">Semanal (domingo)</option>
+            const update=(patch:Partial<Policy>)=>{setEdited(true);setBackups({...backups,policies:{...backups.policies,[engine]:{...value,...patch}}})}
+            const folder=browser?.engine===engine?browser.folder:null
+            const result=backups.results[engine]
+            const name=engine==='postgresql'?'PostgreSQL':'MongoDB'
+            return <fieldset key={engine} className="backup-policy"><legend>{name} · {engine==='postgresql'?'Analytics':'GenieACS'}</legend>
+              <label>Periodicidade<select value={value.frequency} onChange={e=>update({frequency:e.target.value,armed:false})}>
+                <option value="disabled">Manual</option><option value="daily">Diária</option><option value="weekly">Semanal (domingo)</option>
               </select></label>
               <label>Horário<input type="time" required={value.frequency!=='disabled'} value={value.time} onChange={e=>update({time:e.target.value})}/></label>
-              <label>Diretório de destino<input required={value.frequency!=='disabled'} value={value.directory} onChange={e=>update({directory:e.target.value})}/></label>
               <label>Retenção em dias<input type="number" required min="1" max="3650" value={value.retentionDays} onChange={e=>update({retentionDays:Number(e.target.value)})}/></label>
+              <label>Diretório autorizado<input readOnly value={value.directory}/></label>
+              <button type="button" onClick={()=>void browse(engine,'/backups')}>Pastas e arquivos · {name}</button>
+              {folder && <section className="backup-files"><strong>{folder.directory}</strong>
+                <div>{folder.parent && <button type="button" onClick={()=>void browse(engine,folder.parent!)}>Voltar</button>}
+                  {folder.folders.map(path=><button key={path} type="button" onClick={()=>void browse(engine,path)}>{path}</button>)}
+                  <button type="button" onClick={()=>{update({directory:folder.directory});setBrowser(null)}}>Usar esta pasta</button>
+                  <button type="button" onClick={()=>setBrowser(null)}>Fechar</button></div>
+                {folder.files.length ? folder.files.map(f=><p key={f.name}>{f.name} · {f.bytes.toLocaleString('pt-BR')} bytes · {new Date(f.modified).toLocaleString('pt-BR')}</p>) : <p>Nenhum arquivo nesta pasta.</p>}
+              </section>}
+              <label>Chave pública age<input required={!!value.armed} autoComplete="off" pattern="age1(?:[023456789acdefghjklmnpqrstuvwxyz]{58}|pq1[023456789acdefghjklmnpqrstuvwxyz]{1952})" title="Informe a chave pública age iniciada por age1" value={value.recipient||''} placeholder="age1…" onChange={e=>update({recipient:e.target.value.trim()})}/></label>
+              <label><input type="checkbox" disabled={value.frequency==='disabled'||!backups.available} checked={value.armed===true} onChange={e=>update({armed:e.target.checked})}/> Ativar agendamento</label>
+              <button type="button" disabled={busy||edited||!backups.available||!value.recipient||Object.values(backups.results).some(r=>r?.state==='running')} onClick={()=>{
+                if (confirm(`Executar agora o backup de ${name} em ${value.directory}?`)) void run(()=>api('backups/'+engine+'/run',{method:'POST',body:JSON.stringify({confirm:engine})}),'Solicitação aceita. Atualize o estado para conferir o resultado.')
+              }}>Executar agora · {name}</button>
+              {result && <p className="backup-files">{{running:'Em execução',complete:'Concluído',failed:'Falhou','retention-error':'Arquivo gerado, retenção falhou',interrupted:'Interrompido'}[result.state]} · {new Date(result.startedAt).toLocaleString('pt-BR')} {result.name}</p>}
             </fieldset>
           })}
-          <button disabled={busy}>Salvar políticas</button>
+          <button disabled={busy}>Salvar políticas</button><button type="button" disabled={edited||busy} onClick={()=>void refresh()}>Atualizar estado</button>
         </form>}
         {tab === 'about' && <dl className="admin-metrics">{about && Object.entries(about).map(([k,v]) => <div key={k}><dt>{k}</dt><dd>{String(v)}</dd></div>)}</dl>}
       </div>

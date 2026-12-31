@@ -3,7 +3,6 @@ import {
   Activity,
   AlertTriangle,
   Cable,
-  CheckCircle2,
   CircleHelp,
   Clock3,
   ExternalLink,
@@ -92,7 +91,7 @@ function verdictFor(diagnostic: QuickDiagnostic | null) {
   return {
     kind: 'unknown',
     title: 'Dados insuficientes para concluir',
-    description: 'Não há horário de Inform válido para confirmar o estado atual da CPE. Os campos abaixo mostram somente os dados que o equipamento reportou.'
+    description: 'A CPE não informou quando foi o último contato.'
   };
 }
 
@@ -312,7 +311,7 @@ export default function AtendimentoWorkspace({ onOpenCpe, username }: Atendiment
 
             <article className="atendimento-step-card">
               <header><span className="step-number">{diagnostic?.opticalEnabled ? '02' : '01'}</span><Router size={18} /><h3>CPE</h3></header>
-              <strong>{diagnostic?.status === 'recent' ? 'Inform recente' : diagnostic?.status === 'stale' ? 'Inform atrasado' : 'Estado desconhecido'}</strong>
+              <strong>{diagnostic?.status === 'recent' ? 'Contato recente' : diagnostic?.status === 'stale' ? 'Contato atrasado' : 'Estado desconhecido'}</strong>
               <p>{diagnostic?.lastInform ? `Último contato: ${formatInform(diagnostic.lastInform)}` : 'Horário do último contato não informado.'}</p>
               <button type="button" className="atendimento-step-link" onClick={() => onOpenCpe(serial, 'telemetry')}>Análise técnica da CPE <ExternalLink size={13} /></button>
             </article>
@@ -332,7 +331,7 @@ export default function AtendimentoWorkspace({ onOpenCpe, username }: Atendiment
           </div>
 
           <footer className="atendimento-home-footer">
-            <span><Clock3 size={15} /> Dados da última leitura disponível.</span>
+            <span><Clock3 size={15} /> Última leitura disponível. O contato com a CPE não confirma acesso à internet.</span>
           </footer>
           {diagnostic?.wifiAlert && <aside className="atendimento-repeater-alert weak" role="status">
             <AlertTriangle size={17} aria-hidden="true" />
@@ -349,13 +348,11 @@ export default function AtendimentoWorkspace({ onOpenCpe, username }: Atendiment
           <div>
             <div className="atendimento-verdict-tag"><Activity size={15} /> Resumo do atendimento</div>
             <h2>Localize o assinante para iniciar a triagem</h2>
-            <p>Informe o login PPPoE completo. O veredito será montado com os dados reportados pela CPE e você poderá abrir a ficha completa.</p>
+            <p>Digite o login PPPoE completo para consultar a última leitura.</p>
           </div>
         </section>
       ) : null}
 
-      {diagnostic?.status === 'recent' && verdict.kind === 'healthy' && <div className="atendimento-data-note"><CheckCircle2 size={15} /> O Inform recente confirma apenas contato da CPE com o GenieACS; não é um teste de velocidade ou de conectividade do assinante.</div>}
-      {diagnostic?.status === 'stale' && <div className="atendimento-data-note attention"><AlertTriangle size={15} /> Ausência de Inform recente não identifica sozinha a causa. Confirme o estado físico e o enlace com o assinante.</div>}
     </div>
   );
 }

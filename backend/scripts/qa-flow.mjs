@@ -70,11 +70,13 @@ export async function verify(port, password) {
   assert.doesNotMatch(JSON.stringify(sessions),/token|password|cookie|sessionId/i);
   const settings=await request("admin/backups");
   const policies=structuredClone(settings.policies);
-  policies.postgresql={frequency:"daily",time:"02:10",directory:"/qa/fixtures",retentionDays:7};
+  policies.postgresql={frequency:"daily",time:"02:10",directory:"/backups/postgresql",retentionDays:7,armed:false,recipient:""};
   await request("admin/backups",200,{policies},"PUT");
   assert.deepEqual((await request("admin/backups")).policies,policies);
   policies.mongodb.directory="/qa/../invalid";
   await request("admin/backups",400,{policies},"PUT");
+  await request("admin/backups/files?directory=%2Fetc",400);
+  await request("admin/backups/postgresql/run",403,{confirm:"postgresql"},"POST");
   await request("admin/backups",200,settings,"PUT");
   assert.ok(!JSON.stringify(await request("settings")).includes("policies"));
   const serials = [];

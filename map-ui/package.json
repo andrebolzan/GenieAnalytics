@@ -1,6 +1,6 @@
 {
   "name": "@genieanalytics/cpe-map",
-  "version": "0.21.0-rc.8",
+  "version": "0.21.0-rc.9",
   "private": true,
   "type": "module",
   "main": "CpeMap.tsx",

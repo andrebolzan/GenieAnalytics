@@ -930,3 +930,11 @@
   .app-shell.design-reset .side-nav .side-label {display:none}
   .catalog-grid {grid-template-columns:minmax(0,1fr)}
 }
+
+.admin-body .backup-settings {max-width:100%}
+.backup-policy {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:14px;align-items:end;min-width:0;padding:16px;border:1px solid #344455;border-radius:10px}
+.backup-policy legend {padding:0 8px;font-weight:600}
+.backup-policy input[type=checkbox] {width:auto}
+.backup-files {grid-column:1/-1;overflow-wrap:anywhere;max-height:260px;overflow:auto;font-size:13px}
+.backup-files div {display:flex;gap:6px;flex-wrap:wrap;margin:8px 0}
+.backup-files button {max-width:100%;overflow-wrap:anywhere;white-space:normal}

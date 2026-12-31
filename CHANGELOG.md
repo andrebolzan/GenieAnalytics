@@ -1,5 +1,12 @@
 # Alterações
 
+## 0.21.0-rc.9
+
+- Arcos Wi-Fi com canal primário e centro do bloco, identificação visual dos dispositivos, régua de RSSI recente e resumo N1 com acesso ao detalhe técnico.
+- Ordem das abas por usuário, administração de contas e grupos, herança de permissões do mapa e exceções locais.
+- Sondas TCP do GenieACS e leitura de Virtual Parameters por Redes e administradores.
+- Backup manual e agendado de PostgreSQL e MongoDB com navegação restrita, retenção e tar.gz criptografado com age. Agendas anteriores permanecem desativadas.
+
 ## 0.21.0-rc.8
 
 - Dashboard Geral e Dashboard de KPIs independentes, com testes de navegação, filtro e totais compartilhados.

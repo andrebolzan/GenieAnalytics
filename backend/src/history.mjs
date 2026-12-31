@@ -190,7 +190,7 @@ export async function saveCpeListProfile(username, preferences) {
   await sql`
     INSERT INTO cpe_list_profiles (username,preferences,updated_at)
     VALUES (${username},${sql.json(preferences)},NOW())
-    ON CONFLICT (username) DO UPDATE SET preferences=EXCLUDED.preferences,updated_at=NOW()`;
+    ON CONFLICT (username) DO UPDATE SET preferences=COALESCE(cpe_list_profiles.preferences,'{}'::jsonb) || EXCLUDED.preferences,updated_at=NOW()`;
 }
 
 export async function listSavedReports(username) {

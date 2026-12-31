@@ -3,7 +3,7 @@ import { postgresClient } from "./history.mjs";
 const MIGRATION_KEY = "mongo-control-to-postgresql-v1";
 const SERIAL_KEY_MIGRATION = "cpe-history-device-id-to-sn-v1";
 
-const userSelect = `username,salt,password_hash AS "passwordHash",role,active,
+const userSelect = `username,device_profile AS "deviceProfile",salt,password_hash AS "passwordHash",role,active,
   must_change_password AS "mustChangePassword",created_at AS "createdAt",created_by AS "createdBy",
   updated_at AS "updatedAt",updated_by AS "updatedBy",password_changed_at AS "passwordChangedAt"`;
 
@@ -141,7 +141,7 @@ export async function listAppUsers() {
 }
 
 export async function createAppUser(user) {
-  const rows = await postgresClient()`INSERT INTO app_users (username,salt,password_hash,role,active,must_change_password,created_at,created_by) VALUES (${user.username},${user.salt},${user.passwordHash},${user.role},TRUE,TRUE,NOW(),${user.createdBy}) ON CONFLICT (username) DO NOTHING RETURNING username`;
+  const rows = await postgresClient()`INSERT INTO app_users (username,salt,password_hash,role,device_profile,active,must_change_password,created_at,created_by) VALUES (${user.username},${user.salt},${user.passwordHash},${user.role},${user.deviceProfile || "atendimento"},TRUE,TRUE,NOW(),${user.createdBy}) ON CONFLICT (username) DO NOTHING RETURNING username`;
   return rows.length > 0;
 }
 
@@ -161,17 +161,19 @@ export async function ensureQaAdminProfile() {
 export async function updateAppUser(username, updates, actor) {
   const sql = postgresClient();
   return sql.begin(async tx => {
-    const rows = await tx`SELECT role,active FROM app_users WHERE username=${username} FOR UPDATE`;
+    await tx`SELECT pg_advisory_xact_lock(hashtext('app-user-management'))`;
+    const rows = await tx`SELECT role,active,device_profile FROM app_users WHERE username=${username} FOR UPDATE`;
     if (!rows.length) return { found: false };
     const current = rows[0];
     const active = updates.active ?? current.active;
     const role = updates.role ?? current.role;
+    const profile=updates.deviceProfile ?? current.device_profile;
     if (current.role === "admin" && current.active && (!active || role !== "admin")) {
       const admins = await tx`SELECT count(*)::int AS count FROM app_users WHERE role='admin' AND active=TRUE`;
       if (admins[0].count <= 1) return { lastAdmin: true };
     }
-    await tx`UPDATE app_users SET active=${active},role=${role},updated_at=NOW(),updated_by=${actor} WHERE username=${username}`;
-    return { found: true, active, role, revoked: !active || (current.role === "admin" && role !== "admin") };
+    await tx`UPDATE app_users SET active=${active},role=${role},device_profile=${profile},updated_at=NOW(),updated_by=${actor} WHERE username=${username}`;
+    return { found: true, active, role, revoked: !active || current.role!==role || profile!==current.device_profile };
   });
 }
 
@@ -248,11 +250,37 @@ export async function getUserDeviceProfile(username) {
 }
 
 export async function getMapAclRows() {
-  return postgresClient()`SELECT u.username,u.role,u.active,COALESCE(a.can_read,FALSE) AS "canRead",COALESCE(a.can_write,FALSE) AS "canWrite" FROM app_users u LEFT JOIN app_acl a ON a.username=u.username AND a.resource='map' ORDER BY u.username`;
+  return postgresClient()`SELECT u.username,u.role,u.device_profile AS "deviceProfile",a.username IS NULL AS inherited,u.active,COALESCE(a.can_read,FALSE) AS "canRead",COALESCE(a.can_write,FALSE) AS "canWrite" FROM app_users u LEFT JOIN app_acl a ON a.username=u.username AND a.resource='map' ORDER BY u.username`;
 }
 
 export async function saveUserResourceAcl(username, resource, permissions, actor) {
   await postgresClient()`INSERT INTO app_acl (username,resource,can_read,can_write,updated_by,updated_at)
     VALUES (${username},${resource},${permissions.canRead},${permissions.canWrite},${actor},NOW())
     ON CONFLICT (username,resource) DO UPDATE SET can_read=EXCLUDED.can_read,can_write=EXCLUDED.can_write,updated_by=EXCLUDED.updated_by,updated_at=NOW()`;
+}
+
+export function accountGroup(role,profile) {
+  if (role==="admin") return "admin";
+  if (profile==="gerencia" || profile==="gerente") return "gerente";
+  return profile==="redes" ? "redes" : "atendimento";
+}
+
+export function groupFields(group) {
+  if (!["admin","redes","gerente","atendimento"].includes(group)) return null;
+  return {role:group==="admin"?"admin":"viewer",deviceProfile:
+    group==="admin" || group==="gerente" ? "gerencia" : group};
+}
+
+export async function mapPermissions(session) {
+  const profile=session.role==="admin" ? "gerencia" : session.authSource==="genieacs"
+    ? session.deviceProfile : await getUserDeviceProfile(session.username);
+  const group=accountGroup(session.role,profile);
+  if (group==="admin") return {canRead:true,canWrite:true};
+  if (group==="atendimento") return {canRead:false,canWrite:false};
+  // External identities never inherit a same-named local user's exception.
+  const user=session.authSource==="genieacs"? null :session.username;
+  const [row]=await postgresClient()`SELECT can_read AS "canRead",can_write AS "canWrite"
+    FROM app_acl WHERE resource='map' AND (username=${user} OR username=${"@group:"+group})
+    ORDER BY (username=${user}) DESC LIMIT 1`;
+  return row || {canRead:false,canWrite:false};
 }

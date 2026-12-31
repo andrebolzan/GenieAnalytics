@@ -49,13 +49,10 @@
 .local-device-wifi-state svg { flex:none; width:19px; height:19px; }
 .local-device-wifi-state strong { min-width:48px; font-size:11px; font-weight:700; }
 .local-device-wifi-state small { flex:none; color:currentColor; font-size:10px; font-weight:700; font-variant-numeric:tabular-nums; }
-.local-device-wifi-track { flex:1; height:8px; min-width:35px; overflow:hidden; border:1px solid currentColor; border-radius:999px; background:rgba(0,0,0,.16); }
-.local-device-wifi-track i { display:block; height:100%; border-radius:inherit; background:currentColor; transition:width .2s ease; }
 .local-device-wifi-state.good { color:#54e783; border-color:#21633a; background:#102719; }
 .local-device-wifi-state.regular { color:#ffe16b; border-color:#685d22; background:#29250f; }
 .local-device-wifi-state.weak { color:#ffad55; border-color:#75451d; background:#2b1b0d; }
 .local-device-wifi-state.off { color:#e0e0e0; border-color:#565656; background:#303030; }
-.local-device-wifi-state.off .local-device-wifi-track { border-color:#777; background:#4a4a4a; }
 .local-device-last-seen { display:block; margin-top:10px; color:var(--muted,#777); font-size:9px; }
 .local-device-empty { grid-column:1/-1; min-height:110px; }
 
@@ -235,3 +232,20 @@
 .local-device-content header>div {min-width:0;overflow-wrap:anywhere}
 .wifi-own-labels {display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}
 .wifi-own-labels span {border-left:3px solid #22ce85;background:#12372c;color:#ceffea;padding:8px 12px;overflow-wrap:anywhere;font-size:12px}
+
+.spectrum-key,.spectrum-key span {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.spectrum-key {gap:12px 22px;margin:12px 0;font-size:12px;color:#bacee2}
+.spectrum-key i {width:22px;height:11px;border-radius:20px 20px 0 0;background:linear-gradient(90deg,#6ab7ff,#b59aff,#ffb457,#f589b6)}
+.spectrum-key span:not(:last-child):first-child:has(+ span i) i {background:#26d693}
+.local-device-icon[data-state] {position:relative;background:#162638;border-color:#36536f;color:#99cdfd}
+.local-device-icon[data-state]::after {content:"";position:absolute;right:-4px;bottom:-4px;border:2px solid #14212d;border-radius:50%;width:10px;height:10px;background:#91a0ad}
+.local-device-icon[data-state=active]::after {background:#26d693}
+.local-device-icon[data-state=inactive]::after {background:#ff9678}
+.local-device-icon[data-state=old] {filter:grayscale(1)}
+.local-device-wifi-state {flex-wrap:wrap}
+.rssi-ruler {position:relative;flex:1 1 165px;height:7px;margin:5px 7px 17px;background:linear-gradient(to right,#ed6767 0% 42.85%,#fbc555 42.85% 57.14%,#34d399 57.14%);border-radius:6px}
+.rssi-ruler i {position:absolute;top:-4px;width:4px;height:15px;border-radius:3px;background:white;box-shadow:0 0 0 1px #132331;transform:translateX(-50%)}
+.rssi-ruler span {position:absolute;top:11px;font-size:10px;color:#cad9df;font-variant-numeric:tabular-nums}
+.rssi-ruler span:nth-of-type(2) {left:42.85%;transform:translateX(-50%)}
+.rssi-ruler span:nth-of-type(3) {left:57.14%;transform:translateX(-50%)}
+.rssi-ruler span:last-child {right:0}
